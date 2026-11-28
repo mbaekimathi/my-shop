@@ -95,6 +95,7 @@
               {% if row.balance_channels.cash %}Cash {{ row.summary.expected_cash|floatformat:0 }}{% endif %}
               {% if row.balance_channels.mpesa %} · M-Pesa {{ row.summary.expected_mpesa|floatformat:0 }}{% endif %}
               {% if row.balance_channels.card %} · Card {{ row.summary.expected_card|floatformat:0 }}{% endif %}
+              {% if row.balance_channels.till %} · M-Pesa Till {{ row.summary.expected_till|floatformat:0 }}{% endif %}
             </small>
           </span>
         </div>
@@ -127,6 +128,9 @@
             {% endif %}
             {% if row.balance_channels.card %}
             · Card {{ row.last_closed.closing_card|floatformat:0 }}
+            {% endif %}
+            {% if row.balance_channels.till %}
+            · M-Pesa Till {{ row.last_closed.closing_till|floatformat:0 }}
             {% endif %}
             {% else %}
             No day recorded yet.

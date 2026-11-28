@@ -829,6 +829,258 @@ class ConfirmSalesReceiptTests(TestCase):
         self.assertIn(ShopReceiptStatus.CONFIRMED, capped_statuses)
 
 
+class IndependentReceiptConfirmationTests(TestCase):
+    """Settings → Receipts independent confirmation: per-role checks, the
+    real status only flips when a designated confirmer (shop cashier / IT
+    support) checks; every other role's confirm stays a cross-check tick
+    (analytics/finalize-receipts)."""
+
+    def setUp(self):
+        from shops.services import set_company_pos_setting
+
+        self.cashier_user = User.objects.create_user(
+            username="880011",
+            password="indep-pass",
+            first_name="CHECK",
+            last_name="CASHIER",
+            is_active=True,
+        )
+        self.cashier = EmployeeProfile.objects.create(
+            user=self.cashier_user,
+            employee_id="880011",
+            phone_country_code="+254",
+            phone_number="700001201",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_CASHIER,
+        )
+        self.manager_user = User.objects.create_user(
+            username="880012",
+            password="indep-pass",
+            first_name="CHECK",
+            last_name="MANAGER",
+            is_active=True,
+        )
+        self.manager = EmployeeProfile.objects.create(
+            user=self.manager_user,
+            employee_id="880012",
+            phone_country_code="+254",
+            phone_number="700001202",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_MANAGER,
+        )
+        self.it_support_user = User.objects.create_user(
+            username="880013",
+            password="indep-pass",
+            first_name="CHECK",
+            last_name="ITSUPPORT",
+            is_active=True,
+        )
+        self.it_support = EmployeeProfile.objects.create(
+            user=self.it_support_user,
+            employee_id="880013",
+            phone_country_code="+254",
+            phone_number="700001203",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.IT_SUPPORT,
+        )
+        self.shop = Shop.objects.create(
+            name="INDEP SHOP",
+            location="NAIROBI",
+            email="indep-shop@test.local",
+            phone_number="0700001201",
+            login_code="880111",
+            password_hash="x",
+            created_by=self.manager,
+        )
+        self.cashier.assigned_shops.add(self.shop)
+        self.manager.assigned_shops.add(self.shop)
+        set_company_pos_setting(
+            field="enable_independent_receipt_confirmation", enabled=True
+        )
+        self.addCleanup(
+            set_company_pos_setting,
+            field="enable_independent_receipt_confirmation",
+            enabled=False,
+        )
+
+    def _receipt(self, *, number, kind=ShopReceiptKind.SALE):
+        return ShopReceipt.objects.create(
+            shop=self.shop,
+            kind=kind,
+            status=ShopReceiptStatus.ACTIVE,
+            receipt_number=number,
+            client_name="Walk-in",
+            subtotal=100,
+            tax_percent=0,
+            tax_amount=0,
+            total=100,
+            amount_paid=100,
+            payment_method="cash",
+            created_by=self.cashier,
+        )
+
+    def test_cashier_confirm_flips_status_and_marks_check(self):
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import confirm_receipt_review
+
+        receipt = self._receipt(number="IND-1")
+        result = confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.cashier
+        )
+        self.assertTrue(result["ok"])
+        receipt.refresh_from_db()
+        # The cashier is the designated confirmer — their check flips it.
+        self.assertEqual(receipt.status, ShopReceiptStatus.CONFIRMED)
+        check = ShopReceiptRoleConfirmation.objects.get(receipt=receipt)
+        self.assertEqual(check.role, EmployeeRole.SHOP_CASHIER)
+        self.assertEqual(check.confirmed_by, self.cashier)
+
+    def test_it_support_confirm_flips_status_and_marks_check(self):
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import confirm_receipt_review
+
+        receipt = self._receipt(number="IND-IT")
+        result = confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.it_support
+        )
+        self.assertTrue(result["ok"])
+        self.assertFalse(result.get("checked_only"))
+        receipt.refresh_from_db()
+        # IT support is also a designated confirmer — their check flips it.
+        self.assertEqual(receipt.status, ShopReceiptStatus.CONFIRMED)
+        check = ShopReceiptRoleConfirmation.objects.get(receipt=receipt)
+        self.assertEqual(check.role, EmployeeRole.IT_SUPPORT)
+        self.assertEqual(check.confirmed_by, self.it_support)
+
+    def test_manager_confirm_writes_role_check_only(self):
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import confirm_receipt_review
+
+        receipt = self._receipt(number="IND-2")
+        result = confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.manager
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["checked_only"])
+        receipt.refresh_from_db()
+        # The manager is not the designated confirmer — tick only.
+        self.assertEqual(receipt.status, ShopReceiptStatus.ACTIVE)
+        check = ShopReceiptRoleConfirmation.objects.get(receipt=receipt)
+        self.assertEqual(check.role, EmployeeRole.SHOP_MANAGER)
+
+    def test_late_role_check_registers_on_confirmed_receipt(self):
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import confirm_receipt_review
+
+        receipt = self._receipt(number="IND-3")
+        result = confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.manager
+        )
+        self.assertTrue(result["checked_only"])
+        receipt.refresh_from_db()
+        # The manager's tick leaves the receipt pending.
+        self.assertEqual(receipt.status, ShopReceiptStatus.ACTIVE)
+        # The cashier's check then flips it — earlier ticks stay on record.
+        result = confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.cashier
+        )
+        self.assertTrue(result["ok"])
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, ShopReceiptStatus.CONFIRMED)
+        roles = set(
+            ShopReceiptRoleConfirmation.objects.filter(
+                receipt=receipt
+            ).values_list("role", flat=True)
+        )
+        self.assertEqual(
+            roles, {EmployeeRole.SHOP_CASHIER, EmployeeRole.SHOP_MANAGER}
+        )
+
+    def test_off_mode_confirm_flips_status_without_check(self):
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import confirm_receipt_review, set_company_pos_setting
+
+        set_company_pos_setting(
+            field="enable_independent_receipt_confirmation", enabled=False
+        )
+        receipt = self._receipt(number="IND-4")
+        result = confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.cashier
+        )
+        self.assertTrue(result["ok"])
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, ShopReceiptStatus.CONFIRMED)
+        self.assertFalse(
+            ShopReceiptRoleConfirmation.objects.filter(
+                receipt=receipt
+            ).exists()
+        )
+
+    def test_uncheck_removes_the_role_tick(self):
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import (
+            confirm_receipt_review,
+            remove_receipt_role_confirmation,
+        )
+
+        receipt = self._receipt(number="IND-5")
+        confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.cashier
+        )
+        self.assertTrue(
+            ShopReceiptRoleConfirmation.objects.filter(
+                receipt=receipt, role=EmployeeRole.SHOP_CASHIER
+            ).exists()
+        )
+        removed = remove_receipt_role_confirmation(
+            receipt=receipt, role=EmployeeRole.SHOP_CASHIER
+        )
+        self.assertEqual(removed, 1)
+        self.assertFalse(
+            ShopReceiptRoleConfirmation.objects.filter(
+                receipt=receipt
+            ).exists()
+        )
+
+    def test_rows_carry_role_checks_and_viewer_flags(self):
+        from employees.analytics_services import (
+            _confirm_receipts_collect_rows,
+            _confirm_rows_apply_permissions,
+        )
+        from shops.services import confirm_receipt_review
+
+        receipt = self._receipt(number="IND-6")
+        confirm_receipt_review(
+            shop=self.shop, receipt_id=receipt.pk, actor=self.cashier
+        )
+        rows = _confirm_rows_apply_permissions(
+            _confirm_receipts_collect_rows(
+                shop_ids=[self.shop.pk],
+                start=None,
+                end=None,
+                status_key="",
+                search="",
+                kind_key="all",
+            ),
+            self.manager,
+        )
+        row = next(r for r in rows if r["receipt_id"] == receipt.pk)
+        self.assertEqual(
+            [check["role"] for check in row["role_checks"]],
+            [EmployeeRole.SHOP_CASHIER],
+        )
+        self.assertFalse(row["my_role_checked"])
+        self.assertFalse(row["can_finalize"])
+        self.assertTrue(row["check_only"])
+        self.assertTrue(row["can_confirm"])  # manager's confirm = check action
+
+        rows = _confirm_rows_apply_permissions(rows, self.cashier)
+        row = next(r for r in rows if r["receipt_id"] == receipt.pk)
+        self.assertTrue(row["my_role_checked"])
+        self.assertTrue(row["can_finalize"])  # cashier is the designated confirmer
+        self.assertFalse(row["check_only"])
+
+
 class AnalyticsReceiptsBrowseTests(TestCase):
     def setUp(self):
         from django.utils import timezone
@@ -1081,6 +1333,138 @@ class AnalyticsReceiptsBrowseTests(TestCase):
         self.assertEqual(estimate_response.status_code, 200)
         self.assertEqual(estimate_response["Content-Type"], "application/json")
         self.assertEqual(estimate_response.json()["receipt_count"], 1)
+
+    def test_receipts_section_day_table_breaks_down_statuses(self):
+        from django.test import RequestFactory
+
+        from employees.analytics_services import build_analytics_page
+
+        self._receipt(kind=ShopReceiptKind.SALE, number="SL-PEND")
+        confirmed = self._receipt(kind=ShopReceiptKind.CREDIT, number="CR-CONF")
+        confirmed.status = ShopReceiptStatus.CONFIRMED
+        confirmed.save(update_fields=["status"])
+        cancelled = self._receipt(kind=ShopReceiptKind.SALE, number="SL-CXL")
+        cancelled.status = ShopReceiptStatus.CANCELLED
+        cancelled.save(update_fields=["status"])
+
+        request = RequestFactory().get(
+            "/shop-manager/analytics/receipts/",
+            {
+                "range": "day",
+                "date": self.today.isoformat(),
+                # Day table must still split all three statuses even when the
+                # page itself is filtered to pending receipts.
+                "receipt_status": "pending",
+            },
+        )
+        request.user = self.user
+        context = build_analytics_page(
+            profile=self.staff, request=request, section_slug="receipts"
+        )
+        page = context["page"]
+        day_table = next(
+            t for t in page["tables"] if t["title"].startswith("Receipts by day")
+        )
+        self.assertEqual(len(day_table["rows"]), 2)  # day row + total row
+        day_row, total_row = day_table["rows"]
+        self.assertEqual(
+            [cell["qty"] for cell in day_row[1:4]], ["1", "1", "1"]
+        )
+        self.assertEqual(day_row[4]["qty"], "3")
+        self.assertEqual(
+            [cell["qty"] for cell in total_row[1:4]], ["1", "1", "1"]
+        )
+        self.assertEqual(total_row[4]["qty"], "3")
+
+    def test_receipts_section_role_check_similarity(self):
+        from django.test import RequestFactory
+
+        from employees.analytics_services import build_analytics_page
+        from shops.models import ShopReceiptRoleConfirmation
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(
+            field="enable_independent_receipt_confirmation", enabled=True
+        )
+        self.addCleanup(
+            set_company_pos_setting,
+            field="enable_independent_receipt_confirmation",
+            enabled=False,
+        )
+
+        agreed = self._receipt(kind=ShopReceiptKind.SALE, number="SL-AGREE")
+        ShopReceiptRoleConfirmation.objects.create(
+            receipt=agreed,
+            role=EmployeeRole.SHOP_CASHIER,
+            confirmed_by=self.staff,
+        )
+        ShopReceiptRoleConfirmation.objects.create(
+            receipt=agreed,
+            role=EmployeeRole.SHOP_MANAGER,
+            confirmed_by=self.staff,
+        )
+        agreed.status = ShopReceiptStatus.CONFIRMED
+        agreed.save(update_fields=["status"])
+
+        solo = self._receipt(kind=ShopReceiptKind.SALE, number="SL-SOLO")
+        ShopReceiptRoleConfirmation.objects.create(
+            receipt=solo,
+            role=EmployeeRole.SHOP_CASHIER,
+            confirmed_by=self.staff,
+        )
+        self._receipt(kind=ShopReceiptKind.SALE, number="SL-NONE")
+
+        request = RequestFactory().get(
+            "/shop-manager/analytics/receipts/",
+            {"range": "day", "date": self.today.isoformat()},
+        )
+        request.user = self.user
+        context = build_analytics_page(
+            profile=self.staff, request=request, section_slug="receipts"
+        )
+        page = context["page"]
+
+        agreement = next(
+            m for m in page["metrics"] if m["label"] == "Check agreement"
+        )
+        self.assertEqual(agreement["value"], "50.0%")
+
+        check_table = next(
+            t
+            for t in page["tables"]
+            if t["title"].startswith("Independent confirmation")
+        )
+        by_role = {
+            row[0]["label"]: row for row in check_table["rows"]
+        }
+        cashier = by_role["Shop Cashier"]
+        self.assertEqual(cashier[1]["label"], "2")  # checks
+        self.assertEqual(cashier[2]["label"], "1")  # co-checked
+        self.assertEqual(cashier[3]["label"], "50.0%")  # match rate
+        self.assertEqual(cashier[4]["label"], "1")  # confirmed
+        self.assertEqual(cashier[5]["label"], "1")  # pending
+        manager = by_role["Shop Manager"]
+        self.assertEqual(manager[1]["label"], "1")
+        self.assertEqual(manager[3]["label"], "100.0%")
+        total = by_role["All checked receipts"]
+        self.assertEqual(total[1]["label"], "2")
+        self.assertEqual(total[2]["label"], "1")
+
+        # Checks column on the receipts list: Match / Waiting / — per receipt.
+        list_table = page["tables"][0]
+        checks_idx = list_table["columns"].index("Checks")
+        self.assertEqual(checks_idx, 6)
+        checks_by_number = {
+            row["cells"][0]["label"]: row["cells"][checks_idx]
+            for row in list_table["rows"]
+        }
+        self.assertEqual(checks_by_number["SL-AGREE"]["label"], "Match")
+        self.assertEqual(checks_by_number["SL-AGREE"]["tone"], "good")
+        self.assertIn("Shop Cashier", checks_by_number["SL-AGREE"]["title"])
+        self.assertIn("Shop Manager", checks_by_number["SL-AGREE"]["title"])
+        self.assertEqual(checks_by_number["SL-SOLO"]["label"], "Waiting")
+        self.assertEqual(checks_by_number["SL-SOLO"]["tone"], "warn")
+        self.assertEqual(checks_by_number["SL-NONE"]["label"], "—")
 
 
 class AnalyticsPosFeatureVisibilityTests(TestCase):
@@ -2202,12 +2586,10 @@ class AnalyticsDaySessionReportTests(TestCase):
             drawing.name, "OWNER DRAWING · JOHN DOE · CASH 250 · MPESA 150"
         )
 
-    def test_edit_session_post_drawing_outside_window_still_editable(self):
-        """Drawings predating the session (or day sessions entirely) edit fine."""
+    def test_edit_session_post_drawing_outside_window_rejected(self):
+        """Only drawings inside the session window are listed or editable."""
         from datetime import timedelta
         from decimal import Decimal
-
-        from django.utils import timezone
 
         from shops.models import Expense
 
@@ -2235,7 +2617,7 @@ class AnalyticsDaySessionReportTests(TestCase):
             session=session,
             allow_edit=True,
         )["page"]["edit_session"]
-        self.assertIn(
+        self.assertNotIn(
             drawing.pk, [row["id"] for row in edit["drawings"]]
         )
 
@@ -2251,8 +2633,8 @@ class AnalyticsDaySessionReportTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         drawing.refresh_from_db()
-        self.assertEqual(drawing.cash_amount, Decimal("400"))
-        self.assertEqual(drawing.mpesa_amount, Decimal("0"))
+        self.assertEqual(drawing.cash_amount, Decimal("300"))
+        self.assertEqual(drawing.mpesa_amount, Decimal("100"))
         self.assertEqual(drawing.amount, Decimal("400"))
 
     def test_edit_session_post_drawing_rejects_regular_expense(self):
@@ -5348,11 +5730,14 @@ class CompanyAccountantRoleTests(TestCase):
         self.assertEqual(
             labels,
             [
-                "Stock Management",
+                "Item stock management",
                 "Analytics",
                 "Cashiers",
+                "Credits",
                 "Suppliers",
+                "Clients",
                 "Prepayments",
+                "Receipts",
                 "Clock in / out",
             ],
         )
@@ -5365,13 +5750,92 @@ class CompanyAccountantRoleTests(TestCase):
             accounts_link["href"],
             "/company-accountant/analytics/balances/?mode=settings",
         )
+        receipts_link = next(
+            item
+            for item in sidebar["primary"]
+            if item["label"] == "Receipts"
+        )
+        self.assertEqual(
+            receipts_link["href"],
+            "/company-accountant/analytics/confirm-receipts/?kind=sales_credits",
+        )
+
+    def test_dashboard_splits_stock_links_when_shelf_mode_enabled(self):
+        """Shelf mode adds a separated Shelf stock management link."""
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="enable_shelf_mode", enabled=True)
+        self.addCleanup(
+            set_company_pos_setting, field="stock_mode_items", enabled=True
+        )
+
+        sidebar = self.sidebar_for_role_dashboard(
+            EmployeeRole.COMPANY_ACCOUNTANT, profile=self.accountant
+        )
+        labels = [item["label"] for item in sidebar["primary"]]
+        self.assertNotIn("Stock Management", labels)
+        self.assertIn("Item stock management", labels)
+        self.assertIn("Shelf stock management", labels)
+        shelf = next(
+            item
+            for item in sidebar["primary"]
+            if item["label"] == "Shelf stock management"
+        )
+        self.assertIn(
+            "/company-accountant/stock-management/", shelf["href"]
+        )
+        self.assertIn("tab=shelf", shelf["href"])
+
+    def test_shelf_tab_opens_read_only_for_accountant(self):
+        """The accountant views the shelf tab but cannot post shelf actions."""
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="enable_shelf_mode", enabled=True)
+        self.addCleanup(
+            set_company_pos_setting, field="stock_mode_items", enabled=True
+        )
+
+        self.client.login(username="850051", password=self.password)
+        response = self.client.get(
+            "/company-accountant/stock-management/?mode=view&tab=shelf"
+        )
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.post(
+            "/company-accountant/stock-management/?mode=view&tab=shelf",
+            {
+                "mode": "view",
+                "shelf_action": "register",
+                "shelf_shop_id": [str(self.shop.pk)],
+                "name": "ACCT SHELF ITEM",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        from items.models import ShelfItem
+
+        self.assertFalse(ShelfItem.objects.filter(name="ACCT SHELF ITEM").exists())
 
     def test_default_permissions_read_only_scope(self):
         for module, submodule in (
             ("analytics", "view"),
+            ("analytics", "revenue"),
             ("analytics", "balances"),
+            ("analytics", "sales"),
+            ("analytics", "credits"),
+            ("analytics", "items"),
             ("analytics", "stock"),
+            ("analytics", "supply"),
+            ("analytics", "deliveries"),
+            ("analytics", "quotations"),
+            ("analytics", "gifts"),
+            ("analytics", "tradings"),
+            ("analytics", "clients"),
+            ("analytics", "employees"),
             ("analytics", "suppliers"),
+            ("analytics", "expenses"),
+            ("analytics", "receipts"),
+            ("analytics", "confirm-receipts"),
+            ("analytics", "account_pay"),
             ("stock-management", "view"),
             ("stock-management", "movements"),
             ("stock-management", "report"),
@@ -5383,10 +5847,9 @@ class CompanyAccountantRoleTests(TestCase):
                 f"{module}/{submodule} should be allowed by default",
             )
         for module, submodule in (
-            ("analytics", "revenue"),
-            ("analytics", "expenses"),
-            ("analytics", "account_pay"),
-            ("analytics", "confirm-receipts"),
+            ("analytics", "edit-balances"),
+            ("analytics", "change-receipt-type"),
+            ("analytics", "finalize-receipts"),
             ("analytics", "return-receipts"),
             ("stock-management", "in"),
             ("stock-management", "out"),
@@ -5397,6 +5860,9 @@ class CompanyAccountantRoleTests(TestCase):
             ("hr-management", "home"),
             ("shop-management", "view"),
             ("my-shop", "workspace"),
+            ("my-shop", "trade_out"),
+            ("my-shop", "trade_in"),
+            ("my-shop", "register_expense"),
             ("settings", "home"),
         ):
             self.assertFalse(
@@ -5416,10 +5882,29 @@ class CompanyAccountantRoleTests(TestCase):
         self.client.login(username="850051", password=self.password)
         for url in (
             "/company-accountant/analytics/",
+            "/company-accountant/analytics/revenue/",
             "/company-accountant/analytics/balances/",
             "/company-accountant/analytics/balances/?mode=settings",
+            "/company-accountant/analytics/sales/",
+            "/company-accountant/analytics/credits/",
+            "/company-accountant/analytics/credits/clients/",
+            "/company-accountant/analytics/credits/report/",
+            "/company-accountant/analytics/credits/audits/",
+            "/company-accountant/analytics/credits/follow-ups/",
+            "/company-accountant/analytics/items/",
+            "/company-accountant/analytics/items/report/",
             "/company-accountant/analytics/stock/",
+            "/company-accountant/analytics/supply/",
+            "/company-accountant/analytics/deliveries/",
+            "/company-accountant/analytics/quotations/",
+            "/company-accountant/analytics/gifts/",
+            "/company-accountant/analytics/tradings/",
+            "/company-accountant/analytics/clients/",
+            "/company-accountant/analytics/employees/",
             "/company-accountant/analytics/suppliers/",
+            "/company-accountant/analytics/expenses/",
+            "/company-accountant/analytics/receipts/",
+            "/company-accountant/analytics/confirm-receipts/?range=day",
             "/company-accountant/stock-management/?mode=view",
             "/company-accountant/stock-management/?mode=movements",
             "/company-accountant/stock-management/?mode=report",
@@ -5430,7 +5915,8 @@ class CompanyAccountantRoleTests(TestCase):
     def test_denied_pages_redirect_home(self):
         self.client.login(username="850051", password=self.password)
         for url in (
-            "/company-accountant/analytics/revenue/",
+            "/company-accountant/analytics/confirm-receipts/",
+            "/company-accountant/analytics/return-receipts/",
             "/company-accountant/stock-management/?mode=in",
             "/company-accountant/stock-management/?mode=out",
             "/company-accountant/stock-management/?mode=serials",
@@ -5441,6 +5927,78 @@ class CompanyAccountantRoleTests(TestCase):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 302, url)
             self.assertIn("/company-accountant/", response.url, url)
+
+    def test_trade_settle_stays_denied(self):
+        """Tradings view access does not open the settle write endpoint."""
+        self.client.login(username="850051", password=self.password)
+        receipt = ShopReceipt.objects.create(
+            shop=self.shop,
+            kind=ShopReceiptKind.TRADE_OUT,
+            status=ShopReceiptStatus.ACTIVE,
+            receipt_number="TO-ACCT1",
+            client_name="Walk-in",
+            subtotal=100,
+            tax_percent=0,
+            tax_amount=0,
+            total=100,
+            amount_paid=0,
+            created_by=self.accountant,
+        )
+        response = self.client.post(
+            f"/company-accountant/analytics/tradings/{receipt.pk}/settle/",
+            {"mode": "payment", "amount": "100", "method": "cash"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(response.json()["ok"])
+
+    def test_receipts_browse_can_clear_walkin_credits(self):
+        """account_pay opens the walk-in Pay column + per-receipt clear."""
+        from decimal import Decimal
+
+        receipt = ShopReceipt.objects.create(
+            shop=self.shop,
+            kind=ShopReceiptKind.CREDIT,
+            status=ShopReceiptStatus.ACTIVE,
+            receipt_number="CR-ACCT1",
+            client=None,
+            client_name="Walk-in",
+            total=Decimal("60.00"),
+            amount_paid=Decimal("0.00"),
+            payment_method=ShopPaymentMethod.NONE,
+            created_by=self.accountant,
+        )
+        self.client.login(username="850051", password=self.password)
+        response = self.client.get(
+            "/company-accountant/analytics/receipts/",
+            {
+                "receipt_kind": "credits",
+                "client": "walkin",
+                "receipt_status": "pending",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "ax-table--receipts")
+        self.assertContains(response, "data-ax-pay-open")
+        self.assertContains(response, "data-ax-pay-modal")
+        self.assertContains(response, 'data-account-id="walkin"')
+        self.assertContains(response, f'data-receipt-id="{receipt.pk}"')
+
+        response = self.client.post(
+            "/company-accountant/analytics/account-pay/",
+            {
+                "kind": "credit",
+                "account_id": "walkin",
+                "receipt_id": str(receipt.pk),
+                "amount": "60",
+                "payment_method": "cash",
+                "shop_id": [str(self.shop.pk)],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.kind, ShopReceiptKind.SALE)
+        self.assertTrue(receipt.settled_from_credit)
 
     def test_overview_lists_employee_performance(self):
         from decimal import Decimal

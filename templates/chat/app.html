@@ -496,10 +496,18 @@
             <option value="cash">Cash</option>
             <option value="mpesa">M-Pesa</option>
             <option value="card">Card</option>
+            <option value="till">M-Pesa Till</option>
             <option value="both">Cash + M-Pesa</option>
             <option value="cash_card">Cash + Card</option>
+            <option value="cash_till">Cash + Till</option>
             <option value="mpesa_card">M-Pesa + Card</option>
+            <option value="mpesa_till">M-Pesa + Till</option>
+            <option value="card_till">Card + Till</option>
             <option value="cash_mpesa_card">Cash + M-Pesa + Card</option>
+            <option value="cash_mpesa_till">Cash + M-Pesa + Till</option>
+            <option value="cash_card_till">Cash + Card + Till</option>
+            <option value="mpesa_card_till">M-Pesa + Card + Till</option>
+            <option value="cash_mpesa_card_till">Cash + M-Pesa + Card + Till</option>
           </select>
         </div>
         <input type="date" data-stock-duedate hidden title="Credit due date">
@@ -507,6 +515,7 @@
           <input type="number" placeholder="Cash amount" min="0" step="any" data-stock-cashamt>
           <input type="number" placeholder="M-Pesa amount" min="0" step="any" data-stock-mpesaamt>
           <input type="number" placeholder="Card amount" min="0" step="any" data-stock-cardamt hidden>
+          <input type="number" placeholder="M-Pesa Till amount" min="0" step="any" data-stock-tillamt hidden>
         </div>
       </div>
       <div class="wa-stock__fields" data-stock-client hidden>
@@ -564,5 +573,5 @@
 
 {% block extra_js %}
 <script defer src="{% static 'js/vendor/html5-qrcode.min.js' %}"></script>
-<script defer src="{% static 'js/chatbot.js' %}?v=68"></script>
+<script defer src="{% static 'js/chatbot.js' %}?v=69"></script>
 {% endblock %}

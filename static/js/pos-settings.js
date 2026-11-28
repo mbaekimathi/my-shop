@@ -150,7 +150,11 @@
     "enable_mpesa",
     "enable_cash_mpesa",
     "enable_mpesa_card",
+    "enable_mpesa_till",
     "enable_cash_mpesa_card",
+    "enable_cash_mpesa_till",
+    "enable_mpesa_card_till",
+    "enable_cash_mpesa_card_till",
   ]);
   const stkToggle = root.querySelector("[data-stk-shop-toggle]");
   const stkState = root.querySelector("[data-stk-shop-state]");

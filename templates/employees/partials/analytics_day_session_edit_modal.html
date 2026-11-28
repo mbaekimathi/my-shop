@@ -5,12 +5,12 @@ counted closing (prefilled with the live expected while the day is open),
 an owner drawing, or one of the session's expenses — then shows just the
 picked editor. Every other figure is recalculated from the day's records.
 Expects `edit_session` dict:
-  post_url, is_open, channels{cash,mpesa,card},
-  opening{cash,mpesa,card}, closing{cash,mpesa,card},
+  post_url, is_open, channels{cash,mpesa,card,till},
+  opening{cash,mpesa,card,till}, closing{cash,mpesa,card,till},
   expenses[{id,name,category,category_label,amount,paid,supplier_name,label}],
   expense_categories[{value,label}],
-  drawings[{id,drawer,when,cash,mpesa,card,label}]
-    (all drawings at the shop, newest first — not window-bound)
+  drawings[{id,drawer,when,cash,mpesa,card,till,label}]
+    (drawings inside this session's window — the rows the day report lists)
 {% endcomment %}
 {% if edit_session %}
 <div
@@ -68,7 +68,7 @@ Expects `edit_session` dict:
           <span class="ax-edit-session-choice-ico"><i data-lucide="hand-coins" aria-hidden="true"></i></span>
           <span class="ax-edit-session-choice-text">
             <strong>Owner drawing</strong>
-            <small>Correct a drawing recorded at this shop.</small>
+            <small>Correct a drawing recorded in this session.</small>
           </span>
           <i class="ax-edit-session-choice-arrow" data-lucide="chevron-right" aria-hidden="true"></i>
         </button>
@@ -146,6 +146,21 @@ Expects `edit_session` dict:
             >
           </label>
           {% endif %}
+          {% if edit_session.channels.till %}
+          <label class="shop-cart-input is-till">
+            <span><i data-lucide="store" aria-hidden="true"></i> M-Pesa Till</span>
+            <input
+              type="text"
+              name="opening_till"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              required
+              value="{{ edit_session.opening.till }}"
+              placeholder="0"
+            >
+          </label>
+          {% endif %}
         </div>
       </fieldset>
       <div class="workspace-modal-actions">
@@ -210,6 +225,21 @@ Expects `edit_session` dict:
               inputmode="decimal"
               required
               value="{{ edit_session.closing.card }}"
+              placeholder="0"
+            >
+          </label>
+          {% endif %}
+          {% if edit_session.channels.till %}
+          <label class="shop-cart-input is-till">
+            <span><i data-lucide="store" aria-hidden="true"></i> M-Pesa Till</span>
+            <input
+              type="text"
+              name="closing_till"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              required
+              value="{{ edit_session.closing.till }}"
               placeholder="0"
             >
           </label>
@@ -280,6 +310,20 @@ Expects `edit_session` dict:
                 step="0.01"
                 inputmode="decimal"
                 value="{{ drawing.card }}"
+                placeholder="0"
+              >
+            </label>
+            {% endif %}
+            {% if edit_session.channels.till %}
+            <label class="shop-cart-input is-till">
+              <span><i data-lucide="store" aria-hidden="true"></i> M-Pesa Till</span>
+              <input
+                type="text"
+                name="drawing_till"
+                min="0"
+                step="0.01"
+                inputmode="decimal"
+                value="{{ drawing.till }}"
                 placeholder="0"
               >
             </label>

@@ -203,6 +203,7 @@ class CashierSettingsTests(TestCase):
                 "sell_pay_cash",
                 "sell_pay_mpesa",
                 "sell_pay_card",
+                "sell_pay_till",
                 "sell_edit_prices",
             },
         )
@@ -770,6 +771,7 @@ class BalancesCashierSettingsTests(TestCase):
                 "sell_pay_cash",
                 "sell_pay_mpesa",
                 "sell_pay_card",
+                "sell_pay_till",
                 "sell_edit_prices",
                 "day_report_status_all",
                 "day_report_status_pending",

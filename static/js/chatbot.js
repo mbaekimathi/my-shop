@@ -253,6 +253,7 @@
     stockCashAmt: root.querySelector("[data-stock-cashamt]"),
     stockMpesaAmt: root.querySelector("[data-stock-mpesaamt]"),
     stockCardAmt: root.querySelector("[data-stock-cardamt]"),
+    stockTillAmt: root.querySelector("[data-stock-tillamt]"),
     stockClientName: root.querySelector("[data-stock-clientname]"),
     stockClientPhone: root.querySelector("[data-stock-clientphone]"),
     stockStaffCode: root.querySelector("[data-stock-staffcode]"),
@@ -2195,6 +2196,7 @@
       els.stockCashAmt.value = "";
       els.stockMpesaAmt.value = "";
       if (els.stockCardAmt) els.stockCardAmt.value = "";
+      if (els.stockTillAmt) els.stockTillAmt.value = "";
       els.stockClientName.value = "";
       els.stockClientPhone.value = "";
       els.stockWhatsappWrap.hidden = true;
@@ -2956,14 +2958,17 @@
           };
         }),
         payment_method: method,
-        cash_amount: method !== "cash" && method !== "mpesa" && method !== "card"
+        cash_amount: stockPayChannels().length > 1
           ? els.stockCashAmt.value
           : null,
-        mpesa_amount: method !== "cash" && method !== "mpesa" && method !== "card"
+        mpesa_amount: stockPayChannels().length > 1
           ? els.stockMpesaAmt.value
           : null,
-        card_amount: method !== "cash" && method !== "mpesa" && method !== "card"
+        card_amount: stockPayChannels().length > 1
           ? (els.stockCardAmt ? els.stockCardAmt.value : null)
+          : null,
+        till_amount: stockPayChannels().length > 1
+          ? (els.stockTillAmt ? els.stockTillAmt.value : null)
           : null,
         client_name: els.stockClientName.value,
         client_phone: els.stockClientPhone.value,
@@ -3722,10 +3727,18 @@
     cash: ["cash"],
     mpesa: ["mpesa"],
     card: ["card"],
+    till: ["till"],
     both: ["cash", "mpesa"],
     cash_card: ["cash", "card"],
+    cash_till: ["cash", "till"],
     mpesa_card: ["mpesa", "card"],
-    cash_mpesa_card: ["cash", "mpesa", "card"]
+    mpesa_till: ["mpesa", "till"],
+    card_till: ["card", "till"],
+    cash_mpesa_card: ["cash", "mpesa", "card"],
+    cash_mpesa_till: ["cash", "mpesa", "till"],
+    cash_card_till: ["cash", "card", "till"],
+    mpesa_card_till: ["mpesa", "card", "till"],
+    cash_mpesa_card_till: ["cash", "mpesa", "card", "till"]
   };
   function stockPayChannels() {
     return STOCK_PAY_CHANNELS[els.stockPayMethod.value] || ["cash"];
@@ -3737,6 +3750,9 @@
     els.stockMpesaAmt.hidden = channels.indexOf("mpesa") < 0;
     if (els.stockCardAmt) {
       els.stockCardAmt.hidden = channels.indexOf("card") < 0;
+    }
+    if (els.stockTillAmt) {
+      els.stockTillAmt.hidden = channels.indexOf("till") < 0;
     }
   }
   els.stockPayMethod.addEventListener("change", stockPaySplitSync);

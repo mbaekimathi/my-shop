@@ -58,9 +58,11 @@
     confCashWrap: root.querySelector("[data-rcpt-conf-cash-wrap]"),
     confMpesaWrap: root.querySelector("[data-rcpt-conf-mpesa-wrap]"),
     confCardWrap: root.querySelector("[data-rcpt-conf-card-wrap]"),
+    confTillWrap: root.querySelector("[data-rcpt-conf-till-wrap]"),
     confCash: root.querySelector("[data-rcpt-conf-cash]"),
     confMpesa: root.querySelector("[data-rcpt-conf-mpesa]"),
     confCard: root.querySelector("[data-rcpt-conf-card]"),
+    confTill: root.querySelector("[data-rcpt-conf-till]"),
     returnModal: root.querySelector("[data-rcpt-return-modal]"),
     returnBody: root.querySelector("[data-rcpt-return-body]"),
     returnReason: root.querySelector("[data-rcpt-return-reason]"),
@@ -78,10 +80,18 @@
     cash: ["cash"],
     mpesa: ["mpesa"],
     card: ["card"],
+    till: ["till"],
     both: ["cash", "mpesa"],
     cash_card: ["cash", "card"],
+    cash_till: ["cash", "till"],
     mpesa_card: ["mpesa", "card"],
+    mpesa_till: ["mpesa", "till"],
+    card_till: ["card", "till"],
     cash_mpesa_card: ["cash", "mpesa", "card"],
+    cash_mpesa_till: ["cash", "mpesa", "till"],
+    cash_card_till: ["cash", "card", "till"],
+    mpesa_card_till: ["mpesa", "card", "till"],
+    cash_mpesa_card_till: ["cash", "mpesa", "card", "till"],
   };
 
   var state = {
@@ -465,6 +475,7 @@
     els.confCashWrap.hidden = channels.indexOf("cash") < 0;
     els.confMpesaWrap.hidden = channels.indexOf("mpesa") < 0;
     els.confCardWrap.hidden = channels.indexOf("card") < 0;
+    els.confTillWrap.hidden = channels.indexOf("till") < 0;
   }
 
   function openCodeModal(action) {
@@ -552,6 +563,7 @@
           payload.cash_amount = els.confCash.value || "";
           payload.mpesa_amount = els.confMpesa.value || "";
           payload.card_amount = els.confCard.value || "";
+          payload.till_amount = els.confTill.value || "";
         }
       }
     }

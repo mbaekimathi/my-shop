@@ -75,10 +75,18 @@ POS_SETTING_FIELDS = {
     "enable_cash",
     "enable_mpesa",
     "enable_card",
+    "enable_till",
     "enable_cash_mpesa",
     "enable_cash_card",
+    "enable_cash_till",
     "enable_mpesa_card",
+    "enable_mpesa_till",
+    "enable_card_till",
     "enable_cash_mpesa_card",
+    "enable_cash_mpesa_till",
+    "enable_cash_card_till",
+    "enable_mpesa_card_till",
+    "enable_cash_mpesa_card_till",
     "enable_discount",
     "enable_stock_tracking",
     "enable_shelf_mode",
@@ -117,6 +125,7 @@ POS_SETTING_FIELDS = {
     "show_client_phone_on_receipt",
     "show_return_notice_on_receipt",
     "require_mpesa_reference_on_confirm",
+    "enable_independent_receipt_confirmation",
     "show_maintainer_on_receipt",
     "enable_analytics_time_filter",
 }
@@ -133,10 +142,18 @@ SHOP_POS_FIELD_NAMES = frozenset(
         "enable_cash",
         "enable_mpesa",
         "enable_card",
+        "enable_till",
         "enable_cash_mpesa",
         "enable_cash_card",
+        "enable_cash_till",
         "enable_mpesa_card",
+        "enable_mpesa_till",
+        "enable_card_till",
         "enable_cash_mpesa_card",
+        "enable_cash_mpesa_till",
+        "enable_cash_card_till",
+        "enable_mpesa_card_till",
+        "enable_cash_mpesa_card_till",
         "enable_discount",
         "enable_open_close",
         "enable_client_data",
@@ -3508,6 +3525,7 @@ def receipt_qr_for_receipt(receipt, settings_row: CompanyPosSettings | None = No
                 "cash": receipt.cash_amount,
                 "mpesa": receipt.mpesa_amount,
                 "card": getattr(receipt, "card_amount", 0) or 0,
+                "till": getattr(receipt, "till_amount", 0) or 0,
             }
             for channel in payment_method_channels(receipt.payment_method):
                 amount = channel_amounts.get(channel) or 0
@@ -4149,11 +4167,27 @@ def pos_settings_as_dict(settings_row: CompanyPosSettings | None = None) -> dict
         "enable_cash": row.enable_cash,
         "enable_mpesa": row.enable_mpesa,
         "enable_card": bool(getattr(row, "enable_card", False)),
+        "enable_till": bool(getattr(row, "enable_till", False)),
         "enable_cash_mpesa": row.enable_cash_mpesa,
         "enable_cash_card": bool(getattr(row, "enable_cash_card", False)),
+        "enable_cash_till": bool(getattr(row, "enable_cash_till", False)),
         "enable_mpesa_card": bool(getattr(row, "enable_mpesa_card", False)),
+        "enable_mpesa_till": bool(getattr(row, "enable_mpesa_till", False)),
+        "enable_card_till": bool(getattr(row, "enable_card_till", False)),
         "enable_cash_mpesa_card": bool(
             getattr(row, "enable_cash_mpesa_card", False)
+        ),
+        "enable_cash_mpesa_till": bool(
+            getattr(row, "enable_cash_mpesa_till", False)
+        ),
+        "enable_cash_card_till": bool(
+            getattr(row, "enable_cash_card_till", False)
+        ),
+        "enable_mpesa_card_till": bool(
+            getattr(row, "enable_mpesa_card_till", False)
+        ),
+        "enable_cash_mpesa_card_till": bool(
+            getattr(row, "enable_cash_mpesa_card_till", False)
         ),
         "enable_discount": row.enable_discount,
         "enable_stock_tracking": bool(getattr(row, "enable_stock_tracking", True)),
@@ -4946,7 +4980,7 @@ def receipt_accepted_payment_methods_label(
     if not getattr(row, "enable_receipt_payment_methods", True):
         return ""
     names: list[str] = []
-    for channel in ("cash", "mpesa", "card"):
+    for channel in ("cash", "mpesa", "card", "till"):
         if pos_channel_enabled(row, channel):
             names.append(CHANNEL_LABELS[channel])
     return " · ".join(names)
@@ -5188,6 +5222,7 @@ def _build_receipt_ticket_data(receipt, lines) -> dict:
             "cash": Decimal(receipt.cash_amount or 0),
             "mpesa": Decimal(receipt.mpesa_amount or 0),
             "card": Decimal(getattr(receipt, "card_amount", 0) or 0),
+            "till": Decimal(getattr(receipt, "till_amount", 0) or 0),
         }
         amount_paid_value = sum(tender.values(), Decimal("0.00"))
         if amount_paid_value <= 0:
@@ -5202,10 +5237,10 @@ def _build_receipt_ticket_data(receipt, lines) -> dict:
         else:
             payment_method_label = " · ".join(
                 CHANNEL_LABELS[channel]
-                for channel in ("cash", "mpesa", "card")
+                for channel in ("cash", "mpesa", "card", "till")
                 if tender[channel] > 0
             )
-        nonzero_tenders = [c for c in ("cash", "mpesa", "card") if tender[c] > 0]
+        nonzero_tenders = [c for c in ("cash", "mpesa", "card", "till") if tender[c] > 0]
         if len(nonzero_tenders) > 1:
             payment_split = [
                 {
@@ -7502,7 +7537,12 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
             total = (total + delivery_fee).quantize(Decimal("0.01"))
 
         payment_method = ShopPaymentMethod.NONE
-        tender = {"cash": Decimal("0.00"), "mpesa": Decimal("0.00"), "card": Decimal("0.00")}
+        tender = {
+            "cash": Decimal("0.00"),
+            "mpesa": Decimal("0.00"),
+            "card": Decimal("0.00"),
+            "till": Decimal("0.00"),
+        }
 
         if kind == ShopReceiptKind.SALE:
             if not pos_unrestricted and not pos_settings.cash_sale_checkout_enabled():
@@ -7547,6 +7587,7 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
         cash_amount = tender["cash"]
         mpesa_amount = tender["mpesa"]
         card_amount = tender["card"]
+        till_amount = tender["till"]
 
         if kind == ShopReceiptKind.SALE:
 
@@ -7623,6 +7664,7 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
             cash_amount=cash_amount,
             mpesa_amount=mpesa_amount,
             card_amount=card_amount,
+            till_amount=till_amount,
             mpesa_receipt_number=mpesa_receipt_number,
             share_whatsapp=share_whatsapp,
             credit_due_date=credit_due_date,
@@ -8035,19 +8077,22 @@ def _money_or_zero(value) -> Decimal:
 
 
 def _receipt_original_tender(
-    cash_amount, mpesa_amount, return_payment_events, card_amount=0
+    cash_amount, mpesa_amount, return_payment_events, card_amount=0,
+    till_amount=0,
 ):
-    """Rebuild cash/M-Pesa/card taken at sale time (current remaining + refunded)."""
+    """Rebuild cash/M-Pesa/card/till taken at sale time (current + refunded)."""
     cash = _money_or_zero(cash_amount)
     mpesa = _money_or_zero(mpesa_amount)
     card = _money_or_zero(card_amount)
+    till = _money_or_zero(till_amount)
     for event in return_payment_events or []:
         if not isinstance(event, dict):
             continue
         cash += _money_or_zero(event.get("cash"))
         mpesa += _money_or_zero(event.get("mpesa"))
         card += _money_or_zero(event.get("card"))
-    return cash, mpesa, card
+        till += _money_or_zero(event.get("till"))
+    return cash, mpesa, card, till
 
 
 def _parse_return_payment_at(raw):
@@ -8073,25 +8118,28 @@ def _iter_return_payment_events(return_payment_events):
         cash = _money_or_zero(event.get("cash"))
         mpesa = _money_or_zero(event.get("mpesa"))
         card = _money_or_zero(event.get("card"))
-        if cash <= 0 and mpesa <= 0 and card <= 0:
+        till = _money_or_zero(event.get("till"))
+        if cash <= 0 and mpesa <= 0 and card <= 0 and till <= 0:
             continue
         yield {
             "at": happened_at,
             "cash": cash,
             "mpesa": mpesa,
             "card": card,
+            "till": till,
             "by_id": event.get("by_id"),
         }
 
 
 def _append_return_payment_event(
-    receipt, *, at, cash, mpesa, by_id, card=0
+    receipt, *, at, cash, mpesa, by_id, card=0, till=0
 ) -> bool:
     """Record a till refund for a customer return. Returns True if anything stored."""
     cash = _money_or_zero(cash)
     mpesa = _money_or_zero(mpesa)
     card = _money_or_zero(card)
-    if cash <= 0 and mpesa <= 0 and card <= 0:
+    till = _money_or_zero(till)
+    if cash <= 0 and mpesa <= 0 and card <= 0 and till <= 0:
         return False
     events = [
         event
@@ -8104,6 +8152,7 @@ def _append_return_payment_event(
             "cash": str(cash),
             "mpesa": str(mpesa),
             "card": str(card),
+            "till": str(till),
             "by_id": by_id,
         }
     )
@@ -8205,6 +8254,7 @@ def _session_credit_collections(*, shop_id, start, end):
         ClientCreditAccountEventKind.PAYMENT_CASH: "cash",
         ClientCreditAccountEventKind.PAYMENT_MPESA: "mpesa",
         ClientCreditAccountEventKind.PAYMENT_CARD: "card",
+        ClientCreditAccountEventKind.PAYMENT_TILL: "till",
     }
     rows = []
     for event in (
@@ -8235,20 +8285,22 @@ def _session_credit_collections(*, shop_id, start, end):
         confirmed_payment_at__gte=start,
         confirmed_payment_at__lt=end,
     ):
-        cash, mpesa, card = _receipt_original_tender(
+        cash, mpesa, card, till = _receipt_original_tender(
             receipt.cash_amount,
             receipt.mpesa_amount,
             receipt.return_payment_events,
             card_amount=receipt.card_amount,
+            till_amount=receipt.till_amount,
         )
         rows.append(
             {
                 "at": receipt.confirmed_payment_at,
                 "channel": "",
-                "amount": cash + mpesa + card,
+                "amount": cash + mpesa + card + till,
                 "cash": cash,
                 "mpesa": mpesa,
                 "card": card,
+                "till": till,
                 "receipt": receipt,
                 "event": None,
             }
@@ -8291,7 +8343,7 @@ def _session_trade_payments(*, shop_id, start, end):
             if amount <= 0:
                 continue
             method = str(event.get("method") or "").strip().lower()
-            if method not in ("cash", "mpesa", "card"):
+            if method not in ("cash", "mpesa", "card", "till"):
                 method = "cash"
             rows.append(
                 {
@@ -8341,53 +8393,64 @@ def _session_activity_totals(
     cash_sales = Decimal("0.00")
     mpesa_sales = Decimal("0.00")
     card_sales = Decimal("0.00")
+    till_sales = Decimal("0.00")
     sales_count = 0
     elsewhere_cash = Decimal("0.00")
     elsewhere_mpesa = Decimal("0.00")
     elsewhere_card = Decimal("0.00")
+    elsewhere_till = Decimal("0.00")
     elsewhere_count = 0
     cash_refunds = Decimal("0.00")
     mpesa_refunds = Decimal("0.00")
     card_refunds = Decimal("0.00")
+    till_refunds = Decimal("0.00")
     cleared_cash = Decimal("0.00")
     cleared_mpesa = Decimal("0.00")
     cleared_card = Decimal("0.00")
+    cleared_till = Decimal("0.00")
     cleared_count = 0
     credit_cash = Decimal("0.00")
     credit_mpesa = Decimal("0.00")
     credit_card = Decimal("0.00")
+    credit_till = Decimal("0.00")
     credit_count = 0
     trade_collected_cash = Decimal("0.00")
     trade_collected_mpesa = Decimal("0.00")
     trade_collected_card = Decimal("0.00")
+    trade_collected_till = Decimal("0.00")
     trade_collected_count = 0
     trade_paid_cash = Decimal("0.00")
     trade_paid_mpesa = Decimal("0.00")
     trade_paid_card = Decimal("0.00")
+    trade_paid_till = Decimal("0.00")
     trade_paid_count = 0
     expenses_paid = Decimal("0.00")
     drawings_paid = Decimal("0.00")
     drawings_cash = Decimal("0.00")
     drawings_mpesa = Decimal("0.00")
     drawings_card = Decimal("0.00")
+    drawings_till = Decimal("0.00")
     suppliers_paid = Decimal("0.00")
     prepayments_cash = Decimal("0.00")
     prepayments_mpesa = Decimal("0.00")
     prepayments_card = Decimal("0.00")
+    prepayments_till = Decimal("0.00")
     prepayments_count = 0
 
     for sale in sales or []:
         when = sale["created_at"]
         if opened <= when < closed:
-            cash, mpesa, card = _receipt_original_tender(
+            cash, mpesa, card, till = _receipt_original_tender(
                 sale.get("cash_amount"),
                 sale.get("mpesa_amount"),
                 sale.get("return_payment_events"),
                 card_amount=sale.get("card_amount"),
+                till_amount=sale.get("till_amount"),
             )
             cash_sales += cash
             mpesa_sales += mpesa
             card_sales += card
+            till_sales += till
             sales_count += 1
             cleared_at = sale.get("confirmed_payment_at")
             # Pending receipt confirmed outside this window — collected
@@ -8399,6 +8462,7 @@ def _session_activity_totals(
                 elsewhere_cash += cash
                 elsewhere_mpesa += mpesa
                 elsewhere_card += card
+                elsewhere_till += till
                 elsewhere_count += 1
 
     for event in refunds or []:
@@ -8409,6 +8473,7 @@ def _session_activity_totals(
             cash_refunds += _money_or_zero(event.get("cash"))
             mpesa_refunds += _money_or_zero(event.get("mpesa"))
             card_refunds += _money_or_zero(event.get("card"))
+            till_refunds += _money_or_zero(event.get("till"))
 
     for row in cleared_sales or []:
         # Cleared in this window but printed before it — otherwise the
@@ -8418,15 +8483,17 @@ def _session_activity_totals(
         if when is None or created is None:
             continue
         if opened <= when < closed and created < opened:
-            cash, mpesa, card = _receipt_original_tender(
+            cash, mpesa, card, till = _receipt_original_tender(
                 row.get("cash_amount"),
                 row.get("mpesa_amount"),
                 row.get("return_payment_events"),
                 card_amount=row.get("card_amount"),
+                till_amount=row.get("till_amount"),
             )
             cleared_cash += cash
             cleared_mpesa += mpesa
             cleared_card += card
+            cleared_till += till
             cleared_count += 1
 
     for row in credit_collections or []:
@@ -8441,12 +8508,15 @@ def _session_activity_totals(
                 credit_mpesa += amount
             elif row["channel"] == "card":
                 credit_card += amount
+            elif row["channel"] == "till":
+                credit_till += amount
             else:
                 credit_cash += amount
         else:
             credit_cash += _money_or_zero(row.get("cash"))
             credit_mpesa += _money_or_zero(row.get("mpesa"))
             credit_card += _money_or_zero(row.get("card"))
+            credit_till += _money_or_zero(row.get("till"))
 
     for row in trade_payments or []:
         when = row.get("at")
@@ -8460,6 +8530,8 @@ def _session_activity_totals(
                 trade_paid_mpesa += amount
             elif channel == "card":
                 trade_paid_card += amount
+            elif channel == "till":
+                trade_paid_till += amount
             else:
                 trade_paid_cash += amount
         else:
@@ -8468,6 +8540,8 @@ def _session_activity_totals(
                 trade_collected_mpesa += amount
             elif channel == "card":
                 trade_collected_card += amount
+            elif channel == "till":
+                trade_collected_till += amount
             else:
                 trade_collected_cash += amount
 
@@ -8487,12 +8561,19 @@ def _session_activity_totals(
                 cash_part = Decimal(expense.get("cash_amount") or 0)
                 mpesa_part = Decimal(expense.get("mpesa_amount") or 0)
                 card_part = Decimal(expense.get("card_amount") or 0)
-                if cash_part == 0 and mpesa_part == 0 and card_part == 0:
+                till_part = Decimal(expense.get("till_amount") or 0)
+                if (
+                    cash_part == 0
+                    and mpesa_part == 0
+                    and card_part == 0
+                    and till_part == 0
+                ):
                     cash_part = paid
                 drawings_cash += cash_part
                 drawings_mpesa += mpesa_part
                 drawings_card += card_part
-                drawings_paid += cash_part + mpesa_part + card_part
+                drawings_till += till_part
+                drawings_paid += cash_part + mpesa_part + card_part + till_part
             else:
                 expenses_paid += paid
 
@@ -8507,12 +8588,17 @@ def _session_activity_totals(
             prepayments_cash += _money_or_zero(row.get("cash_amount"))
             prepayments_mpesa += _money_or_zero(row.get("mpesa_amount"))
             prepayments_card += _money_or_zero(row.get("card_amount"))
+            prepayments_till += _money_or_zero(row.get("till_amount"))
             prepayments_count += 1
-    prepayments_total = prepayments_cash + prepayments_mpesa + prepayments_card
+    prepayments_total = (
+        prepayments_cash + prepayments_mpesa + prepayments_card
+        + prepayments_till
+    )
 
     opening_cash = Decimal(session.opening_cash or 0)
     opening_mpesa = Decimal(session.opening_mpesa or 0)
     opening_card = Decimal(getattr(session, "opening_card", None) or 0)
+    opening_till = Decimal(getattr(session, "opening_till", None) or 0)
     opening_credit = Decimal(session.opening_credit or 0)
     # Cleared-pending money is collected into this till: the sale stays on
     # the earlier session that printed it, but the cash sits in this drawer
@@ -8556,9 +8642,21 @@ def _session_activity_totals(
         - drawings_card
         - trade_paid_card
     )
-    # Till tracks physical channels only (cash + M-Pesa + card). Credit sales
-    # are receivables, not money in the drawer.
-    expected_total = expected_cash + expected_mpesa + expected_card
+    expected_till = (
+        opening_till
+        + till_sales
+        + cleared_till
+        - elsewhere_till
+        + credit_till
+        + trade_collected_till
+        + prepayments_till
+        - till_refunds
+        - drawings_till
+        - trade_paid_till
+    )
+    # Till tracks physical channels only (cash + M-Pesa + card + M-Pesa Till).
+    # Credit sales are receivables, not money in the drawer.
+    expected_total = expected_cash + expected_mpesa + expected_card + expected_till
 
     closing_cash = (
         Decimal(session.closing_cash)
@@ -8575,6 +8673,11 @@ def _session_activity_totals(
         if getattr(session, "closing_card", None) is not None
         else None
     )
+    closing_till = (
+        Decimal(session.closing_till)
+        if getattr(session, "closing_till", None) is not None
+        else None
+    )
     closing_credit = (
         Decimal(session.closing_credit)
         if session.closing_credit is not None
@@ -8582,55 +8685,88 @@ def _session_activity_totals(
     )
     closing_total = (
         None
-        if closing_cash is None and closing_mpesa is None and closing_card is None
-        else (closing_cash or 0) + (closing_mpesa or 0) + (closing_card or 0)
+        if (
+            closing_cash is None
+            and closing_mpesa is None
+            and closing_card is None
+            and closing_till is None
+        )
+        else (
+            (closing_cash or 0)
+            + (closing_mpesa or 0)
+            + (closing_card or 0)
+            + (closing_till or 0)
+        )
     )
 
     return {
         "opening_cash": opening_cash,
         "opening_mpesa": opening_mpesa,
         "opening_card": opening_card,
+        "opening_till": opening_till,
         "opening_credit": opening_credit,
-        "opening_total": opening_cash + opening_mpesa + opening_card,
+        "opening_total": (
+            opening_cash + opening_mpesa + opening_card + opening_till
+        ),
         "closing_cash": closing_cash,
         "closing_mpesa": closing_mpesa,
         "closing_card": closing_card,
+        "closing_till": closing_till,
         "closing_credit": closing_credit,
         "closing_total": closing_total,
         "cash_sales": cash_sales,
         "mpesa_sales": mpesa_sales,
         "card_sales": card_sales,
+        "till_sales": till_sales,
         "cash_refunds": cash_refunds,
         "mpesa_refunds": mpesa_refunds,
         "card_refunds": card_refunds,
-        "sales_total": cash_sales + mpesa_sales + card_sales,
+        "till_refunds": till_refunds,
+        "sales_total": cash_sales + mpesa_sales + card_sales + till_sales,
         "sales_count": sales_count,
         "cleared_elsewhere_cash": elsewhere_cash,
         "cleared_elsewhere_mpesa": elsewhere_mpesa,
         "cleared_elsewhere_card": elsewhere_card,
-        "cleared_elsewhere_total": elsewhere_cash + elsewhere_mpesa + elsewhere_card,
+        "cleared_elsewhere_till": elsewhere_till,
+        "cleared_elsewhere_total": (
+            elsewhere_cash + elsewhere_mpesa + elsewhere_card + elsewhere_till
+        ),
         "cleared_elsewhere_count": elsewhere_count,
         "cleared_pending_cash": cleared_cash,
         "cleared_pending_mpesa": cleared_mpesa,
         "cleared_pending_card": cleared_card,
-        "cleared_pending_total": cleared_cash + cleared_mpesa + cleared_card,
+        "cleared_pending_till": cleared_till,
+        "cleared_pending_total": (
+            cleared_cash + cleared_mpesa + cleared_card + cleared_till
+        ),
         "cleared_pending_count": cleared_count,
         "credit_collected_cash": credit_cash,
         "credit_collected_mpesa": credit_mpesa,
         "credit_collected_card": credit_card,
-        "credit_collected_total": credit_cash + credit_mpesa + credit_card,
+        "credit_collected_till": credit_till,
+        "credit_collected_total": (
+            credit_cash + credit_mpesa + credit_card + credit_till
+        ),
         "credit_collected_count": credit_count,
         "trade_collected_cash": trade_collected_cash,
         "trade_collected_mpesa": trade_collected_mpesa,
         "trade_collected_card": trade_collected_card,
+        "trade_collected_till": trade_collected_till,
         "trade_collected_total": (
-            trade_collected_cash + trade_collected_mpesa + trade_collected_card
+            trade_collected_cash
+            + trade_collected_mpesa
+            + trade_collected_card
+            + trade_collected_till
         ),
         "trade_collected_count": trade_collected_count,
         "trade_paid_cash": trade_paid_cash,
         "trade_paid_mpesa": trade_paid_mpesa,
         "trade_paid_card": trade_paid_card,
-        "trade_paid_total": trade_paid_cash + trade_paid_mpesa + trade_paid_card,
+        "trade_paid_till": trade_paid_till,
+        "trade_paid_total": (
+            trade_paid_cash + trade_paid_mpesa + trade_paid_card
+            + trade_paid_till
+        ),
         "trade_paid_count": trade_paid_count,
         "expenses": expenses_paid,
         "expenses_paid": expenses_paid,
@@ -8638,15 +8774,18 @@ def _session_activity_totals(
         "drawings_cash": drawings_cash,
         "drawings_mpesa": drawings_mpesa,
         "drawings_card": drawings_card,
+        "drawings_till": drawings_till,
         "suppliers_paid": suppliers_paid,
         "prepayments_cash": prepayments_cash,
         "prepayments_mpesa": prepayments_mpesa,
         "prepayments_card": prepayments_card,
+        "prepayments_till": prepayments_till,
         "prepayments_total": prepayments_total,
         "prepayments_count": prepayments_count,
         "expected_cash": expected_cash,
         "expected_mpesa": expected_mpesa,
         "expected_card": expected_card,
+        "expected_till": expected_till,
         "expected_credit": opening_credit,
         "expected_total": expected_total,
         "cash_variance": (
@@ -8657,6 +8796,9 @@ def _session_activity_totals(
         ),
         "card_variance": (
             None if closing_card is None else closing_card - expected_card
+        ),
+        "till_variance": (
+            None if closing_till is None else closing_till - expected_till
         ),
         "credit_variance": (
             None if closing_credit is None else closing_credit - opening_credit
@@ -8680,7 +8822,10 @@ def _prepayment_window_values(*, shop_id, start, end) -> list:
             shop_id=shop_id,
             created_at__gte=start,
             created_at__lt=end,
-        ).values("created_at", "cash_amount", "mpesa_amount", "card_amount")
+        ).values(
+            "created_at", "cash_amount", "mpesa_amount", "card_amount",
+            "till_amount",
+        )
     )
 
 
@@ -8732,6 +8877,7 @@ def list_shop_day_sessions(shop: Shop, *, limit: int = 30, opened_by=None):
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "return_payment_events",
         )
     )
@@ -8749,6 +8895,7 @@ def list_shop_day_sessions(shop: Shop, *, limit: int = 30, opened_by=None):
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "category",
         )
     )
@@ -8778,7 +8925,7 @@ def list_shop_day_sessions(shop: Shop, *, limit: int = 30, opened_by=None):
             shop=shop,
             created_at__gte=min_opened,
             created_at__lt=max_closed,
-        ).values("created_at", "cash_amount", "mpesa_amount", "card_amount")
+        ).values("created_at", "cash_amount", "mpesa_amount", "card_amount", "till_amount")
     )
     cleared_sales = list(
         ShopReceipt.objects.filter(
@@ -8796,6 +8943,7 @@ def list_shop_day_sessions(shop: Shop, *, limit: int = 30, opened_by=None):
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "return_payment_events",
         )
     )
@@ -8883,6 +9031,7 @@ def day_session_balance_summary(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "return_payment_events",
         )
     )
@@ -8902,6 +9051,7 @@ def day_session_balance_summary(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "category",
         )
     )
@@ -8940,6 +9090,7 @@ def day_session_balance_summary(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "return_payment_events",
         )
     )
@@ -9015,6 +9166,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "supplier_name",
             "supplier_phone_country_code",
             "supplier_phone_number",
@@ -9047,6 +9199,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             "cash": Decimal(row["cash_amount"] or 0),
             "mpesa": Decimal(row["mpesa_amount"] or 0),
             "card": Decimal(row["card_amount"] or 0),
+            "till": Decimal(row["till_amount"] or 0),
         }
         if row["category"] == ExpenseCategory.OWNER_DRAWINGS:
             # Drawing names are stamped "OWNER DRAWING · <drawer> · <split>".
@@ -9262,6 +9415,8 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
     pending_sales_cash = Decimal("0.00")
     pending_sales_mpesa = Decimal("0.00")
     pending_sales_card = Decimal("0.00")
+    pending_sales_till = Decimal("0.00")
+    issued_cogs = Decimal("0.00")
     receipts = (
         ShopReceipt.objects.filter(kind=ShopReceiptKind.SALE, **window)
         .select_related("created_by__user")
@@ -9282,15 +9437,19 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             # the status pick also lists inside sales_count/items sold.
             pending_sales_count += 1
             pending_sales_total += Decimal(receipt.total or 0)
-            pend_cash, pend_mpesa, pend_card = _receipt_original_tender(
-                receipt.cash_amount,
-                receipt.mpesa_amount,
-                receipt.return_payment_events,
-                card_amount=receipt.card_amount,
+            pend_cash, pend_mpesa, pend_card, pend_till = (
+                _receipt_original_tender(
+                    receipt.cash_amount,
+                    receipt.mpesa_amount,
+                    receipt.return_payment_events,
+                    card_amount=receipt.card_amount,
+                    till_amount=receipt.till_amount,
+                )
             )
             pending_sales_cash += pend_cash
             pending_sales_mpesa += pend_mpesa
             pending_sales_card += pend_card
+            pending_sales_till += pend_till
             if receipt.status in counted:
                 pending_sales_counted += 1
         if receipt.status in counted:
@@ -9308,6 +9467,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 qty = _qty(line.quantity) - _qty(line.returned_quantity)
                 if qty <= 0:
                     continue
+                issued_cogs += qty * Decimal(line.unit_cost or 0)
                 name = (line.item_name or "").strip() or "Item"
                 amount = (qty * Decimal(line.unit_price or 0)).quantize(
                     Decimal("0.01")
@@ -9319,6 +9479,13 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 agg["amount"] += amount
                 seller_agg["qty"] += qty
                 seller_agg["amount"] += amount
+        elif receipt.status == ShopReceiptStatus.ACTIVE:
+            # Pending receipts excluded by the status pick still add their
+            # value to expected sales — keep their goods cost in step.
+            for line in receipt.lines.all():
+                qty = _qty(line.quantity) - _qty(line.returned_quantity)
+                if qty > 0:
+                    issued_cogs += qty * Decimal(line.unit_cost or 0)
         if receipt.status in flagged_statuses:
             lines = list(receipt.lines.all())
             labels = [
@@ -9360,6 +9527,11 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 or user.username
             )
         lines = list(receipt.lines.all())
+        if receipt.status in counted:
+            for line in lines:
+                qty = _qty(line.quantity) - _qty(line.returned_quantity)
+                if qty > 0:
+                    issued_cogs += qty * Decimal(line.unit_cost or 0)
         labels = [
             f"{(line.item_name or '').strip() or 'Item'}"
             f" ×{_qty_label(line.quantity)}"
@@ -9394,12 +9566,14 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
         "cash": "Cash",
         "mpesa": "M-Pesa",
         "card": "Card",
+        "till": "M-Pesa Till",
     }
     credit_payment_rows = []
     credit_pay_totals = {
         "cash": Decimal("0.00"),
         "mpesa": Decimal("0.00"),
         "card": Decimal("0.00"),
+        "till": Decimal("0.00"),
     }
     converted_receipt_ids = set()
     for collection in _session_credit_collections(
@@ -9469,15 +9643,18 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
         cash = collection["cash"]
         mpesa = collection["mpesa"]
         card = collection["card"]
+        till = collection.get("till", Decimal("0.00"))
         credit_pay_totals["cash"] += cash
         credit_pay_totals["mpesa"] += mpesa
         credit_pay_totals["card"] += card
+        credit_pay_totals["till"] += till
         used_channels = [
             credit_channel_labels[key]
             for key, value in (
                 ("cash", cash),
                 ("mpesa", mpesa),
                 ("card", card),
+                ("till", till),
             )
             if value > 0
         ]
@@ -9528,11 +9705,12 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 f"{user.first_name or ''} {user.last_name or ''}".strip()
                 or user.username
             )
-        cash, mpesa, card = _receipt_original_tender(
+        cash, mpesa, card, till = _receipt_original_tender(
             receipt.cash_amount,
             receipt.mpesa_amount,
             receipt.return_payment_events,
             card_amount=receipt.card_amount,
+            till_amount=receipt.till_amount,
         )
         cleared_pending_rows.append(
             {
@@ -9548,7 +9726,8 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 "cash": cash,
                 "mpesa": mpesa,
                 "card": card,
-                "total": cash + mpesa + card,
+                "till": till,
+                "total": cash + mpesa + card + till,
             }
         )
 
@@ -9617,11 +9796,12 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 f"{user.first_name or ''} {user.last_name or ''}".strip()
                 or user.username
             )
-        cash, mpesa, card = _receipt_original_tender(
+        cash, mpesa, card, till = _receipt_original_tender(
             receipt.cash_amount,
             receipt.mpesa_amount,
             receipt.return_payment_events,
             card_amount=receipt.card_amount,
+            till_amount=receipt.till_amount,
         )
         cleared_elsewhere_rows.append(
             {
@@ -9640,7 +9820,8 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 "cash": cash,
                 "mpesa": mpesa,
                 "card": card,
-                "total": cash + mpesa + card,
+                "till": till,
+                "total": cash + mpesa + card + till,
             }
         )
 
@@ -9719,6 +9900,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 "cash": Decimal(row.cash_amount or 0),
                 "mpesa": Decimal(row.mpesa_amount or 0),
                 "card": Decimal(row.card_amount or 0),
+                "till": Decimal(row.till_amount or 0),
                 "amount": Decimal(row.amount or 0),
                 "by": recorded_by or "—",
             }
@@ -9769,6 +9951,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             "cash": pending_sales_cash,
             "mpesa": pending_sales_mpesa,
             "card": pending_sales_card,
+            "till": pending_sales_till,
         },
         "items_sold": items_sold,
         "sellers": sellers,
@@ -9780,6 +9963,9 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
         "cleared_elsewhere": cleared_elsewhere_rows,
         "trade_payments": trade_payment_rows,
         "gifts": _kind_totals(ShopReceiptKind.GIFT),
+        # Net buying cost of every item issued on the receipts feeding
+        # expected sales (sale + pending + credit + gift, returns netted).
+        "cogs": issued_cogs.quantize(Decimal("0.01")),
         "expenses": expense_rows,
         "drawings": drawing_rows,
         "prepayments": prepayment_rows,
@@ -9849,10 +10035,13 @@ def day_session_sales_profit(
     Expected sales = confirmed till sales + all still-pending receipts
     (``details["pending_sales"]`` — pending tender is never till money)
     + credit sales + gift issues. Actual sales = the money
-    that reached the till (``summary["sales_total"]``). Expected profit
-    charges every expense and stock purchase (paid + unpaid) and adds
-    customer prepayments; actual profit charges paid costs only. Credit and
-    gift figures are sale value — never till money.
+    that reached the till (``summary["sales_total"]``). Profit is true
+    margin: sales value net of returns (gift value is never revenue —
+    gifts charge their goods cost only) minus the cost of goods issued
+    (``details["cogs"]``) minus expenses. Stock purchases stay an asset
+    and prepayments are deposits — neither is deducted. Expected charges
+    every expense (paid + unpaid); actual charges paid costs only. Credit
+    and gift figures are sale value — never till money.
 
     `item_stock`/`shelf_stock` mirror the report's stock-section toggles —
     an off section's purchases are left out of both paid and unpaid stock,
@@ -9902,19 +10091,26 @@ def day_session_sales_profit(
     stock_paid = _money(summary.get("suppliers_paid"))
     prepayments_total = _money(summary.get("prepayments_total"))
     actual_sales = _money(summary.get("sales_total"))
+    gift_total = _money(gifts.get("total"))
     expected_sales = (
         actual_sales
         + _money(pending.get("total"))
         + _money(credit.get("total"))
-        + _money(gifts.get("total"))
+        + gift_total
     )
+    refunds_total = (
+        _money(summary.get("cash_refunds"))
+        + _money(summary.get("mpesa_refunds"))
+        + _money(summary.get("card_refunds"))
+    )
+    cogs = _money(details.get("cogs"))
     expenses_total = expenses_paid + expenses_unpaid
     stock_total = stock_paid + stock_unpaid
     expected_profit = (
-        expected_sales - expenses_total - stock_total + prepayments_total
+        expected_sales - gift_total - refunds_total - cogs - expenses_total
     )
     actual_profit = (
-        actual_sales - expenses_paid - stock_paid + prepayments_total
+        actual_sales - refunds_total - cogs - expenses_paid
     )
     return {
         "sales_count": int(details.get("sales_count") or 0),
@@ -9927,7 +10123,9 @@ def day_session_sales_profit(
         "credit_paid": _money(credit.get("paid")),
         "credit_due": _money(credit.get("due")),
         "gift_count": int(gifts.get("count") or 0),
-        "gift_total": _money(gifts.get("total")),
+        "gift_total": gift_total,
+        "cogs": cogs,
+        "refunds_total": refunds_total,
         "expected_sales": expected_sales,
         "actual_sales": actual_sales,
         "outstanding": expected_sales - actual_sales,
@@ -9976,6 +10174,7 @@ def day_report_channel_columns(*, summary: dict, channels: dict) -> list:
             ("cash", "Cash"),
             ("mpesa", "M-Pesa"),
             ("card", "Card"),
+            ("till", "M-Pesa Till"),
         )
         if channels.get(key) or _summary_channel_touched(summary, key)
     ]
@@ -10441,6 +10640,20 @@ def build_shop_day_report_pdf(
         )
         _sp_section("Costs & profit")
         _sp_row(
+            "Cost of goods sold",
+            "",
+            sp["cogs"],
+            sub="buying cost of items issued · net of returns",
+            minus=True,
+        )
+        _sp_row(
+            "Returns paid",
+            "",
+            sp["refunds_total"],
+            sub="money refunded on returned sales",
+            minus=True,
+        )
+        _sp_row(
             "Expenses",
             str(sp["expense_count"]),
             sp["expenses_total"],
@@ -10457,17 +10670,29 @@ def build_shop_day_report_pdf(
             sub=(
                 f"paid {_fmt(sp['stock_paid'])}"
                 f" · unpaid {_fmt(sp['stock_unpaid'])}"
+                " · inventory — not deducted from profit"
             ),
-            minus=True,
         )
         _sp_row(
             "Customer prepayments",
             str(sp["prepayments_count"]),
             sp["prepayments_total"],
-            sub="money received ahead of orders",
+            sub="deposits — till money, not profit",
         )
-        _sp_row("Expected profit", "", sp["expected_profit"], strong=True)
-        _sp_row("Actual profit", "", sp["actual_profit"], strong=True)
+        _sp_row(
+            "Expected profit",
+            "",
+            sp["expected_profit"],
+            strong=True,
+            sub="net sales − cost of goods − all expenses",
+        )
+        _sp_row(
+            "Actual profit",
+            "",
+            sp["actual_profit"],
+            strong=True,
+            sub="collected sales − cost of goods − expenses paid",
+        )
         _sp_row(
             "Unpaid obligations",
             "",
@@ -10478,7 +10703,7 @@ def build_shop_day_report_pdf(
             "Expected − actual gap",
             "",
             sp["profit_gap"],
-            sub="profit riding on uncollected sales and unpaid costs",
+            sub="profit riding on uncollected sales less unpaid expenses",
         )
 
         sp_head = [
@@ -10531,10 +10756,10 @@ def build_shop_day_report_pdf(
         head.append(Paragraph(_esc(label), head_cell_right))
     head.append(Paragraph("Total", head_cell_right))
 
-    def _money_row(label, cash_v, mpesa_v, card_v, total_v, *, strong=False, minus=False, color=None):
+    def _money_row(label, cash_v, mpesa_v, card_v, till_v, total_v, *, strong=False, minus=False, color=None):
         style_r = cell_strong_right if strong else cell_right
         style_l = cell_strong if strong else cell
-        values = {"cash": cash_v, "mpesa": mpesa_v, "card": card_v}
+        values = {"cash": cash_v, "mpesa": mpesa_v, "card": card_v, "till": till_v}
 
         def _ink(text):
             return f"<font color='{color}'>{text}</font>" if color else text
@@ -10554,6 +10779,7 @@ def build_shop_day_report_pdf(
         (summary.get("cash_refunds") or 0)
         + (summary.get("mpesa_refunds") or 0)
         + (summary.get("card_refunds") or 0)
+        + (summary.get("till_refunds") or 0)
     )
     # Cross-session pending clears: each money-flow row names the cashier
     # on the other side of the hand-off.
@@ -10587,6 +10813,7 @@ def build_shop_day_report_pdf(
             summary.get("opening_cash"),
             summary.get("opening_mpesa"),
             summary.get("opening_card"),
+            summary.get("opening_till"),
             summary.get("opening_total"),
         ),
         _money_row(
@@ -10594,6 +10821,7 @@ def build_shop_day_report_pdf(
             summary.get("cash_sales"),
             summary.get("mpesa_sales"),
             summary.get("card_sales"),
+            summary.get("till_sales"),
             summary.get("sales_total"),
         ),
         *(
@@ -10604,6 +10832,7 @@ def build_shop_day_report_pdf(
                     summary.get("credit_collected_cash"),
                     summary.get("credit_collected_mpesa"),
                     summary.get("credit_collected_card"),
+                    summary.get("credit_collected_till"),
                     summary.get("credit_collected_total"),
                 )
             ]
@@ -10618,6 +10847,7 @@ def build_shop_day_report_pdf(
                     summary.get("trade_collected_cash"),
                     summary.get("trade_collected_mpesa"),
                     summary.get("trade_collected_card"),
+                    summary.get("trade_collected_till"),
                     summary.get("trade_collected_total"),
                 )
             ]
@@ -10632,6 +10862,7 @@ def build_shop_day_report_pdf(
                     summary.get("prepayments_cash"),
                     summary.get("prepayments_mpesa"),
                     summary.get("prepayments_card"),
+                    summary.get("prepayments_till"),
                     summary.get("prepayments_total"),
                 )
             ]
@@ -10651,6 +10882,7 @@ def build_shop_day_report_pdf(
                     summary.get("cleared_pending_cash"),
                     summary.get("cleared_pending_mpesa"),
                     summary.get("cleared_pending_card"),
+                    summary.get("cleared_pending_till"),
                     summary.get("cleared_pending_total"),
                 )
             ]
@@ -10662,6 +10894,7 @@ def build_shop_day_report_pdf(
             summary.get("cash_refunds"),
             summary.get("mpesa_refunds"),
             summary.get("card_refunds"),
+            summary.get("till_refunds"),
             refunds_total,
             minus=True,
         ),
@@ -10670,6 +10903,7 @@ def build_shop_day_report_pdf(
                 _money_row(
                     "Expenses paid",
                     summary.get("expenses_paid"),
+                    None,
                     None,
                     None,
                     summary.get("expenses_paid"),
@@ -10686,6 +10920,7 @@ def build_shop_day_report_pdf(
                     summary.get("suppliers_paid"),
                     None,
                     None,
+                    None,
                     summary.get("suppliers_paid"),
                     minus=True,
                 )
@@ -10700,6 +10935,7 @@ def build_shop_day_report_pdf(
                     summary.get("drawings_cash"),
                     summary.get("drawings_mpesa"),
                     summary.get("drawings_card"),
+                    summary.get("drawings_till"),
                     summary.get("drawings_paid"),
                     minus=True,
                 )
@@ -10715,6 +10951,7 @@ def build_shop_day_report_pdf(
                     summary.get("trade_paid_cash"),
                     summary.get("trade_paid_mpesa"),
                     summary.get("trade_paid_card"),
+                    summary.get("trade_paid_till"),
                     summary.get("trade_paid_total"),
                     minus=True,
                 )
@@ -10727,6 +10964,7 @@ def build_shop_day_report_pdf(
             summary.get("expected_cash"),
             summary.get("expected_mpesa"),
             summary.get("expected_card"),
+            summary.get("expected_till"),
             summary.get("expected_total"),
             strong=True,
         ),
@@ -10748,6 +10986,7 @@ def build_shop_day_report_pdf(
                 summary.get("cleared_elsewhere_cash"),
                 summary.get("cleared_elsewhere_mpesa"),
                 summary.get("cleared_elsewhere_card"),
+                summary.get("cleared_elsewhere_till"),
                 summary.get("cleared_elsewhere_total"),
                 minus=True,
             ),
@@ -10770,6 +11009,7 @@ def build_shop_day_report_pdf(
                 summary.get("closing_cash"),
                 summary.get("closing_mpesa"),
                 summary.get("closing_card"),
+                summary.get("closing_till"),
                 summary.get("closing_total"),
                 strong=True,
             )
@@ -10781,6 +11021,7 @@ def build_shop_day_report_pdf(
                 summary.get("cash_variance"),
                 summary.get("mpesa_variance"),
                 summary.get("card_variance"),
+                summary.get("till_variance"),
                 summary.get("total_variance"),
                 strong=True,
                 color=variance_tone[1] if variance_tone else None,
@@ -11549,6 +11790,7 @@ def build_shop_day_report_pdf(
         "cash": summary.get("drawings_cash"),
         "mpesa": summary.get("drawings_mpesa"),
         "card": summary.get("drawings_card"),
+        "till": summary.get("drawings_till"),
     }
     _detail_table(
         "Drawings done",
@@ -11562,6 +11804,7 @@ def build_shop_day_report_pdf(
                             "cash": r["cash"],
                             "mpesa": r["mpesa"],
                             "card": r["card"],
+                            "till": r["till"],
                         }.get(key)
                     )
                     for key, _lbl in channel_cols
@@ -11874,7 +12117,7 @@ def day_sales_status_summary(session) -> dict:
             "confirmed": zero,
             "total": zero,
         }
-        for key in ("cash", "mpesa", "card")
+        for key in ("cash", "mpesa", "card", "till")
     ]
     method_by_key = {row["key"]: row for row in methods}
     totals = {"pending": zero, "confirmed": zero}
@@ -11886,7 +12129,7 @@ def day_sales_status_summary(session) -> dict:
             created_at__gte=window_start,
             created_at__lt=closed,
         )
-        .values("status", "total", "cash_amount", "mpesa_amount", "card_amount")
+        .values("status", "total", "cash_amount", "mpesa_amount", "card_amount", "till_amount")
     )
     for sale in sales:
         bucket = status_bucket.get(sale["status"])
@@ -11898,6 +12141,7 @@ def day_sales_status_summary(session) -> dict:
             ("cash", "cash_amount"),
             ("mpesa", "mpesa_amount"),
             ("card", "card_amount"),
+            ("till", "till_amount"),
         ):
             amount = _money_or_zero(sale.get(field))
             method_by_key[key][bucket] += amount
@@ -11938,8 +12182,9 @@ def shop_day_balance_channels(*, shop: Shop | None = None, pos=None) -> dict:
     show_cash = pos_channel_enabled(row, "cash") if row is not None else True
     show_mpesa = pos_channel_enabled(row, "mpesa")
     show_card = pos_channel_enabled(row, "card")
+    show_till = pos_channel_enabled(row, "till")
     # Keep open/close usable if every till toggle is off.
-    if not (show_cash or show_mpesa or show_card):
+    if not (show_cash or show_mpesa or show_card or show_till):
         show_cash = True
     labels = []
     if show_cash:
@@ -11948,6 +12193,8 @@ def shop_day_balance_channels(*, shop: Shop | None = None, pos=None) -> dict:
         labels.append("M-Pesa")
     if show_card:
         labels.append("card")
+    if show_till:
+        labels.append("M-Pesa Till")
     if len(labels) == 1:
         count_copy = labels[0]
     else:
@@ -11956,6 +12203,7 @@ def shop_day_balance_channels(*, shop: Shop | None = None, pos=None) -> dict:
         "cash": show_cash,
         "mpesa": show_mpesa,
         "card": show_card,
+        "till": show_till,
         "credit": False,
         "multi": len(labels) > 1,
         "count_copy": count_copy,
@@ -11979,18 +12227,22 @@ def till_summary_payload(summary: dict, *, channels: dict | None = None) -> dict
         "expected_cash": _int_money(summary.get("expected_cash")),
         "expected_mpesa": _int_money(summary.get("expected_mpesa")),
         "expected_card": _int_money(summary.get("expected_card")),
+        "expected_till": _int_money(summary.get("expected_till")),
         "opening_total": _int_money(summary.get("opening_total")),
         "cash_sales": _int_money(summary.get("cash_sales")),
         "mpesa_sales": _int_money(summary.get("mpesa_sales")),
         "card_sales": _int_money(summary.get("card_sales")),
+        "till_sales": _int_money(summary.get("till_sales")),
         "cash_refunds": _int_money(summary.get("cash_refunds")),
         "mpesa_refunds": _int_money(summary.get("mpesa_refunds")),
         "card_refunds": _int_money(summary.get("card_refunds")),
+        "till_refunds": _int_money(summary.get("till_refunds")),
         "expenses_paid": _int_money(summary.get("expenses_paid")),
         "drawings_paid": _int_money(summary.get("drawings_paid")),
         "drawings_cash": _int_money(summary.get("drawings_cash")),
         "drawings_mpesa": _int_money(summary.get("drawings_mpesa")),
         "drawings_card": _int_money(summary.get("drawings_card")),
+        "drawings_till": _int_money(summary.get("drawings_till")),
         "suppliers_paid": _int_money(summary.get("suppliers_paid")),
     }
     if channels is not None:
@@ -11998,6 +12250,7 @@ def till_summary_payload(summary: dict, *, channels: dict | None = None) -> dict
             "cash": bool(channels.get("cash")),
             "mpesa": bool(channels.get("mpesa")),
             "card": bool(channels.get("card")),
+            "till": bool(channels.get("till")),
         }
     return payload
 
@@ -12049,6 +12302,13 @@ def _parse_balance_fields(
             if channels["card"]
             else _default("card")
         ),
+        "till": (
+            _required_balance_amount(
+                payload, keys=("till_amount", "till"), label="M-Pesa Till"
+            )
+            if channels["till"]
+            else _default("till")
+        ),
         # Credit is not a till channel; keep the column at zero.
         "credit": zero,
     }
@@ -12090,6 +12350,7 @@ def open_shop_day(*, shop: Shop, payload: dict):
             "cash": last_closed.closing_cash,
             "mpesa": last_closed.closing_mpesa,
             "card": last_closed.closing_card,
+            "till": last_closed.closing_till,
             "credit": last_closed.closing_credit,
         }
     balances = _parse_balance_fields(payload, shop=shop, defaults=defaults)
@@ -12098,6 +12359,7 @@ def open_shop_day(*, shop: Shop, payload: dict):
         opening_cash=balances["cash"],
         opening_mpesa=balances["mpesa"],
         opening_card=balances["card"],
+        opening_till=balances["till"],
         opening_credit=balances["credit"],
         opened_by=authorising,
     )
@@ -12147,12 +12409,14 @@ def close_shop_day(*, shop: Shop, payload: dict):
             "cash": summary.get("expected_cash"),
             "mpesa": summary.get("expected_mpesa"),
             "card": summary.get("expected_card"),
+            "till": summary.get("expected_till"),
             "credit": summary.get("expected_credit"),
         },
     )
     session.closing_cash = balances["cash"]
     session.closing_mpesa = balances["mpesa"]
     session.closing_card = balances["card"]
+    session.closing_till = balances["till"]
     session.closing_credit = balances["credit"]
     session.closed_by = authorising
     session.closed_at = timezone.now()
@@ -12161,6 +12425,7 @@ def close_shop_day(*, shop: Shop, payload: dict):
             "closing_cash",
             "closing_mpesa",
             "closing_card",
+            "closing_till",
             "closing_credit",
             "closed_by",
             "closed_at",
@@ -12216,10 +12481,11 @@ def update_shop_day_balances(*, session, payload: dict):
                 "cash_amount": payload.get("opening_cash"),
                 "mpesa_amount": payload.get("opening_mpesa"),
                 "card_amount": payload.get("opening_card"),
+                "till_amount": payload.get("opening_till"),
             },
             shop=locked.shop,
         )
-        for key in ("cash", "mpesa", "card"):
+        for key in ("cash", "mpesa", "card", "till"):
             if not channels[key]:
                 continue
             setattr(locked, f"opening_{key}", opening[key])
@@ -12234,10 +12500,11 @@ def update_shop_day_balances(*, session, payload: dict):
                 "cash_amount": payload.get("closing_cash"),
                 "mpesa_amount": payload.get("closing_mpesa"),
                 "card_amount": payload.get("closing_card"),
+                "till_amount": payload.get("closing_till"),
             },
             shop=locked.shop,
         )
-        for key in ("cash", "mpesa", "card"):
+        for key in ("cash", "mpesa", "card", "till"):
             if not channels[key]:
                 continue
             setattr(locked, f"closing_{key}", closing[key])
@@ -12247,17 +12514,13 @@ def update_shop_day_balances(*, session, payload: dict):
     return locked
 
 
-def _locked_session_expense(
-    session, payload: dict, *, drawings: bool, window: bool = True
-):
+def _locked_session_expense(session, payload: dict, *, drawings: bool):
     """Fetch the expense/drawing the posted edit form targets.
 
-    The row must belong to the session's shop; ``drawings`` switches
-    between owner-drawing rows and regular expenses so each editor can
-    only reach its own kind. ``window`` also requires the row to sit
-    inside the session's [opened, closed) window — kept for expenses but
-    dropped for drawings, since an equity correction shouldn't depend on
-    which session happened to report the drawing.
+    The row must belong to the session's shop and sit inside the
+    session's [opened, closed) window; ``drawings`` switches between
+    owner-drawing rows and regular expenses so each editor can only
+    reach its own kind.
     """
     try:
         expense_id = int(payload.get("expense_id") or "")
@@ -12274,13 +12537,12 @@ def _locked_session_expense(
     label = "Drawing" if drawings else "Expense"
     if expense is None:
         raise ValidationError(f"{label} not found for this shop.")
-    if window:
-        opened = session_activity_start(session)
-        closed = _session_window_end(session)
-        if not (opened <= expense.created_at < closed):
-            raise ValidationError(
-                f"That {label.lower()} is outside this session."
-            )
+    opened = session_activity_start(session)
+    closed = _session_window_end(session)
+    if not (opened <= expense.created_at < closed):
+        raise ValidationError(
+            f"That {label.lower()} is outside this session."
+        )
     return expense
 
 
@@ -12347,18 +12609,15 @@ def _update_session_expense(session, payload: dict):
 
 
 def _update_session_drawing(session, payload: dict):
-    """Correct the channel amounts of one owner drawing at the shop.
+    """Correct the channel amounts of one owner drawing in the session.
 
     Drawings are always fully paid, so ``amount``/``amount_paid`` become
     the channel sum and the stamped ``OWNER DRAWING · <drawer> · <split>``
     name is rebuilt to match (a custom-stamped name is left untouched).
-    Any drawing at the session's shop is fair game — not just ones inside
-    the session window — so drawings recorded before day sessions existed
-    stay correctable.
+    Only drawings inside the session window are reachable — the editor
+    lists the same rows the day report shows.
     """
-    drawing = _locked_session_expense(
-        session, payload, drawings=True, window=False
-    )
+    drawing = _locked_session_expense(session, payload, drawings=True)
 
     channels = shop_day_balance_channels(shop=session.shop)
     zero = Decimal("0.00")
@@ -12387,9 +12646,14 @@ def _update_session_drawing(session, payload: dict):
         if channels.get("card")
         else zero
     )
-    if cash_amount < 0 or mpesa_amount < 0 or card_amount < 0:
+    till_amount = (
+        _optional_amount(payload.get("drawing_till"), label="M-Pesa Till")
+        if channels.get("till")
+        else zero
+    )
+    if cash_amount < 0 or mpesa_amount < 0 or card_amount < 0 or till_amount < 0:
         raise ValidationError("Drawing amounts cannot be negative.")
-    amount = cash_amount + mpesa_amount + card_amount
+    amount = cash_amount + mpesa_amount + card_amount + till_amount
     if amount <= 0:
         raise ValidationError("Enter a drawing amount.")
 
@@ -12403,6 +12667,8 @@ def _update_session_drawing(session, payload: dict):
             stamped.append(f"MPESA {mpesa_amount.quantize(Decimal('1'))}")
         if card_amount > 0:
             stamped.append(f"CARD {card_amount.quantize(Decimal('1'))}")
+        if till_amount > 0:
+            stamped.append(f"TILL {till_amount.quantize(Decimal('1'))}")
         name = " · ".join(stamped).upper()
 
     drawing.name = name
@@ -12411,6 +12677,7 @@ def _update_session_drawing(session, payload: dict):
     drawing.cash_amount = cash_amount
     drawing.mpesa_amount = mpesa_amount
     drawing.card_amount = card_amount
+    drawing.till_amount = till_amount
     drawing.save(
         update_fields=[
             "name",
@@ -12419,6 +12686,7 @@ def _update_session_drawing(session, payload: dict):
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
         ]
     )
     return drawing
@@ -12723,6 +12991,7 @@ PREPAYMENT_PAYMENT_METHODS = (
     (ShopPaymentMethod.CASH, "cash_amount"),
     (ShopPaymentMethod.MPESA, "mpesa_amount"),
     (ShopPaymentMethod.CARD, "card_amount"),
+    (ShopPaymentMethod.TILL, "till_amount"),
 )
 
 
@@ -12806,7 +13075,12 @@ def register_customer_prepayment(*, shop: Shop, profile, payload: dict) -> dict:
         raise ValidationError("Choose how the customer paid.")
     channel_field = dict(PREPAYMENT_PAYMENT_METHODS)[method]
 
-    amounts = {"cash_amount": 0, "mpesa_amount": 0, "card_amount": 0}
+    amounts = {
+        "cash_amount": 0,
+        "mpesa_amount": 0,
+        "card_amount": 0,
+        "till_amount": 0,
+    }
     amounts[channel_field] = amount
 
     client = None
@@ -12936,6 +13210,11 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
         if channels.get("card")
         else zero
     )
+    till_amount = (
+        _optional_amount(payload.get("till_amount"), label="M-Pesa Till")
+        if channels.get("till")
+        else zero
+    )
 
     # Backward-compatible single "amount" field → first enabled till channel.
     legacy_raw = payload.get("amount")
@@ -12943,6 +13222,7 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
         cash_amount == zero
         and mpesa_amount == zero
         and card_amount == zero
+        and till_amount == zero
         and legacy_raw is not None
         and str(legacy_raw).strip() != ""
     ):
@@ -12956,16 +13236,23 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
             mpesa_amount = legacy_amount
         elif channels.get("card"):
             card_amount = legacy_amount
+        elif channels.get("till"):
+            till_amount = legacy_amount
         else:
             cash_amount = legacy_amount
 
-    if cash_amount < 0 or mpesa_amount < 0 or card_amount < 0:
+    if cash_amount < 0 or mpesa_amount < 0 or card_amount < 0 or till_amount < 0:
         raise ValidationError("Drawing amounts cannot be negative.")
-    amount = cash_amount + mpesa_amount + card_amount
+    amount = cash_amount + mpesa_amount + card_amount + till_amount
     if amount <= 0:
         enabled_labels = [
             label
-            for key, label in (("cash", "cash"), ("mpesa", "M-Pesa"), ("card", "card"))
+            for key, label in (
+                ("cash", "cash"),
+                ("mpesa", "M-Pesa"),
+                ("card", "card"),
+                ("till", "M-Pesa Till"),
+            )
             if channels.get(key)
         ]
         raise ValidationError(
@@ -12982,6 +13269,8 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
         parts.append(f"MPESA {mpesa_amount.quantize(Decimal('1'))}")
     if card_amount > 0:
         parts.append(f"CARD {card_amount.quantize(Decimal('1'))}")
+    if till_amount > 0:
+        parts.append(f"TILL {till_amount.quantize(Decimal('1'))}")
     if not name or name == "OWNER DRAWING":
         name = " · ".join(parts).upper()
     if len(name) > 200:
@@ -12996,6 +13285,7 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
         cash_amount=cash_amount,
         mpesa_amount=mpesa_amount,
         card_amount=card_amount,
+        till_amount=till_amount,
         payment_status=ExpensePaymentStatus.PAID,
         supplier=None,
         supplier_name="",
@@ -13011,6 +13301,8 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
         breakdown.append(f"M-Pesa KSh {mpesa_amount.quantize(Decimal('1'))}")
     if card_amount > 0:
         breakdown.append(f"card KSh {card_amount.quantize(Decimal('1'))}")
+    if till_amount > 0:
+        breakdown.append(f"M-Pesa Till KSh {till_amount.quantize(Decimal('1'))}")
     breakdown_label = " + ".join(breakdown) if breakdown else f"KSh {amount_label}"
     return {
         "expense": expense,
@@ -13020,6 +13312,7 @@ def register_owner_drawing(*, shop: Shop, profile, payload: dict) -> dict:
         "cash_amount": cash_amount,
         "mpesa_amount": mpesa_amount,
         "card_amount": card_amount,
+        "till_amount": till_amount,
         "message": (
             f"Owner drawing of {breakdown_label} recorded for {shop.name} "
             f"(released by {staff_name}, taken by {drawer_name})."
@@ -13733,6 +14026,7 @@ def _supplier_detail_from_print(
             "cash_amount": "0",
             "mpesa_amount": "0",
             "card_amount": "0",
+            "till_amount": "0",
             "lines": lines,
             "returnable_lines": [],
         },
@@ -13800,6 +14094,7 @@ def get_shop_receipt_detail(*, shop: Shop, receipt_id: int, source: str = "pos")
                 "cash_amount": str(receipt.cash_amount),
                 "mpesa_amount": str(receipt.mpesa_amount),
                 "card_amount": str(getattr(receipt, "card_amount", 0) or 0),
+                "till_amount": str(getattr(receipt, "till_amount", 0) or 0),
                 "payment_methods": [
                     str(method) for method in pos_settings.enabled_payment_methods()
                 ],
@@ -13920,6 +14215,7 @@ def get_shop_receipt_detail(*, shop: Shop, receipt_id: int, source: str = "pos")
                 "cash_amount": str(prepay.cash_amount),
                 "mpesa_amount": str(prepay.mpesa_amount),
                 "card_amount": str(prepay.card_amount),
+                "till_amount": str(prepay.till_amount),
                 "payment_methods": [],
                 "require_mpesa_reference_on_confirm": False,
                 "lines": [
@@ -14978,12 +15274,14 @@ def return_shop_receipt_items(
     prior_cash = Decimal(receipt.cash_amount or 0)
     prior_mpesa = Decimal(receipt.mpesa_amount or 0)
     prior_card = Decimal(getattr(receipt, "card_amount", None) or 0)
+    prior_till = Decimal(getattr(receipt, "till_amount", None) or 0)
     if remaining_subtotal <= 0:
         tax_amount = Decimal("0.00")
         total = Decimal("0.00")
         cash_amount = Decimal("0.00")
         mpesa_amount = Decimal("0.00")
         card_amount = Decimal("0.00")
+        till_amount = Decimal("0.00")
         status = ShopReceiptStatus.CANCELLED
     else:
         tax_amount = (remaining_subtotal * tax_percent / Decimal("100")).quantize(
@@ -15002,9 +15300,10 @@ def return_shop_receipt_items(
         cash_amount = receipt.cash_amount
         mpesa_amount = receipt.mpesa_amount
         card_amount = getattr(receipt, "card_amount", 0) or Decimal("0.00")
+        till_amount = getattr(receipt, "till_amount", 0) or Decimal("0.00")
         if receipt.kind == ShopReceiptKind.SALE:
-            cash_amount, mpesa_amount, card_amount = _sale_tender_for_total(
-                receipt, total
+            cash_amount, mpesa_amount, card_amount, till_amount = (
+                _sale_tender_for_total(receipt, total)
             )
         elif receipt.kind not in {
             ShopReceiptKind.CREDIT,
@@ -15013,6 +15312,7 @@ def return_shop_receipt_items(
             # Credits and open trade-outs keep existing till splits; others reset.
             cash_amount = Decimal("0.00")
             mpesa_amount = Decimal("0.00")
+            till_amount = Decimal("0.00")
 
     receipt.subtotal = remaining_subtotal
     receipt.tax_amount = tax_amount
@@ -15020,6 +15320,7 @@ def return_shop_receipt_items(
     receipt.cash_amount = cash_amount
     receipt.mpesa_amount = mpesa_amount
     receipt.card_amount = card_amount
+    receipt.till_amount = till_amount
     receipt.status = status
     receipt.last_returned_at = now
     receipt.last_returned_by = authorising
@@ -15030,6 +15331,7 @@ def return_shop_receipt_items(
         "cash_amount",
         "mpesa_amount",
         "card_amount",
+        "till_amount",
         "status",
         "last_returned_at",
         "last_returned_by",
@@ -15040,6 +15342,7 @@ def return_shop_receipt_items(
         cash=prior_cash - Decimal(cash_amount or 0),
         mpesa=prior_mpesa - Decimal(mpesa_amount or 0),
         card=prior_card - Decimal(card_amount or 0),
+        till=prior_till - Decimal(till_amount or 0),
         by_id=authorising.pk if authorising else None,
     ):
         return_update_fields.append("return_payment_events")
@@ -15083,6 +15386,7 @@ def return_shop_receipt_items(
                 "cash_amount",
                 "mpesa_amount",
                 "card_amount",
+                "till_amount",
                 "credit_due_date",
                 "settled_from_credit",
                 "converted_from_kind",
@@ -15159,28 +15463,44 @@ def _resolve_confirm_receipt_status(raw: str | None) -> str:
 
 def _sale_tender_for_total(
     receipt, total: Decimal
-) -> tuple[Decimal, Decimal, Decimal]:
-    """Rebuild (cash, M-Pesa, card) split for a receipt's (new) sale total."""
+) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+    """Rebuild (cash, M-Pesa, card, till) split for a receipt's (new) sale total."""
     total = Decimal(total or 0).quantize(Decimal("0.01"))
     zero = Decimal("0.00")
     channels = payment_method_channels(receipt.payment_method)
-    orig_cash, orig_mpesa, orig_card = _receipt_original_tender(
+    orig_cash, orig_mpesa, orig_card, orig_till = _receipt_original_tender(
         receipt.cash_amount,
         receipt.mpesa_amount,
         getattr(receipt, "return_payment_events", None),
         card_amount=getattr(receipt, "card_amount", 0),
+        till_amount=getattr(receipt, "till_amount", 0),
     )
-    original = {"cash": orig_cash, "mpesa": orig_mpesa, "card": orig_card}
-    orig_total = (orig_cash + orig_mpesa + orig_card).quantize(Decimal("0.01"))
+    original = {
+        "cash": orig_cash,
+        "mpesa": orig_mpesa,
+        "card": orig_card,
+        "till": orig_till,
+    }
+    orig_total = (orig_cash + orig_mpesa + orig_card + orig_till).quantize(
+        Decimal("0.01")
+    )
 
-    def _blank() -> tuple[Decimal, Decimal, Decimal]:
-        return zero, zero, zero
+    def _blank() -> tuple[Decimal, Decimal, Decimal, Decimal]:
+        return zero, zero, zero, zero
+
+    def _result(mapping: dict) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+        return (
+            mapping.get("cash", zero),
+            mapping.get("mpesa", zero),
+            mapping.get("card", zero),
+            mapping.get("till", zero),
+        )
 
     if not channels:
         return _blank()
     if orig_total > 0 and total > 0:
         if orig_total == total:
-            return orig_cash, orig_mpesa, orig_card
+            return orig_cash, orig_mpesa, orig_card, orig_till
         ratio = total / orig_total
         scaled = {}
         # Last channel absorbs rounding drift so the split sums to total.
@@ -15190,24 +15510,19 @@ def _sale_tender_for_total(
             )
         last = channels[-1]
         scaled[last] = (total - sum(scaled.values())).quantize(Decimal("0.01"))
-        return scaled.get("cash", zero), scaled.get("mpesa", zero), scaled.get(
-            "card", zero
-        )
+        return _result(scaled)
 
     if len(channels) == 1:
-        result = {"cash": zero, "mpesa": zero, "card": zero}
-        result[channels[0]] = total
-        return result["cash"], result["mpesa"], result["card"]
+        result = {channels[0]: total}
+        return _result(result)
 
     # No original split to scale (legacy rows): spread evenly across channels.
     share = (total / Decimal(len(channels))).quantize(Decimal("0.01"))
-    result = {"cash": zero, "mpesa": zero, "card": zero}
-    for channel in channels[:-1]:
-        result[channel] = share
+    result = {channel: share for channel in channels[:-1]}
     result[channels[-1]] = (total - share * (len(channels) - 1)).quantize(
         Decimal("0.01")
     )
-    return result["cash"], result["mpesa"], result["card"]
+    return _result(result)
 
 
 @transaction.atomic
@@ -15390,8 +15705,8 @@ def reopen_cancelled_shop_receipt(
     tax_percent = Decimal(receipt.tax_percent or 0)
     tax_amount = (subtotal * tax_percent / Decimal("100")).quantize(Decimal("0.01"))
     total = (subtotal + tax_amount).quantize(Decimal("0.01"))
-    cash_amount, mpesa_amount, card_amount = _sale_tender_for_total(
-        receipt, total
+    cash_amount, mpesa_amount, card_amount, till_amount = (
+        _sale_tender_for_total(receipt, total)
     )
 
     receipt.subtotal = subtotal
@@ -15400,6 +15715,7 @@ def reopen_cancelled_shop_receipt(
     receipt.cash_amount = cash_amount
     receipt.mpesa_amount = mpesa_amount
     receipt.card_amount = card_amount
+    receipt.till_amount = till_amount
     receipt.amount_paid = total
     receipt.status = target_status
     receipt.return_payment_events = []
@@ -15413,6 +15729,7 @@ def reopen_cancelled_shop_receipt(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "amount_paid",
             "status",
             "return_payment_events",
@@ -15552,6 +15869,197 @@ def _parse_confirm_credit_amount(raw, *, due: Decimal) -> Decimal:
     return amount
 
 
+def independent_receipt_confirmation_enabled(*, pos=None) -> bool:
+    """Whether confirm-receipts tracks each role's check separately."""
+    row = pos or get_company_pos_settings()
+    return bool(getattr(row, "enable_independent_receipt_confirmation", False))
+
+
+def record_receipt_role_confirmation(*, receipt, actor):
+    """Upsert the actor's role check on a receipt (independent mode)."""
+    from .models import ShopReceiptRoleConfirmation
+
+    obj, _created = ShopReceiptRoleConfirmation.objects.update_or_create(
+        receipt=receipt,
+        role=actor.role,
+        defaults={"confirmed_by": actor},
+    )
+    return obj
+
+
+def remove_receipt_role_confirmation(*, receipt, role) -> int:
+    """Drop a role's check on a receipt; returns rows deleted."""
+    deleted, _ = receipt.role_confirmations.filter(role=role).delete()
+    return int(deleted)
+
+
+def receipt_role_confirmation_rows(receipt) -> list[dict]:
+    """Display rows for the per-role checks recorded on a receipt."""
+    from employees.models import EmployeeRole
+
+    checks = list(receipt.role_confirmations.all())
+    role_labels = dict(EmployeeRole.choices)
+    rows = []
+    for check in checks:
+        at = check.confirmed_at
+        rows.append(
+            {
+                "role": check.role,
+                "label": role_labels.get(check.role, check.role),
+                "by": employee_display_name(check.confirmed_by),
+                "at": (
+                    timezone.localtime(at).strftime("%d %b %Y · %H:%M")
+                    if at
+                    else ""
+                ),
+            }
+        )
+    return rows
+
+
+def _receipt_role_check_target(receipt) -> bool:
+    """Receipts a role may independently check on confirm-receipts —
+    the sale/credit kinds the page confirms (quotations/gifts/trades stay
+    review-only there), while not cancelled."""
+    return (
+        receipt.kind in {ShopReceiptKind.SALE, ShopReceiptKind.CREDIT}
+        and receipt.status != ShopReceiptStatus.CANCELLED
+    )
+
+
+def stamp_receipt_role_checks(payload: dict, *, profile, shop, receipt_id) -> dict:
+    """Attach independent-confirmation fields to a detail payload's receipt —
+    per-role checks, the viewer's own check state, and the simplified
+    check-only flag for roles without analytics/finalize-receipts."""
+    receipt = payload.get("receipt")
+    if not isinstance(receipt, dict):
+        return payload
+    from employees.module_permissions import employee_may
+
+    independent = independent_receipt_confirmation_enabled()
+    receipt["independent_confirm"] = independent
+    if not independent:
+        return payload
+    from .models import ShopReceipt
+
+    obj = ShopReceipt.objects.filter(pk=receipt_id, shop=shop).first()
+    checks = receipt_role_confirmation_rows(obj) if obj else []
+    checked_roles = {check["role"] for check in checks}
+    my_checked = profile is not None and profile.role in checked_roles
+    can_finalize = profile is not None and employee_may(
+        profile, "analytics", "finalize-receipts"
+    )
+    checkable = bool(obj and _receipt_role_check_target(obj))
+    check_only = bool(checkable and not can_finalize and not my_checked)
+    receipt["role_checks"] = checks
+    receipt["my_role_checked"] = my_checked
+    receipt["my_role_label"] = (
+        profile.get_role_display()
+        if profile is not None and hasattr(profile, "get_role_display")
+        else ""
+    )
+    receipt["can_finalize"] = can_finalize
+    receipt["check_only"] = check_only
+    receipt["can_uncheck"] = my_checked
+    if not can_finalize:
+        # The Confirm button is the check action for non-authority roles —
+        # offer it even on an already-confirmed receipt so late reviews
+        # still register their tick.
+        receipt["can_confirm"] = check_only
+    return payload
+
+
+@transaction.atomic
+def confirm_receipt_review(
+    *,
+    shop: Shop,
+    receipt_id: int,
+    actor,
+    mpesa_receipt_number: str = "",
+    payment_at=None,
+    amount=None,
+    payment_method: str = "",
+    cash_amount=None,
+    mpesa_amount=None,
+    card_amount=None,
+    till_amount=None,
+) -> dict:
+    """Confirm-receipts page confirm honoring independent-confirmation mode.
+
+    Off: identical to confirm_shop_receipt — the first confirm flips status.
+    On: the authorising role's check is recorded first; only a profile
+    holding analytics/finalize-receipts (shop cashier / IT support by
+    default) also flips the real status — everyone else's confirm stays a
+    per-role marker on the receipt.
+    """
+    from .models import ShopReceipt
+
+    if not independent_receipt_confirmation_enabled():
+        return confirm_shop_receipt(
+            shop=shop,
+            receipt_id=receipt_id,
+            actor=actor,
+            mpesa_receipt_number=mpesa_receipt_number,
+            payment_at=payment_at,
+            amount=amount,
+            payment_method=payment_method,
+            cash_amount=cash_amount,
+            mpesa_amount=mpesa_amount,
+            card_amount=card_amount,
+            till_amount=till_amount,
+        )
+
+    try:
+        receipt = ShopReceipt.objects.select_for_update().get(
+            pk=receipt_id, shop=shop
+        )
+    except ShopReceipt.DoesNotExist as exc:
+        raise ValidationError("Receipt not found for this shop.") from exc
+
+    from employees.module_permissions import employee_may
+
+    if employee_may(actor, "analytics", "finalize-receipts"):
+        # Authority check: run the real confirm first so a failed confirm
+        # leaves no stray tick, then record the role's marker on top.
+        result = confirm_shop_receipt(
+            shop=shop,
+            receipt_id=receipt_id,
+            actor=actor,
+            mpesa_receipt_number=mpesa_receipt_number,
+            payment_at=payment_at,
+            amount=amount,
+            payment_method=payment_method,
+            cash_amount=cash_amount,
+            mpesa_amount=mpesa_amount,
+            card_amount=card_amount,
+            till_amount=till_amount,
+        )
+        receipt.refresh_from_db()
+        if _receipt_role_check_target(receipt):
+            record_receipt_role_confirmation(receipt=receipt, actor=actor)
+        return result
+
+    if not _receipt_role_check_target(receipt):
+        raise ValidationError(
+            "This receipt cannot be checked here."
+        )
+
+    record_receipt_role_confirmation(receipt=receipt, actor=actor)
+    detail = get_shop_receipt_detail(shop=shop, receipt_id=receipt.pk)
+    role_label = actor.get_role_display() if hasattr(actor, "get_role_display") else actor.role
+    return {
+        **detail,
+        "ok": True,
+        "checked_only": True,
+        "message": (
+            f"{receipt.receipt_number} checked as {role_label} — "
+            "awaiting a final confirmation."
+        ),
+        "status": receipt.status,
+        "status_label": receipt.get_status_display(),
+    }
+
+
 @transaction.atomic
 def confirm_shop_receipt(
     *,
@@ -15565,6 +16073,7 @@ def confirm_shop_receipt(
     cash_amount=None,
     mpesa_amount=None,
     card_amount=None,
+    till_amount=None,
 ) -> dict:
     """Mark a pending sale as confirmed, or apply a credit confirm amount."""
     from .models import ShopReceipt
@@ -15637,7 +16146,7 @@ def confirm_shop_receipt(
     # confirm has nothing to reference.
     if is_credit:
         ref_method = (payment_method or "").strip().lower()
-        ref_applies = ref_method in {"mpesa", "card"} or (
+        ref_applies = ref_method in {"mpesa", "card", "till"} or (
             ref_method != "cash" and bool(ref or existing_ref)
         )
     else:
@@ -15686,7 +16195,7 @@ def confirm_shop_receipt(
         else:
             apply_amount = _parse_confirm_credit_amount(amount, due=due)
         method = (payment_method or "").strip().lower()
-        if method not in {"cash", "mpesa", "card"}:
+        if method not in {"cash", "mpesa", "card", "till"}:
             method = "mpesa" if ref or existing_ref else "cash"
         if apply_amount > 0:
             if method == "mpesa" and not pos_channel_enabled(pos, "mpesa"):
@@ -15700,6 +16209,10 @@ def confirm_shop_receipt(
             if method == "card" and not pos_channel_enabled(pos, "card"):
                 raise ValidationError(
                     "Card payments are disabled for this company."
+                )
+            if method == "till" and not pos_channel_enabled(pos, "till"):
+                raise ValidationError(
+                    "M-Pesa Till payments are disabled for this company."
                 )
             from shops.credit_settlement import record_credit_collection
 
@@ -15751,6 +16264,7 @@ def confirm_shop_receipt(
                         "cash_amount",
                         "mpesa_amount",
                         "card_amount",
+                        "till_amount",
                         "settled_from_credit",
                         "converted_from_kind",
                         "confirmed_payment_at",
@@ -15806,6 +16320,7 @@ def confirm_shop_receipt(
             receipt.cash_amount = Decimal("0.00")
             receipt.mpesa_amount = Decimal("0.00")
             receipt.card_amount = Decimal("0.00")
+            receipt.till_amount = Decimal("0.00")
             if len(channels) == 1:
                 setattr(receipt, f"{channels[0]}_amount", total)
             else:
@@ -15815,6 +16330,7 @@ def confirm_shop_receipt(
                         "cash": cash_amount,
                         "mpesa": mpesa_amount,
                         "card": card_amount,
+                        "till": till_amount,
                     },
                     total=total,
                 )
@@ -15826,6 +16342,7 @@ def confirm_shop_receipt(
                 "cash_amount",
                 "mpesa_amount",
                 "card_amount",
+                "till_amount",
             ]
     if cleared_credit:
         for field in (
@@ -15835,6 +16352,7 @@ def confirm_shop_receipt(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "settled_from_credit",
             "converted_from_kind",
         ):
@@ -16102,6 +16620,7 @@ def change_shop_receipt_kind(
     cash_amount=None,
     mpesa_amount=None,
     card_amount=None,
+    till_amount=None,
     mpesa_receipt_number: str = "",
     payment_at=None,
     client_name=None,
@@ -16253,8 +16772,8 @@ def change_shop_receipt_kind(
         )
         method = (payment_method or "").strip().lower()
         if source_kind == ShopReceiptKind.CREDIT:
-            if method not in {"cash", "mpesa", "card"}:
-                raise ValidationError("Choose cash, M-Pesa, or card.")
+            if method not in {"cash", "mpesa", "card", "till"}:
+                raise ValidationError("Choose cash, M-Pesa, card, or M-Pesa Till.")
             if not pos_channel_enabled(pos, method):
                 raise ValidationError(
                     f"{CHANNEL_LABELS.get(method, method)} payments are "
@@ -16326,6 +16845,7 @@ def change_shop_receipt_kind(
                     "cash_amount",
                     "mpesa_amount",
                     "card_amount",
+                    "till_amount",
                     "credit_due_date",
                     "settled_from_credit",
                 ):
@@ -16356,6 +16876,7 @@ def change_shop_receipt_kind(
             receipt.cash_amount = Decimal("0.00")
             receipt.mpesa_amount = Decimal("0.00")
             receipt.card_amount = Decimal("0.00")
+            receipt.till_amount = Decimal("0.00")
             if len(channels) == 1:
                 setattr(receipt, f"{channels[0]}_amount", total)
             else:
@@ -16365,6 +16886,7 @@ def change_shop_receipt_kind(
                         "cash": cash_amount,
                         "mpesa": mpesa_amount,
                         "card": card_amount,
+                        "till": till_amount,
                     },
                     total=total,
                 )
@@ -16379,6 +16901,7 @@ def change_shop_receipt_kind(
                 "cash_amount",
                 "mpesa_amount",
                 "card_amount",
+                "till_amount",
             ]
         if source_kind == ShopReceiptKind.QUOTATION:
             _receipt_kind_change_deduct_stock(
@@ -16420,6 +16943,7 @@ def change_shop_receipt_kind(
         "cash_amount",
         "mpesa_amount",
         "card_amount",
+        "till_amount",
         "mpesa_receipt_number",
         "amount_paid",
         "settled_from_credit",
@@ -16430,6 +16954,7 @@ def change_shop_receipt_kind(
     receipt.cash_amount = Decimal("0.00")
     receipt.mpesa_amount = Decimal("0.00")
     receipt.card_amount = Decimal("0.00")
+    receipt.till_amount = Decimal("0.00")
     receipt.mpesa_receipt_number = ""
     receipt.amount_paid = Decimal("0.00")
     receipt.settled_from_credit = False
@@ -16514,6 +17039,7 @@ def set_confirm_receipt_status(
     cash_amount=None,
     mpesa_amount=None,
     card_amount=None,
+    till_amount=None,
 ) -> dict:
     """Set a sales/credit receipt status from confirm-receipts."""
     from .models import ShopReceipt
@@ -16556,6 +17082,27 @@ def set_confirm_receipt_status(
             "Partially returned receipts can only be confirmed or fully cancelled here."
         )
 
+    if target == ShopReceiptStatus.CONFIRMED and (
+        independent_receipt_confirmation_enabled()
+    ):
+        # Independent mode routes every confirm through the review wrapper so
+        # a role's check registers even when the shared status already matches.
+        receipt_pk = receipt.pk
+        del receipt
+        return confirm_receipt_review(
+            shop=shop,
+            receipt_id=receipt_pk,
+            actor=actor,
+            mpesa_receipt_number=mpesa_receipt_number,
+            payment_at=payment_at,
+            amount=amount,
+            payment_method=payment_method,
+            cash_amount=cash_amount,
+            mpesa_amount=mpesa_amount,
+            card_amount=card_amount,
+            till_amount=till_amount,
+        )
+
     if current == target:
         detail = get_shop_receipt_detail(shop=shop, receipt_id=receipt.pk)
         return {
@@ -16570,7 +17117,7 @@ def set_confirm_receipt_status(
     del receipt
 
     if target == ShopReceiptStatus.CONFIRMED:
-        return confirm_shop_receipt(
+        return confirm_receipt_review(
             shop=shop,
             receipt_id=receipt_pk,
             actor=actor,
@@ -16581,6 +17128,7 @@ def set_confirm_receipt_status(
             cash_amount=cash_amount,
             mpesa_amount=mpesa_amount,
             card_amount=card_amount,
+            till_amount=till_amount,
         )
 
     if target == ShopReceiptStatus.CANCELLED:
@@ -16603,6 +17151,8 @@ def set_confirm_receipt_status(
         locked = ShopReceipt.objects.select_for_update().get(pk=receipt_pk, shop=shop)
         locked.status = ShopReceiptStatus.ACTIVE
         locked.save(update_fields=["status"])
+        # A fresh confirmation cycle — per-role checks restart too.
+        locked.role_confirmations.all().delete()
         detail = get_shop_receipt_detail(shop=shop, receipt_id=locked.pk)
         return {
             **detail,
@@ -16671,6 +17221,9 @@ def cancel_pending_shop_receipt(*, shop: Shop, receipt_id: int, actor) -> dict:
         raise ValidationError(
             "Only pending, confirmed, or partially returned receipts can be cancelled here."
         )
+
+    # A cancelled receipt ends the check cycle — drop per-role confirmations.
+    receipt.role_confirmations.all().delete()
 
     lines_payload = []
     for line in receipt.lines.all():

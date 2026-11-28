@@ -112,16 +112,42 @@ STORE_MANAGER_ROLES = frozenset(
 
 # Company accountant: financial oversight. Default-deny like the store
 # managers — explicit HR rows still override. Sees the analytics overview
-# hub, the Cashiers report (balances), stock + supplier analytics, the
-# stock-management view / movement / report pages, and the Cashiers report's
-# ?mode=settings panel (company defaults for cashier settings — the
-# accountant's "Accounts settings" sidebar link points there).
+# hub plus every read-only analytics section (revenue, Cashiers, sales,
+# credits, items, stock, supply, deliveries, quotations, gifts, tradings,
+# clients, employees, suppliers, expenses, receipts), the stock-management
+# view / movement / report pages, and the Cashiers report's ?mode=settings
+# panel (company defaults for cashier settings — the accountant's
+# "Accounts settings" sidebar link points there). confirm-receipts is
+# allowed so the accountant lands on and works the confirm-receipts page
+# — cancel/undo-confirmed still sit behind return-receipts, which stays
+# denied. The other write keys stay denied — edit-balances,
+# change-type/return receipts; account_pay (record payments) is allowed
+# so the accountant can clear credit receipts from the receipts browse /
+# client accounts. finalize-receipts is deliberately NOT in the set —
+# under independent receipt confirmation only a designated confirmer's
+# (cashier / IT support) check flips the real status; the accountant's
+# confirm stays a cross-check tick.
 ACCOUNTANT_ALLOWED_KEYS = frozenset(
     {
         ("analytics", "view"),
+        ("analytics", "confirm-receipts"),
+        ("analytics", "revenue"),
         ("analytics", "balances"),
+        ("analytics", "sales"),
+        ("analytics", "credits"),
+        ("analytics", "items"),
         ("analytics", "stock"),
+        ("analytics", "supply"),
+        ("analytics", "deliveries"),
+        ("analytics", "quotations"),
+        ("analytics", "gifts"),
+        ("analytics", "tradings"),
+        ("analytics", "clients"),
+        ("analytics", "employees"),
         ("analytics", "suppliers"),
+        ("analytics", "expenses"),
+        ("analytics", "receipts"),
+        ("analytics", "account_pay"),
         ("stock-management", "view"),
         ("stock-management", "movements"),
         ("stock-management", "report"),
@@ -131,6 +157,19 @@ ACCOUNTANT_ALLOWED_KEYS = frozenset(
         # The same permission also opens Settings → POS by URL, but nothing
         # links there for this role (settings/home stays denied).
         ("settings", "company-pos"),
+    }
+)
+
+# Roles whose confirm-receipts check also flips the real receipt status while
+# independent receipt confirmation is on — the designated confirmers are the
+# shop cashier and IT support: their check closes the receipt, and every
+# other role's confirm only leaves a cross-check tick. (HR rows can still
+# grant/deny the key per employee; SUPER_ADMIN passes every permission check
+# anyway.)
+FINALIZE_RECEIPT_DEFAULT_ROLES = frozenset(
+    {
+        EmployeeRole.SHOP_CASHIER,
+        EmployeeRole.IT_SUPPORT,
     }
 )
 
@@ -145,6 +184,8 @@ def role_default_permission(profile, module_slug: str, submodule_slug: str) -> b
         return (module_slug, submodule_slug) in STORE_MANAGER_ALLOWED_KEYS
     if role == EmployeeRole.COMPANY_ACCOUNTANT:
         return (module_slug, submodule_slug) in ACCOUNTANT_ALLOWED_KEYS
+    if (module_slug, submodule_slug) == ("analytics", "finalize-receipts"):
+        return role in FINALIZE_RECEIPT_DEFAULT_ROLES
     return True
 
 

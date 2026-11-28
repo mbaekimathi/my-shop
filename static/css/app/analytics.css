@@ -2317,6 +2317,11 @@
   background: color-mix(in srgb, #7c3aed 5%, transparent);
 }
 
+.ax-table--shops .ax-th--band-till,
+.ax-table--shops .ax-cell--band-till {
+  background: color-mix(in srgb, #0369a1 5%, transparent);
+}
+
 .ax-table--shops .ax-th--band-credits,
 .ax-table--shops .ax-cell--band-credits {
   background: color-mix(in srgb, var(--ok) 6%, transparent);
@@ -2337,6 +2342,10 @@
 
 .ax-table--shops tbody tr:nth-child(even) td.ax-cell--band-card {
   background: color-mix(in srgb, #7c3aed 8%, color-mix(in srgb, var(--line) 22%, transparent));
+}
+
+.ax-table--shops tbody tr:nth-child(even) td.ax-cell--band-till {
+  background: color-mix(in srgb, #0369a1 8%, color-mix(in srgb, var(--line) 22%, transparent));
 }
 
 .ax-table--shops tbody tr:nth-child(even) td.ax-cell--band-credits {
@@ -9339,6 +9348,116 @@ body.ax-credit-due-open {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Receipts browse — fills the card, scrolls sideways only when the
+   columns genuinely cannot fit; top bar and filters adapt to width. */
+.ax--list-table[data-ax-section="receipts"] .ax-top-main {
+  align-items: flex-start;
+}
+
+.ax--list-table[data-ax-section="receipts"] .ax-filters {
+  flex: 1 1 20rem;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .ax--list-table[data-ax-section="receipts"] .ax-table-wrap--list:has(.ax-table--receipts) {
+    overflow-x: auto;
+    border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 10px;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-table--receipts {
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+    table-layout: auto;
+    font-size: 0.8rem;
+  }
+
+  /* Client + Items are the flexible columns — let them wrap/shrink
+     instead of forcing the table wider than the card. */
+  .ax--list-table[data-ax-section="receipts"] .ax-table--receipts td[data-label="Client"] {
+    white-space: normal;
+    min-width: 7rem;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-table--receipts .ax-items-cell {
+    max-width: 15rem;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-table--receipts th.ax-th--item,
+  .ax--list-table[data-ax-section="receipts"] .ax-table--receipts td.ax-cell--primary {
+    width: 10rem;
+    min-width: 9rem;
+    max-width: 14rem;
+  }
+}
+
+@media (max-width: 899px) {
+  .ax--list-table[data-ax-section="receipts"] .ax-table--receipts {
+    min-width: 34rem;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-filters {
+    flex: 1 1 auto;
+    margin-left: 0;
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-filters select,
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="date"],
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="month"],
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="number"],
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="search"] {
+    flex: 1 1 9rem;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-table-search {
+    flex: 1 1 12rem;
+    max-width: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ax--list-table[data-ax-section="receipts"] .ax-top-actions {
+    width: 100%;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-top-actions .ax-apply {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 1 1 10rem;
+    gap: 0.35rem;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-filters {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-filters select,
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="date"],
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="month"],
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="number"],
+  .ax--list-table[data-ax-section="receipts"] .ax-filters input[type="search"] {
+    width: 100%;
+    min-width: 0;
+    max-width: none;
+    flex: none;
+  }
+
+  .ax--list-table[data-ax-section="receipts"] .ax-filters .ax-apply {
+    grid-column: 1 / -1;
+    width: 100%;
+  }
 }
 
 /* ============================================================

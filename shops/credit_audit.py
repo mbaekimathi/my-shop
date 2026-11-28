@@ -139,6 +139,7 @@ def log_credit_payment(
     kind = {
         "mpesa": ClientCreditAccountEventKind.PAYMENT_MPESA,
         "card": ClientCreditAccountEventKind.PAYMENT_CARD,
+        "till": ClientCreditAccountEventKind.PAYMENT_TILL,
     }.get(method, ClientCreditAccountEventKind.PAYMENT_CASH)
     ref_bit = f" · Ref {mpesa_receipt_number}" if mpesa_receipt_number else ""
     due_after = _due_amount(receipt.total, receipt.amount_paid)
@@ -437,6 +438,7 @@ def build_client_credit_audit_trail(*, profile, client_id: int, request=None) ->
             ClientCreditAccountEventKind.PAYMENT_CASH,
             ClientCreditAccountEventKind.PAYMENT_MPESA,
             ClientCreditAccountEventKind.PAYMENT_CARD,
+            ClientCreditAccountEventKind.PAYMENT_TILL,
         }:
             payment_count += 1
         elif kind in {
@@ -691,6 +693,7 @@ def build_credit_audits(*, profile, request=None, event_kind: str = "") -> dict:
             ClientCreditAccountEventKind.PAYMENT_CASH,
             ClientCreditAccountEventKind.PAYMENT_MPESA,
             ClientCreditAccountEventKind.PAYMENT_CARD,
+            ClientCreditAccountEventKind.PAYMENT_TILL,
         }:
             payment_count += 1
             if event.amount is not None:
@@ -825,6 +828,7 @@ _CLEAR_EVENT_KINDS = frozenset(
         ClientCreditAccountEventKind.PAYMENT_CASH,
         ClientCreditAccountEventKind.PAYMENT_MPESA,
         ClientCreditAccountEventKind.PAYMENT_CARD,
+        ClientCreditAccountEventKind.PAYMENT_TILL,
         ClientCreditAccountEventKind.CREDIT_CANCELLED,
     }
 )
@@ -838,6 +842,7 @@ def _event_cleared_credit(event) -> bool:
         ClientCreditAccountEventKind.PAYMENT_CASH,
         ClientCreditAccountEventKind.PAYMENT_MPESA,
         ClientCreditAccountEventKind.PAYMENT_CARD,
+        ClientCreditAccountEventKind.PAYMENT_TILL,
     }:
         return False
     receipt = getattr(event, "receipt", None)
@@ -855,6 +860,7 @@ def _event_cleared_credit_fast(event) -> bool:
         ClientCreditAccountEventKind.PAYMENT_CASH,
         ClientCreditAccountEventKind.PAYMENT_MPESA,
         ClientCreditAccountEventKind.PAYMENT_CARD,
+        ClientCreditAccountEventKind.PAYMENT_TILL,
     }:
         return False
     meta = event.meta or {}
@@ -1062,6 +1068,7 @@ def build_credit_follow_ups_page(*, profile, request=None) -> dict:
             ClientCreditAccountEventKind.PAYMENT_CASH,
             ClientCreditAccountEventKind.PAYMENT_MPESA,
             ClientCreditAccountEventKind.PAYMENT_CARD,
+            ClientCreditAccountEventKind.PAYMENT_TILL,
         } and not is_cleared:
             continue
         if not is_follow_up and not is_cleared:

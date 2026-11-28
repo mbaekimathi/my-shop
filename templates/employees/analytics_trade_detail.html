@@ -155,6 +155,12 @@
               <span>Card</span>
             </label>
             {% endif %}
+            {% if pos_pay_till %}
+            <label class="td-method">
+              <input type="radio" name="payment_method" value="till"{% if not pos_pay_cash and not pos_pay_mpesa and not pos_pay_card %} checked{% endif %}>
+              <span>M-Pesa Till</span>
+            </label>
+            {% endif %}
           </div>
           <label class="td-field">
             <span>Amount paid</span>

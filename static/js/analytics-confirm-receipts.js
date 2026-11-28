@@ -56,6 +56,9 @@
   const submitConfirmBtn = modal?.querySelector(
     "[data-confirm-receipt-submit]"
   );
+  const uncheckBtn = modal?.querySelector("[data-confirm-receipt-uncheck]");
+  const uncheckUrlTemplate =
+    root.getAttribute("data-receipt-uncheck-url") || "";
 
   let detailSeq = 0;
   let rowsSeq = 0;
@@ -63,6 +66,7 @@
   let currentShopId = null;
   let autoConfirmOnLoad = false;
   let confirmMode = false;
+  let uncheckMode = false;
   let confirmVerified = false;
   let verifyTimer = null;
   let verifySeq = 0;
@@ -404,6 +408,15 @@
     return `KSh ${money(row.amount)}`;
   };
 
+  const roleChecksLabel = (row) => {
+    const checks = Array.isArray(row.role_checks) ? row.role_checks : [];
+    if (!checks.length) return "";
+    const names = checks
+      .map((check) => String(check.label || check.role || "").trim())
+      .filter(Boolean);
+    return names.length ? `Checked: ${names.join(" · ")}` : "";
+  };
+
   const renderRowHtml = (row) => {
     const actionable = Boolean(
       row.can_confirm || row.can_cancel || row.can_set_pending
@@ -418,6 +431,7 @@
     const when = escapeHtml(row.when || "");
     const paidWhen = escapeHtml(row.paid_when || "—");
     const paidVia = escapeHtml(row.paid_via || "");
+    const checksLabel = escapeHtml(roleChecksLabel(row));
     const searchText = escapeHtml(row.search_text || row.number || "");
     const selectCell = actionable
       ? `<td class="ax-col-select" data-label="Select">
@@ -443,6 +457,8 @@
   data-require-confirm-details="${
     row.require_mpesa_reference_on_confirm ? "1" : "0"
   }"
+  data-check-only="${row.check_only ? "1" : "0"}"
+  data-my-role-checked="${row.my_role_checked ? "1" : "0"}"
   data-credit-clear-on-confirm="${row.credit_clear_on_confirm ? "1" : "0"}"
   data-credit-confirm-notice="${escapeHtml(row.credit_confirm_notice || "")}"
   data-search-text="${searchText}"
@@ -453,6 +469,11 @@
     <div class="ax-confirm-stack">
       <span class="ax-confirm-stack-main">${number}</span>
       <span class="shop-receipt-status ${statusClass(status)}">${statusLabel}</span>
+      ${
+        checksLabel
+          ? `<span class="ax-confirm-stack-sub ax-confirm-checks">${checksLabel}</span>`
+          : ""
+      }
     </div>
   </td>
   <td class="ax-confirm-client-phone" data-label="Client">
@@ -583,6 +604,7 @@
     currentShopId = null;
     autoConfirmOnLoad = false;
     confirmMode = false;
+    uncheckMode = false;
     confirmVerified = false;
     busy = false;
   };
@@ -671,6 +693,9 @@
     const cardAmount = (
       modalBody?.querySelector("[data-confirm-card-amount]")?.value || ""
     ).trim();
+    const tillAmount = (
+      modalBody?.querySelector("[data-confirm-till-amount]")?.value || ""
+    ).trim();
     return {
       paymentAt,
       paymentDate,
@@ -692,6 +717,7 @@
       cashAmount,
       mpesaAmount,
       cardAmount,
+      tillAmount,
       refApplies: confirmRefApplies(),
     };
   };
@@ -719,6 +745,7 @@
       cashAmount,
       mpesaAmount,
       cardAmount,
+      tillAmount,
       refApplies,
     } = confirmFieldValues();
     const saleConvert = kindChanged && targetKind === "sale";
@@ -743,6 +770,7 @@
       cash: cashAmount,
       mpesa: mpesaAmount,
       card: cardAmount,
+      till: tillAmount,
     };
     const splitChannels = confirmMethodChannels(method);
     const splitOk =
@@ -755,16 +783,20 @@
           Number.isFinite(Number(splitValues[channel]))
       );
     const methodOk = !confirmMethodRequired() || Boolean(method);
-    submitConfirmBtn.disabled = !(
-      confirmMode &&
-      !busy &&
-      confirmVerified &&
-      detailsOk &&
-      amountOk &&
-      splitOk &&
-      clientOk &&
-      methodOk
-    );
+    const checkOnly =
+      uncheckMode || Boolean(currentDetail?.receipt?.check_only);
+    submitConfirmBtn.disabled = checkOnly
+      ? !(confirmMode && !busy && confirmVerified)
+      : !(
+          confirmMode &&
+          !busy &&
+          confirmVerified &&
+          detailsOk &&
+          amountOk &&
+          splitOk &&
+          clientOk &&
+          methodOk
+        );
   };
 
   const syncActionButtons = () => {
@@ -784,6 +816,10 @@
     if (cancelConfirmBtn) {
       cancelConfirmBtn.hidden = !confirmMode;
       cancelConfirmBtn.disabled = busy;
+    }
+    if (uncheckBtn) {
+      uncheckBtn.hidden = confirmMode || !receipt.can_uncheck;
+      uncheckBtn.disabled = busy;
     }
     if (submitConfirmBtn) {
       submitConfirmBtn.hidden = !confirmMode;
@@ -820,6 +856,23 @@
     if (refInput && !refInput.value) {
       refInput.value = String(receipt.mpesa_receipt_number || "").trim();
     }
+    // Check-only / uncheck flows keep just the staff code — the payment
+    // detail fields only matter to a finaliser's real confirm.
+    const checkOnly = uncheckMode || Boolean(receipt.check_only);
+    const fieldsWrap = panel?.querySelector(".shop-receipt-confirm-fields");
+    if (fieldsWrap) fieldsWrap.hidden = checkOnly;
+    const leadEl = panel?.querySelector("[data-confirm-lead]");
+    if (leadEl) {
+      if (uncheckMode) {
+        const roleLabel = String(
+          currentDetail?.receipt?.my_role_label || "this role"
+        );
+        leadEl.textContent = `Enter a staff 6-digit ID from ${roleLabel} to remove their check.`;
+      } else if (receipt.check_only) {
+        leadEl.textContent =
+          "Record this role's check — a designated confirmer still finalises the receipt.";
+      }
+    }
     syncConfirmKindFields();
     const amountInput = modalBody?.querySelector("[data-confirm-credit-amount]");
     if (amountInput) {
@@ -834,12 +887,17 @@
     }, 40);
     const creditNotice = String(receipt.credit_confirm_notice || "").trim();
     setConfirmStatus(
-      creditNotice ||
-        (confirmMethodRequired()
-          ? "Select how the receipt was paid, then enter the staff 6-digit ID to confirm."
-          : receipt.require_mpesa_reference_on_confirm && confirmRefApplies()
-            ? "Payment time defaults to now. Enter the reference number and staff 6-digit ID."
-            : "Payment time defaults to now. Enter staff 6-digit ID to confirm.")
+      uncheckMode
+        ? "Enter the staff 6-digit ID to remove the check."
+        : receipt.check_only
+          ? "Enter the staff 6-digit ID to record the check."
+          : creditNotice ||
+              (confirmMethodRequired()
+                ? "Select how the receipt was paid, then enter the staff 6-digit ID to confirm."
+                : receipt.require_mpesa_reference_on_confirm &&
+                    confirmRefApplies()
+                  ? "Payment time defaults to now. Enter the reference number and staff 6-digit ID."
+                  : "Payment time defaults to now. Enter staff 6-digit ID to confirm.")
     );
     syncSubmitConfirm();
     refreshIcons();
@@ -907,15 +965,24 @@
     cash: ["cash"],
     mpesa: ["mpesa"],
     card: ["card"],
+    till: ["till"],
     both: ["cash", "mpesa"],
     cash_card: ["cash", "card"],
+    cash_till: ["cash", "till"],
     mpesa_card: ["mpesa", "card"],
+    mpesa_till: ["mpesa", "till"],
+    card_till: ["card", "till"],
     cash_mpesa_card: ["cash", "mpesa", "card"],
+    cash_mpesa_till: ["cash", "mpesa", "till"],
+    cash_card_till: ["cash", "card", "till"],
+    mpesa_card_till: ["mpesa", "card", "till"],
+    cash_mpesa_card_till: ["cash", "mpesa", "card", "till"],
   };
   const CONFIRM_CHANNEL_LABELS = {
     cash: "Cash",
     mpesa: "M-Pesa",
     card: "Card",
+    till: "M-Pesa Till",
   };
   const confirmMethodChannels = (method) =>
     CONFIRM_METHOD_CHANNELS[String(method || "").toLowerCase()] || [];
@@ -994,7 +1061,7 @@
     wrap.hidden = channels.length < 2;
     if (channels.length < 2) return;
     const receipt = currentDetail?.receipt || {};
-    for (const channel of ["cash", "mpesa", "card"]) {
+    for (const channel of ["cash", "mpesa", "card", "till"]) {
       const field = wrap.querySelector(`[data-confirm-split-${channel}]`);
       const input = wrap.querySelector(`[data-confirm-${channel}-amount]`);
       const on = channels.includes(channel);
@@ -1101,6 +1168,7 @@
     }
     if (modalActions) modalActions.hidden = false;
     confirmMode = false;
+    uncheckMode = false;
     confirmVerified = false;
     syncActionButtons();
 
@@ -1166,10 +1234,18 @@
       cash: "Cash",
       mpesa: "M-Pesa",
       card: "Card",
+      till: "M-Pesa Till",
       both: "Cash + M-Pesa",
       cash_card: "Cash + Card",
+      cash_till: "Cash + Till",
       mpesa_card: "M-Pesa + Card",
+      mpesa_till: "M-Pesa + Till",
+      card_till: "Card + Till",
       cash_mpesa_card: "Cash + M-Pesa + Card",
+      cash_mpesa_till: "Cash + M-Pesa + Till",
+      cash_card_till: "Cash + Card + Till",
+      mpesa_card_till: "M-Pesa + Card + Till",
+      cash_mpesa_card_till: "Cash + M-Pesa + Card + Till",
     };
     const currentMethod = String(receipt.payment_method || "")
       .trim()
@@ -1335,6 +1411,7 @@
       ${splitFieldFor("cash")}
       ${splitFieldFor("mpesa")}
       ${splitFieldFor("card")}
+      ${splitFieldFor("till")}
     </div>`;
     }
     const refAppliesInitial =
@@ -1347,7 +1424,7 @@
       ? "Enter the amount received. Full balance clears and confirms the credit; a smaller amount records a partial confirmation."
       : "Confirm this sale. Payment date & time default to now — adjust them if the payment happened earlier, then confirm.";
     const confirmPanelHtml = `<div class="shop-receipt-return shop-receipt-confirm" data-confirm-panel hidden>
-  <p class="shop-receipt-muted">
+  <p class="shop-receipt-muted" data-confirm-lead>
     ${confirmLead}
     ${
       requireConfirmDetails
@@ -1511,6 +1588,18 @@
         }
         <div><dt>Served by</dt><dd>${escapeHtml(receipt.cashier || "—")}</dd></div>
         <div><dt>Client</dt><dd>${escapeHtml(clientLine || "Walk-in")}</dd></div>
+        ${
+          Array.isArray(receipt.role_checks) && receipt.role_checks.length
+            ? `<div><dt>Checked by</dt><dd>${receipt.role_checks
+                .map(
+                  (check) =>
+                    `${escapeHtml(check.label || check.role || "")}${
+                      check.by ? ` (${escapeHtml(check.by)})` : ""
+                    }`
+                )
+                .join(" · ")}</dd></div>`
+            : ""
+        }
         ${
           existingRef
             ? `<div><dt>Reference</dt><dd>${escapeHtml(existingRef)}</dd></div>`
@@ -1676,10 +1765,16 @@ ${confirmPanelHtml}`;
     if (!targets.length) return;
 
     if (mode === "confirm") {
+      // Independent mode: a non-authority role's "confirm" is a per-role
+      // check — no payment details, so it can run for every selected row.
+      const checkOnly =
+        targets[0].getAttribute("data-check-only") === "1";
       // Credits need an amount in the modal (full clear or partial confirmation).
-      const creditTargets = targets.filter(
-        (row) => row.getAttribute("data-receipt-kind") === "credit"
-      );
+      const creditTargets = checkOnly
+        ? []
+        : targets.filter(
+            (row) => row.getAttribute("data-receipt-kind") === "credit"
+          );
       if (creditTargets.length) {
         if (creditTargets.length === 1 && targets.length === 1) {
           openConfirmWithDetails(creditTargets[0]);
@@ -1692,12 +1787,15 @@ ${confirmPanelHtml}`;
         return;
       }
       // Always open the modal so payment time + reference can be entered
-      // (required when compulsory is on; optional when off).
-      if (targets.length === 1) {
+      // (required when compulsory is on; optional when off). Check-only
+      // targets just record a role tick — no details to collect.
+      if (targets.length === 1 && !checkOnly) {
         openConfirmWithDetails(targets[0]);
         return;
       }
-      const needsDetails = targets.filter(rowRequiresConfirmDetails);
+      const needsDetails = checkOnly
+        ? []
+        : targets.filter(rowRequiresConfirmDetails);
       if (needsDetails.length) {
         window.alert(
           "Compulsory details are enabled. Open each receipt, enter the payment date & time (plus the reference number for M-Pesa/Card payments), then confirm it."
@@ -1706,9 +1804,11 @@ ${confirmPanelHtml}`;
         return;
       }
       // Multiple optional confirms: allow silent bulk, or open first to enter details.
-      const enterDetails = window.confirm(
-        `Confirm ${targets.length} receipts now?\n\nOK = confirm without reference/payment time\nCancel = open the first receipt to enter details`
-      );
+      const enterDetails =
+        checkOnly ||
+        window.confirm(
+          `Confirm ${targets.length} receipts now?\n\nOK = confirm without reference/payment time\nCancel = open the first receipt to enter details`
+        );
       if (!enterDetails) {
         openConfirmWithDetails(targets[0]);
         return;
@@ -1932,7 +2032,7 @@ ${confirmPanelHtml}`;
     const target = event.target;
     if (
       target?.matches?.(
-        "[data-confirm-cash-amount], [data-confirm-mpesa-amount], [data-confirm-card-amount]"
+        "[data-confirm-cash-amount], [data-confirm-mpesa-amount], [data-confirm-card-amount], [data-confirm-till-amount]"
       )
     ) {
       autoBalanceSplit(target);
@@ -1954,13 +2054,94 @@ ${confirmPanelHtml}`;
     }
   });
 
-  const submitConfirm = async () => {
-    if (!currentDetail?.receipt?.id || !confirmUrlTemplate || !currentShopId) {
+  const submitUncheck = async () => {
+    if (!currentDetail?.receipt?.id || !uncheckUrlTemplate || !currentShopId) {
       return;
     }
     const code = (
       modalBody?.querySelector("[data-confirm-login-code]")?.value || ""
     ).trim();
+    setActionBusy(true);
+    try {
+      const res = await fetch(
+        urlFor(uncheckUrlTemplate, currentShopId, currentDetail.receipt.id),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            "X-CSRFToken": getCsrf(),
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({ login_code: code }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setConfirmStatus(data.error || "Could not remove the check.", {
+          error: true,
+        });
+        setActionBusy(false);
+        syncSubmitConfirm();
+        return;
+      }
+      uncheckMode = false;
+      closeModal();
+      loadRows();
+    } catch (_err) {
+      setConfirmStatus("Could not remove the check.", { error: true });
+      setActionBusy(false);
+      syncSubmitConfirm();
+    }
+  };
+
+  const submitConfirm = async () => {
+    if (!currentDetail?.receipt?.id || !confirmUrlTemplate || !currentShopId) {
+      return;
+    }
+    if (uncheckMode) {
+      await submitUncheck();
+      return;
+    }
+    const code = (
+      modalBody?.querySelector("[data-confirm-login-code]")?.value || ""
+    ).trim();
+    if (currentDetail?.receipt?.check_only) {
+      // Check-only: the staff code is the whole payload — the server records
+      // this role's tick; a finaliser still flips the real status later.
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          urlFor(confirmUrlTemplate, currentShopId, currentDetail.receipt.id),
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              "X-CSRFToken": getCsrf(),
+            },
+            credentials: "same-origin",
+            body: JSON.stringify({ login_code: code }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          setConfirmStatus(data.error || "Could not record the check.", {
+            error: true,
+          });
+          setActionBusy(false);
+          syncSubmitConfirm();
+          return;
+        }
+        closeModal();
+        loadRows();
+      } catch (_err) {
+        setConfirmStatus("Could not record the check.", { error: true });
+        setActionBusy(false);
+        syncSubmitConfirm();
+      }
+      return;
+    }
     const {
       paymentAt,
       ref,
@@ -1978,6 +2159,7 @@ ${confirmPanelHtml}`;
       cashAmount,
       mpesaAmount,
       cardAmount,
+      tillAmount,
       refApplies,
     } = confirmFieldValues();
     const receipt = currentDetail?.receipt || {};
@@ -2071,6 +2253,7 @@ ${confirmPanelHtml}`;
         cash: Number(cashAmount),
         mpesa: Number(mpesaAmount),
         card: Number(cardAmount),
+        till: Number(tillAmount),
       };
       const total = confirmReceiptTotal();
       const labels = methodChannels
@@ -2164,6 +2347,7 @@ ${confirmPanelHtml}`;
             body.mpesa_amount = mpesaAmount;
           }
           if (methodChannels.includes("card")) body.card_amount = cardAmount;
+          if (methodChannels.includes("till")) body.till_amount = tillAmount;
         }
       } else if (credit) {
         body.amount = amount;
@@ -2173,6 +2357,7 @@ ${confirmPanelHtml}`;
         if (methodChannels.includes("cash")) body.cash_amount = cashAmount;
         if (methodChannels.includes("mpesa")) body.mpesa_amount = mpesaAmount;
         if (methodChannels.includes("card")) body.card_amount = cardAmount;
+        if (methodChannels.includes("till")) body.till_amount = tillAmount;
       }
       const res = await fetch(
         urlFor(confirmUrlTemplate, currentShopId, currentDetail.receipt.id),
@@ -2250,7 +2435,14 @@ ${confirmPanelHtml}`;
   };
 
   startConfirmBtn?.addEventListener("click", () => setConfirmMode(true));
-  cancelConfirmBtn?.addEventListener("click", () => setConfirmMode(false));
+  cancelConfirmBtn?.addEventListener("click", () => {
+    uncheckMode = false;
+    setConfirmMode(false);
+  });
+  uncheckBtn?.addEventListener("click", () => {
+    uncheckMode = true;
+    setConfirmMode(true);
+  });
   submitConfirmBtn?.addEventListener("click", submitConfirm);
   setPendingBtn?.addEventListener("click", () => submitModalStatus("pending"));
   setCancelledBtn?.addEventListener("click", () =>

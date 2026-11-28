@@ -85,6 +85,13 @@
             <em data-till-card>{{ open_summary.expected_card|floatformat:0 }}</em>
           </li>
           {% endif %}
+          {% if balance_channels.till %}
+          <li class="is-till">
+            <i data-lucide="store" aria-hidden="true"></i>
+            <span>M-Pesa Till</span>
+            <em data-till-till>{{ open_summary.expected_till|floatformat:0 }}</em>
+          </li>
+          {% endif %}
         </ul>
       </div>
       <details class="shop-day-live-detail">
@@ -103,6 +110,9 @@
           {% if balance_channels.card %}
           <li><span>Card sales</span><em data-till-card-sales>{{ open_summary.card_sales|floatformat:0 }}</em></li>
           {% endif %}
+          {% if balance_channels.till %}
+          <li><span>M-Pesa Till sales</span><em data-till-till-sales>{{ open_summary.till_sales|floatformat:0 }}</em></li>
+          {% endif %}
           {% if balance_channels.cash %}
           <li data-till-cash-refunds-row{% if not open_summary.cash_refunds %} hidden{% endif %}>
             <span>Cash returns</span><em>−<span data-till-cash-refunds>{{ open_summary.cash_refunds|floatformat:0 }}</span></em>
@@ -118,6 +128,11 @@
             <span>Card returns</span><em>−<span data-till-card-refunds>{{ open_summary.card_refunds|floatformat:0 }}</span></em>
           </li>
           {% endif %}
+          {% if balance_channels.till %}
+          <li data-till-till-refunds-row{% if not open_summary.till_refunds %} hidden{% endif %}>
+            <span>M-Pesa Till returns</span><em>−<span data-till-till-refunds>{{ open_summary.till_refunds|floatformat:0 }}</span></em>
+          </li>
+          {% endif %}
           <li><span>Expenses (cash)</span><em>−<span data-till-expenses>{{ open_summary.expenses_paid|floatformat:0 }}</span></em></li>
           {% if balance_channels.multi %}
           {% if balance_channels.cash %}
@@ -128,6 +143,9 @@
           {% endif %}
           {% if balance_channels.card %}
           <li><span>Drawings (card)</span><em>−<span data-till-drawings-card>{{ open_summary.drawings_card|floatformat:0 }}</span></em></li>
+          {% endif %}
+          {% if balance_channels.till %}
+          <li><span>Drawings (M-Pesa Till)</span><em>−<span data-till-drawings-till>{{ open_summary.drawings_till|floatformat:0 }}</span></em></li>
           {% endif %}
           {% else %}
           <li><span>Drawings</span><em>−<span data-till-drawings>{{ open_summary.drawings_paid|floatformat:0 }}</span></em></li>
@@ -160,6 +178,9 @@
           {% if balance_channels.card %}
           · Card {{ last_closed.closing_card|floatformat:0 }}
           {% endif %}
+          {% if balance_channels.till %}
+          · M-Pesa Till {{ last_closed.closing_till|floatformat:0 }}
+          {% endif %}
           {% else %}
           No day recorded yet.
           {% endif %}
@@ -175,7 +196,7 @@
       </div>
       <div>
         <strong>Owner drawings</strong>
-        <p>Director draws (cash / M-Pesa / card) are recorded on the drawings page.</p>
+        <p>Director draws (cash / M-Pesa / card / M-Pesa Till) are recorded on the drawings page.</p>
         <p class="shop-day-status-actions">
           <a href="{{ drawings_url }}" class="btn btn--ghost">
             <i data-lucide="hand-coins" aria-hidden="true"></i>
@@ -267,6 +288,21 @@
             >
           </label>
           {% endif %}
+          {% if balance_channels.till %}
+          <label class="shop-cart-input is-till">
+            <span><i data-lucide="store" aria-hidden="true"></i> M-Pesa Till</span>
+            <input
+              type="text"
+              name="till_amount"
+              min="0"
+              step="0.01"
+              inputmode="decimal"
+              required
+              value="{{ form_data.till_amount }}"
+              placeholder="0"
+            >
+          </label>
+          {% endif %}
         </div>
 
         <label class="shop-cart-input">
@@ -306,5 +342,5 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script src="{% static 'js/my-shop-day.js' %}?v=17"></script>
+<script src="{% static 'js/my-shop-day.js' %}?v=18"></script>
 {% endblock %}

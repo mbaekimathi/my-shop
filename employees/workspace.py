@@ -662,8 +662,8 @@ def _dashboard_analytics_section_links(role, *, active_slug=None, profile=None):
         wanted = ("credits",)
     elif role == EmployeeRole.COMPANY_ACCOUNTANT:
         # Dashboard shortcuts mirror the accountant's read-only scope:
-        # Cashiers report + Suppliers.
-        wanted = ("balances", "suppliers")
+        # Cashiers report + Credits + Suppliers + Clients.
+        wanted = ("balances", "credits", "suppliers", "clients")
     elif role in (
         EmployeeRole.IT_SUPPORT,
         EmployeeRole.COMPANY_MANAGER,
@@ -1108,12 +1108,11 @@ def _stock_management_shelf_links(role, profile):
 
 
 def _it_support_shelf_stock_available(profile):
-    """Whether IT support should see shelf-stock links (permission + shop)."""
-    from .module_permissions import employee_may
+    """Whether the profile should see shelf-stock links (read access + a shelf-mode shop in scope)."""
+    from .store_stock_views import profile_can_view_shelf_stock, shelf_mode_shops
 
-    if profile is not None and not employee_may(profile, "my-shop", "shelf_stock"):
+    if profile is not None and not profile_can_view_shelf_stock(profile):
         return False
-    from .store_stock_views import shelf_mode_shops
 
     if profile is None:
         return bool(shelf_mode_shops())
@@ -1712,19 +1711,28 @@ SELL_POPUP_TOGGLES = (
     ("sell_pay_cash", "Sell popup — Cash payments"),
     ("sell_pay_mpesa", "Sell popup — M-Pesa payments"),
     ("sell_pay_card", "Sell popup — Card payments"),
+    ("sell_pay_till", "Sell popup — Till payments"),
     ("sell_edit_prices", "Sell popup — Edit item prices"),
 )
 SELL_POPUP_PREF_KEYS = frozenset(key for key, _label in SELL_POPUP_TOGGLES)
 
-SELL_PAYMENT_CHANNELS = ("cash", "mpesa", "card")
+SELL_PAYMENT_CHANNELS = ("cash", "mpesa", "card", "till")
 SELL_PAYMENT_LABELS = {
     "cash": "Cash",
     "mpesa": "M-Pesa",
     "card": "Card",
+    "till": "M-Pesa Till",
     "both": "Cash + M-Pesa",
     "cash_card": "Cash + Card",
+    "cash_till": "Cash + Till",
     "mpesa_card": "M-Pesa + Card",
+    "mpesa_till": "M-Pesa + Till",
+    "card_till": "Card + Till",
     "cash_mpesa_card": "Cash + M-Pesa + Card",
+    "cash_mpesa_till": "Cash + M-Pesa + Till",
+    "cash_card_till": "Cash + Card + Till",
+    "mpesa_card_till": "M-Pesa + Card + Till",
+    "cash_mpesa_card_till": "Cash + M-Pesa + Card + Till",
 }
 
 
@@ -1755,21 +1763,18 @@ def set_cashier_sell_pref(profile, key: str, enabled: bool):
 
 def sell_payment_methods(profile) -> list:
     """Payment methods the employee's Sell popup offers (pref-derived)."""
-    channels = [
+    from shops.models import PAYMENT_METHOD_CHANNELS
+
+    enabled = frozenset(
         channel
         for channel in SELL_PAYMENT_CHANNELS
         if cashier_sell_pref_enabled(profile, f"sell_pay_{channel}")
+    )
+    return [
+        method
+        for method, channels in PAYMENT_METHOD_CHANNELS.items()
+        if channels and frozenset(channels) <= enabled
     ]
-    methods = list(channels)
-    if "cash" in channels and "mpesa" in channels:
-        methods.append("both")
-    if "cash" in channels and "card" in channels:
-        methods.append("cash_card")
-    if "mpesa" in channels and "card" in channels:
-        methods.append("mpesa_card")
-    if len(channels) == len(SELL_PAYMENT_CHANNELS):
-        methods.append("cash_mpesa_card")
-    return methods
 
 
 def sell_kinds_allowed(profile) -> list:
@@ -2265,7 +2270,7 @@ def _cashier_dashboard_links(role, *, active_slug=None, profile=None):
             _link(
                 "Receipts",
                 "receipt",
-                href=analytics_receipts_url(role),
+                href=_receipts_nav_url(role, profile),
                 active=active_slug == "receipts",
             )
         )
@@ -2336,6 +2341,7 @@ def sidebar_for_role_dashboard(
         EmployeeRole.IT_SUPPORT,
         EmployeeRole.COMPANY_MANAGER,
         EmployeeRole.SHOP_MANAGER,
+        EmployeeRole.COMPANY_ACCOUNTANT,
     )
     skip_slugs = ("whatsapp",) if role in comms_roles else ()
     if role in split_stock_roles:
@@ -2426,6 +2432,7 @@ def sidebar_for_role_dashboard(
         )
     if role == EmployeeRole.COMPANY_ACCOUNTANT:
         from .module_permissions import employee_may
+        from shops.services import company_pos_analytics_section_visible
 
         if profile is None or employee_may(
             profile, "my-shop", "prepayments"
@@ -2436,6 +2443,18 @@ def sidebar_for_role_dashboard(
                     "piggy-bank",
                     href=prepayment_list_url(profile),
                     active=active_slug == "prepayments",
+                )
+            )
+        if profile is None or (
+            employee_may(profile, "analytics", "receipts")
+            and company_pos_analytics_section_visible("receipts")
+        ):
+            primary.append(
+                _link(
+                    "Receipts",
+                    "receipt",
+                    href=_receipts_nav_url(role, profile),
+                    active=active_slug == "receipts",
                 )
             )
     primary.append(
@@ -3278,9 +3297,13 @@ def sidebar_for_stock_management(
 
     if role in full_workflow_roles:
         primary = [_link("Dashboard", "layout-dashboard", href=dashboard_url)]
-        # IT support runs the split stock nav — item links only; shelf stock
-        # lives on the Shelf stock management tab linked from the dashboard.
-        item_only = role == EmployeeRole.IT_SUPPORT
+        # IT support + the company accountant run the split stock nav — item
+        # links only; shelf stock lives on the Shelf stock management tab
+        # linked from the dashboard.
+        item_only = role in (
+            EmployeeRole.IT_SUPPORT,
+            EmployeeRole.COMPANY_ACCOUNTANT,
+        )
 
         def _tabbed(url):
             """Keep sidebar links inside the Shelf stock tab when it is on."""
@@ -4017,6 +4040,16 @@ def analytics_receipts_url(role):
     return f"{analytics_confirm_receipts_url(role)}?kind=sales_credits"
 
 
+def _receipts_nav_url(role, profile):
+    """Receipts nav target — the confirm-receipts landing when allowed,
+    else the read-only receipts browse section."""
+    from .module_permissions import employee_may
+
+    if profile is None or employee_may(profile, "analytics", "confirm-receipts"):
+        return analytics_receipts_url(role)
+    return analytics_section_url(role, "receipts")
+
+
 def analytics_return_receipts_url(role):
     return reverse(
         "employees:analytics_return_receipts",
@@ -4071,11 +4104,7 @@ def sidebar_for_analytics(role, *, active_view="overview", profile=None):
             _link(
                 section["label"],
                 section["icon"],
-                href=(
-                    analytics_receipts_url(role)
-                    if section["slug"] == "receipts"
-                    else analytics_section_url(role, section["slug"])
-                ),
+                href=analytics_section_url(role, section["slug"]),
                 active=section["slug"] == active_view,
             )
         )
@@ -4195,7 +4224,7 @@ def sidebar_for_analytics_section(
                 _link(
                     "Receipts",
                     "receipt",
-                    href=analytics_receipts_url(role),
+                    href=analytics_section_url(role, "receipts"),
                     active=False,
                 )
             )

@@ -283,7 +283,7 @@
     </header>
 
     <p class="sheet-hint">
-      Receipt number, type, client, phone, items, total, and date &amp; time for the selected filters.
+      Receipt number, type, client, phone, items, {% if document.show_balance %}balance{% else %}total{% endif %}, and date &amp; time for the selected filters.
       Use the blank Reference column to write a reference number.
       {% if receipt_status_label %} · {{ receipt_status_label }}{% endif %}
     </p>
@@ -297,7 +297,7 @@
           <th>Client</th>
           <th>Phone</th>
           <th>Items</th>
-          <th class="num">Total</th>
+          <th class="num">{% if document.show_balance %}Balance{% else %}Total{% endif %}</th>
           <th class="col-when">Date &amp; time</th>
           <th class="col-reference">Reference</th>
         </tr>
@@ -310,7 +310,7 @@
           <td>{{ row.client_name }}</td>
           <td>{{ row.phone }}</td>
           <td>{{ row.items }}</td>
-          <td class="num">{{ row.total }}</td>
+          <td class="num">{% if document.show_balance %}{{ row.balance }}{% else %}{{ row.total }}{% endif %}</td>
           <td class="col-when">{{ row.when }}</td>
           <td class="col-reference">&nbsp;</td>
         </tr>

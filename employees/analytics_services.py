@@ -30,7 +30,7 @@ from django.db.models.functions import Coalesce, Greatest, TruncDay, TruncHour, 
 from django.http import Http404
 from django.utils import timezone
 
-from employees.models import EmployeeProfile, EmployeeStatus
+from employees.models import EmployeeProfile, EmployeeRole, EmployeeStatus
 from items.models import (
     Item,
     ShelfItem,
@@ -69,6 +69,7 @@ from shops.services import (
     _qty_number,
     format_simple_doc_number,
     get_effective_pos_settings,
+    independent_receipt_confirmation_enabled,
     prepayment_doc_code,
     receipt_tally_code,
 )
@@ -383,6 +384,23 @@ def _pos_feature_flags(row=None) -> dict:
             "enable_cash_card",
             "enable_mpesa_card",
             "enable_cash_mpesa_card",
+            "enable_card_till",
+            "enable_cash_card_till",
+            "enable_mpesa_card_till",
+            "enable_cash_mpesa_card_till",
+        )
+    )
+    till = any(
+        getattr(row, toggle, False)
+        for toggle in (
+            "enable_till",
+            "enable_cash_till",
+            "enable_mpesa_till",
+            "enable_card_till",
+            "enable_cash_mpesa_till",
+            "enable_cash_card_till",
+            "enable_mpesa_card_till",
+            "enable_cash_mpesa_card_till",
         )
     )
     return {
@@ -396,16 +414,26 @@ def _pos_feature_flags(row=None) -> dict:
         "cash": cash
         or combo
         or getattr(row, "enable_cash_card", False)
-        or getattr(row, "enable_cash_mpesa_card", False),
+        or getattr(row, "enable_cash_mpesa_card", False)
+        or getattr(row, "enable_cash_till", False)
+        or getattr(row, "enable_cash_mpesa_till", False)
+        or getattr(row, "enable_cash_card_till", False)
+        or getattr(row, "enable_cash_mpesa_card_till", False),
         "mpesa": mpesa
         or combo
         or getattr(row, "enable_mpesa_card", False)
-        or getattr(row, "enable_cash_mpesa_card", False),
+        or getattr(row, "enable_cash_mpesa_card", False)
+        or getattr(row, "enable_mpesa_till", False)
+        or getattr(row, "enable_cash_mpesa_till", False)
+        or getattr(row, "enable_mpesa_card_till", False)
+        or getattr(row, "enable_cash_mpesa_card_till", False),
         "card": card,
+        "till": till,
         "pay_cash": cash,
         "pay_mpesa": mpesa,
         "pay_card": bool(getattr(row, "enable_card", False)),
-        "credit_collections": credit and (cash or mpesa or card),
+        "pay_till": bool(getattr(row, "enable_till", False)),
+        "credit_collections": credit and (cash or mpesa or card or till),
         "delivery": bool(getattr(row, "enable_cart_delivery", True)),
     }
 
@@ -421,6 +449,10 @@ def _check_account_pay_method(method: str) -> None:
         raise ValidationError("Cash payments are disabled for this company.")
     if method == "card" and not flags.get("pay_card", False):
         raise ValidationError("Card payments are disabled for this company.")
+    if method == "till" and not flags.get("pay_till", False):
+        raise ValidationError(
+            "M-Pesa Till payments are disabled for this company."
+        )
 
 
 # Column / metric / tile labels that only make sense while the matching
@@ -481,9 +513,26 @@ _POS_GATED_LABELS = {
     "Actual closing Card": ("card",),
     "Closing Card variance": ("card",),
     "Card till (period)": ("card",),
+    "M-Pesa Till": ("till",),
+    "M-Pesa Till sales": ("till",),
+    "Live M-Pesa Till": ("till",),
+    "Open M-Pesa Till": ("till",),
+    "Exp. open M-Pesa Till": ("till",),
+    "Open M-Pesa Till var": ("till",),
+    "Exp. close M-Pesa Till": ("till",),
+    "Close M-Pesa Till": ("till",),
+    "Close M-Pesa Till var": ("till",),
+    "Expected opening M-Pesa Till": ("till",),
+    "Actual opening M-Pesa Till": ("till",),
+    "Opening M-Pesa Till variance": ("till",),
+    "Expected closing M-Pesa Till": ("till",),
+    "Actual closing M-Pesa Till": ("till",),
+    "Closing M-Pesa Till variance": ("till",),
+    "M-Pesa Till till (period)": ("till",),
     "Paid cash": ("credit", "pay_cash"),
     "Paid M-Pesa": ("credit", "pay_mpesa"),
     "Paid card": ("credit", "pay_card"),
+    "Paid M-Pesa Till": ("credit", "pay_till"),
     "Paid total": ("credit_collections",),
     "Unpaid": ("credit",),
 }
@@ -866,8 +915,8 @@ def apply_account_payment(
         raise ValidationError("Unknown payment type.")
 
     method = (payment_method or "cash").strip().lower()
-    if kind == "credit" and method not in ("cash", "mpesa", "card"):
-        raise ValidationError("Choose cash, M-Pesa, or card.")
+    if kind == "credit" and method not in ("cash", "mpesa", "card", "till"):
+        raise ValidationError("Choose cash, M-Pesa, card, or M-Pesa Till.")
     if kind != "credit":
         method = "cash"
     _check_account_pay_method(method)
@@ -1027,7 +1076,7 @@ def apply_account_payment(
                 (_due_amount(row.total, row.amount_paid) for row in all_open),
                 _zero(),
             )
-            pay_label = {"mpesa": "M-Pesa", "card": "Card"}.get(method, "Cash")
+            pay_label = {"mpesa": "M-Pesa", "card": "Card", "till": "M-Pesa Till"}.get(method, "Cash")
             ref_bit = (
                 f" · Ref {mpesa_receipt_number}" if mpesa_receipt_number else ""
             )
@@ -1493,8 +1542,8 @@ def apply_credit_receipt_payment(
     from django.db import transaction
 
     method = (payment_method or "cash").strip().lower()
-    if method not in ("cash", "mpesa", "card"):
-        raise ValidationError("Choose cash, M-Pesa, or card.")
+    if method not in ("cash", "mpesa", "card", "till"):
+        raise ValidationError("Choose cash, M-Pesa, card, or till.")
     _check_account_pay_method(method)
 
     pay_amount = _parse_pay_amount(amount)
@@ -1586,7 +1635,7 @@ def apply_credit_receipt_payment(
                 _zero(),
             )
 
-        pay_label = {"mpesa": "M-Pesa", "card": "Card"}.get(method, "Cash")
+        pay_label = {"mpesa": "M-Pesa", "card": "Card", "till": "M-Pesa Till"}.get(method, "Cash")
         ref_bit = f" · Ref {mpesa_receipt_number}" if mpesa_receipt_number else ""
         status = _payment_status_for_due(due_after, receipt.amount_paid)
         converted_note = (
@@ -4638,6 +4687,7 @@ def _confirm_receipt_sale_rows(
         ShopReceipt.objects.filter(shop_id__in=shop_ids)
         .filter(kind_match)
         .select_related("shop", "created_by", "created_by__user")
+        .prefetch_related("role_confirmations__confirmed_by__user")
         .annotate(
             has_customer_delivery=Exists(
                 ShopDelivery.objects.filter(receipt_id=OuterRef("pk"))
@@ -4683,10 +4733,14 @@ def _confirm_receipt_sale_rows(
 
     def _serialize(receipts):
         from shops.services import (
+            _receipt_role_check_target,
             credit_confirm_state,
             get_effective_pos_settings,
+            independent_receipt_confirmation_enabled,
+            receipt_role_confirmation_rows,
         )
 
+        independent_confirm = independent_receipt_confirmation_enabled()
         rows = []
         require_by_shop: dict[int, bool] = {}
         for row in receipts:
@@ -4794,6 +4848,14 @@ def _confirm_receipt_sale_rows(
                 credit_confirm_notice = ""
                 credit_due = "0.00"
                 credit_paid = "0.00"
+            role_checks = (
+                receipt_role_confirmation_rows(row)
+                if independent_confirm
+                else []
+            )
+            role_checkable = bool(
+                independent_confirm and _receipt_role_check_target(row)
+            )
             rows.append(
                 {
                     "receipt_id": row.pk,
@@ -4822,6 +4884,8 @@ def _confirm_receipt_sale_rows(
                     "can_set_pending": can_set_pending,
                     "can_edit_status": can_edit_status,
                     "require_mpesa_reference_on_confirm": require_by_shop[shop_pk],
+                    "role_checks": role_checks,
+                    "role_checkable": role_checkable,
                     "is_partial_confirmation": is_partial_confirmation,
                     "credit_clear_on_confirm": credit_clear_on_confirm,
                     "credit_clear_mode": credit_clear_mode,
@@ -5249,9 +5313,32 @@ def _confirm_receipts_collect_rows(
 
 
 def _confirm_rows_apply_permissions(rows, profile):
-    """Hide cancel/undo affordances when the profile may not return receipts."""
+    """Hide cancel/undo affordances when the profile may not return receipts,
+    and stamp the profile's independent-confirmation flags on each row."""
     from .module_permissions import employee_may
+    from shops.services import independent_receipt_confirmation_enabled
 
+    independent = independent_receipt_confirmation_enabled()
+    can_finalize = profile is not None and employee_may(
+        profile, "analytics", "finalize-receipts"
+    )
+    for row in rows:
+        checked_roles = {check["role"] for check in row.get("role_checks") or []}
+        my_checked = profile is not None and profile.role in checked_roles
+        row["my_role_checked"] = my_checked
+        row["can_finalize"] = can_finalize
+        check_only = bool(
+            independent
+            and not can_finalize
+            and row.get("role_checkable")
+            and not my_checked
+        )
+        row["check_only"] = check_only
+        if independent and not can_finalize:
+            # A non-authority role's "confirm" records their own check — even
+            # on an already-confirmed receipt (a late review still registers).
+            row["can_confirm"] = check_only
+            row["can_edit_status"] = check_only
     if employee_may(profile, "analytics", "return-receipts"):
         return rows
     for row in rows:
@@ -5297,6 +5384,9 @@ def serialize_confirm_receipt_rows(rows) -> list[dict]:
                 "can_cancel": bool(row.get("can_cancel")),
                 "can_set_pending": bool(row.get("can_set_pending")),
                 "can_edit_status": bool(row.get("can_edit_status")),
+                "role_checks": row.get("role_checks") or [],
+                "my_role_checked": bool(row.get("my_role_checked")),
+                "check_only": bool(row.get("check_only")),
                 "require_mpesa_reference_on_confirm": bool(
                     row.get("require_mpesa_reference_on_confirm")
                 ),
@@ -5424,12 +5514,23 @@ def build_confirm_receipts_page(*, profile, request, include_rows: bool = True) 
         "employees:analytics_receipt_verify_login",
         kwargs={"role_segment": segment},
     )
+    uncheck_template = reverse(
+        "employees:analytics_receipt_role_uncheck",
+        kwargs={
+            "role_segment": segment,
+            "shop_id": 0,
+            "receipt_id": 0,
+        },
+    )
+
+    from shops.services import independent_receipt_confirmation_enabled
 
     return {
         **context,
         "rows": rows,
         "total_count": len(rows),
         "async_rows": not include_rows,
+        "independent_confirm": independent_receipt_confirmation_enabled(),
         "page": {
             "headline": "Confirm receipts",
             "lead": (
@@ -5443,6 +5544,7 @@ def build_confirm_receipts_page(*, profile, request, include_rows: bool = True) 
             "confirm_url_template": confirm_template,
             "cancel_url_template": cancel_template,
             "set_status_url_template": set_status_template,
+            "uncheck_url_template": uncheck_template,
             "rows_url": rows_url,
             "print_url": print_url,
             "verify_login_url": verify_url,
@@ -5878,6 +5980,7 @@ def _pay_method_context() -> dict:
         "pos_pay_cash": flags["pay_cash"],
         "pos_pay_mpesa": flags["pay_mpesa"],
         "pos_pay_card": flags["pay_card"],
+        "pos_pay_till": flags["pay_till"],
     }
 
 
@@ -12700,7 +12803,7 @@ def build_day_session_report_page(
         f"confirmed {_money_ksh(sales_profit['counted_sales'])}"
         f" + pending {_money_ksh(sales_profit['pending_total'])}"
     )
-    if getattr(pos, "enable_credit", False):
+    if getattr(pos, "enable_credit", False) or sales_profit["credit_count"]:
         sales_sub += f" + credit {_money_ksh(sales_profit['credit_total'])}"
     if getattr(pos, "enable_gift", True) or sales_profit["gift_count"]:
         sales_sub += f" + gifts {_money_ksh(sales_profit['gift_total'])}"
@@ -12772,7 +12875,10 @@ def build_day_session_report_page(
         {
             "total_row": True,
             "cells": [
-                "Profit",
+                {
+                    "label": "Profit",
+                    "sub": "net sales − cost of goods − expenses",
+                },
                 _money_cell(
                     sales_profit["expected_profit"],
                     tone=(
@@ -12873,11 +12979,13 @@ def build_day_session_report_page(
                 "sales only — money that reached the till (the "
                 "difference is still to collect). Credit sales collect "
                 "later — actual is payback received on this day's "
-                "slips; the rest stays owed. Expected profit = "
-                "expected sales − all expenses and stock bought + "
-                "prepayments; actual profit charges paid costs only — "
-                "cost differences are the unpaid amounts. Credit and "
-                "gift value never enters Expected in till."
+                "slips; the rest stays owed. Profit = sales net of "
+                "returns − cost of goods − expenses (gifts count at "
+                "cost only); stock bought stays an asset and "
+                "prepayments are deposits — neither is deducted. "
+                "Expected charges all expenses, actual paid costs "
+                "only — cost differences are the unpaid amounts. "
+                "Credit and gift value never enters Expected in till."
             ),
             section="day_report_sec_sales_profit",
             card_class="ax-card--expected",
@@ -13849,24 +13957,18 @@ def build_day_session_report_page(
                     "label": f"{label} · {_money_ksh(row['amount'])}",
                 }
 
-            def _drawing_row(expense):
-                name = expense.name or ""
-                parts = [p.strip() for p in name.split("·")]
-                drawer = (
-                    parts[1]
-                    if len(parts) >= 2
-                    and parts[0].upper() == "OWNER DRAWING"
-                    else name or "Owner drawing"
-                )
-                at = timezone.localtime(expense.created_at)
+            def _drawing_row(row):
+                drawer = (row.get("drawer") or "").strip() or "Owner drawing"
+                at = timezone.localtime(row["at"])
                 return {
-                    "id": expense.pk,
+                    "id": row["id"],
                     "drawer": drawer,
                     "when": f"{at:%d %b %Y %H:%M}",
-                    "cash": _dec(expense.cash_amount),
-                    "mpesa": _dec(expense.mpesa_amount),
-                    "card": _dec(expense.card_amount),
-                    "label": f"{drawer} · {_money_ksh(expense.amount)}",
+                    "cash": _dec(row.get("cash")),
+                    "mpesa": _dec(row.get("mpesa")),
+                    "card": _dec(row.get("card")),
+                    "till": _dec(row.get("till")),
+                    "label": f"{drawer} · {_money_ksh(row.get('amount'))}",
                 }
 
             def _closing(key):
@@ -13885,25 +13987,24 @@ def build_day_session_report_page(
                     "cash": _amt(session.opening_cash),
                     "mpesa": _amt(session.opening_mpesa),
                     "card": _amt(session.opening_card),
+                    "till": _amt(getattr(session, "opening_till", 0) or 0),
                 },
                 "closing": {
                     "cash": _closing("cash"),
                     "mpesa": _closing("mpesa"),
                     "card": _closing("card"),
+                    "till": _closing("till"),
                 },
                 "expenses": [
                     _expense_row(row)
                     for row in (details.get("expenses") or [])
                 ],
-                # All drawings at this shop are correctable — not just the
-                # ones inside this session's window — so drawings recorded
-                # before day sessions existed stay editable.
+                # Only drawings inside this session's window are
+                # correctable — the editor mirrors what the day report
+                # lists for the session.
                 "drawings": [
-                    _drawing_row(expense)
-                    for expense in Expense.objects.filter(
-                        shop_id=shop.pk,
-                        category=ExpenseCategory.OWNER_DRAWINGS,
-                    ).order_by("-created_at")[:30]
+                    _drawing_row(row)
+                    for row in (details.get("drawings") or [])
                 ],
                 "expense_categories": [
                     {"value": choice.value, "label": choice.label}
@@ -13930,11 +14031,13 @@ def _credit_payment_totals_by_shop(
     dict[int, tuple[int, Decimal]],
     dict[int, tuple[int, Decimal]],
     dict[int, tuple[int, Decimal]],
+    dict[int, tuple[int, Decimal]],
 ]:
-    """Credit account collections in period, split by cash / M-Pesa / card per shop."""
+    """Credit account collections in period, split by cash / M-Pesa / card / till per shop."""
     paid_cash_by_shop: dict[int, tuple[int, Decimal]] = {}
     paid_mpesa_by_shop: dict[int, tuple[int, Decimal]] = {}
     paid_card_by_shop: dict[int, tuple[int, Decimal]] = {}
+    paid_till_by_shop: dict[int, tuple[int, Decimal]] = {}
     events = _within_created_range(
         ClientCreditAccountEvent.objects.filter(
             shop_id__in=shop_ids,
@@ -13942,6 +14045,7 @@ def _credit_payment_totals_by_shop(
                 ClientCreditAccountEventKind.PAYMENT_CASH,
                 ClientCreditAccountEventKind.PAYMENT_MPESA,
                 ClientCreditAccountEventKind.PAYMENT_CARD,
+                ClientCreditAccountEventKind.PAYMENT_TILL,
             ),
         ),
         start,
@@ -13960,9 +14064,16 @@ def _credit_payment_totals_by_shop(
             paid_mpesa_by_shop[shop_id] = entry
         elif row["kind"] == ClientCreditAccountEventKind.PAYMENT_CARD:
             paid_card_by_shop[shop_id] = entry
+        elif row["kind"] == ClientCreditAccountEventKind.PAYMENT_TILL:
+            paid_till_by_shop[shop_id] = entry
         else:
             paid_cash_by_shop[shop_id] = entry
-    return paid_cash_by_shop, paid_mpesa_by_shop, paid_card_by_shop
+    return (
+        paid_cash_by_shop,
+        paid_mpesa_by_shop,
+        paid_card_by_shop,
+        paid_till_by_shop,
+    )
 
 
 def _credit_payment_totals_by_bucket(
@@ -13971,11 +14082,13 @@ def _credit_payment_totals_by_bucket(
     dict[str, tuple[int, Decimal]],
     dict[str, tuple[int, Decimal]],
     dict[str, tuple[int, Decimal]],
+    dict[str, tuple[int, Decimal]],
 ]:
-    """Credit account collections in period, split by cash / M-Pesa / card per bucket."""
+    """Credit account collections in period, split by cash / M-Pesa / card / till per bucket."""
     paid_cash_by_bucket: dict[str, tuple[int, Decimal]] = {}
     paid_mpesa_by_bucket: dict[str, tuple[int, Decimal]] = {}
     paid_card_by_bucket: dict[str, tuple[int, Decimal]] = {}
+    paid_till_by_bucket: dict[str, tuple[int, Decimal]] = {}
     trunc = _created_at_trunc("occurred_at", bucket_kind)
     events = _within_created_range(
         ClientCreditAccountEvent.objects.filter(
@@ -13984,6 +14097,7 @@ def _credit_payment_totals_by_bucket(
                 ClientCreditAccountEventKind.PAYMENT_CASH,
                 ClientCreditAccountEventKind.PAYMENT_MPESA,
                 ClientCreditAccountEventKind.PAYMENT_CARD,
+                ClientCreditAccountEventKind.PAYMENT_TILL,
             ),
         ),
         start,
@@ -14002,9 +14116,16 @@ def _credit_payment_totals_by_bucket(
             paid_mpesa_by_bucket[label] = entry
         elif row["kind"] == ClientCreditAccountEventKind.PAYMENT_CARD:
             paid_card_by_bucket[label] = entry
+        elif row["kind"] == ClientCreditAccountEventKind.PAYMENT_TILL:
+            paid_till_by_bucket[label] = entry
         else:
             paid_cash_by_bucket[label] = entry
-    return paid_cash_by_bucket, paid_mpesa_by_bucket, paid_card_by_bucket
+    return (
+        paid_cash_by_bucket,
+        paid_mpesa_by_bucket,
+        paid_card_by_bucket,
+        paid_till_by_bucket,
+    )
 
 
 def _sales_breakdown_table(
@@ -14042,6 +14163,11 @@ def _sales_breakdown_table(
         default=zero_money,
         output_field=money_field,
     )
+    till_expr = Case(
+        When(settled_from_credit=False, then=F("till_amount")),
+        default=zero_money,
+        output_field=money_field,
+    )
     unpaid_due_expr = Greatest(
         ExpressionWrapper(
             F("total") - F("amount_paid"),
@@ -14055,11 +14181,13 @@ def _sales_breakdown_table(
     cash_by_bucket: dict[str, tuple[int, Decimal]] = {}
     mpesa_by_bucket: dict[str, tuple[int, Decimal]] = {}
     card_by_bucket: dict[str, tuple[int, Decimal]] = {}
+    till_by_bucket: dict[str, tuple[int, Decimal]] = {}
     unpaid_credit_by_bucket: dict[str, tuple[int, Decimal]] = {}
     (
         paid_cash_by_bucket,
         paid_mpesa_by_bucket,
         paid_card_by_bucket,
+        paid_till_by_bucket,
     ) = _credit_payment_totals_by_bucket(
         shop_ids=shop_ids,
         start=start,
@@ -14073,6 +14201,7 @@ def _sales_breakdown_table(
         cash=Coalesce(Sum(cash_expr), _zero()),
         mpesa=Coalesce(Sum(mpesa_expr), _zero()),
         card=Coalesce(Sum(card_expr), _zero()),
+        till=Coalesce(Sum(till_expr), _zero()),
     ):
         label = _bucket_label(row["bucket"], bucket_kind)
         if not label:
@@ -14081,6 +14210,7 @@ def _sales_breakdown_table(
         cash_by_bucket[label] = (0, Decimal(row["cash"] or 0))
         mpesa_by_bucket[label] = (0, Decimal(row["mpesa"] or 0))
         card_by_bucket[label] = (0, Decimal(row["card"] or 0))
+        till_by_bucket[label] = (0, Decimal(row["till"] or 0))
 
     for row in credits.annotate(bucket=trunc).values("bucket").annotate(
         unpaid_docs=Count("id", filter=Q(total__gt=F("amount_paid"))),
@@ -14111,18 +14241,22 @@ def _sales_breakdown_table(
         cash_amt = cash_by_bucket.get(label, (0, _zero()))[1]
         mpesa_amt = mpesa_by_bucket.get(label, (0, _zero()))[1]
         card_amt = card_by_bucket.get(label, (0, _zero()))[1]
+        till_amt = till_by_bucket.get(label, (0, _zero()))[1]
         paid_cash_docs, paid_cash_amt = paid_cash_by_bucket.get(label, (0, _zero()))
         paid_mpesa_docs, paid_mpesa_amt = paid_mpesa_by_bucket.get(label, (0, _zero()))
         paid_card_docs, paid_card_amt = paid_card_by_bucket.get(label, (0, _zero()))
+        paid_till_docs, paid_till_amt = paid_till_by_bucket.get(label, (0, _zero()))
         paid_amt = (
             Decimal(paid_cash_amt or 0)
             + Decimal(paid_mpesa_amt or 0)
             + Decimal(paid_card_amt or 0)
+            + Decimal(paid_till_amt or 0)
         )
         paid_total_by_bucket[label] = (
             int(paid_cash_docs or 0)
             + int(paid_mpesa_docs or 0)
-            + int(paid_card_docs or 0),
+            + int(paid_card_docs or 0)
+            + int(paid_till_docs or 0),
             paid_amt,
         )
         general_by_bucket[label] = (
@@ -14130,6 +14264,7 @@ def _sales_breakdown_table(
             Decimal(cash_amt or 0)
             + Decimal(mpesa_amt or 0)
             + Decimal(card_amt or 0)
+            + Decimal(till_amt or 0)
             + paid_amt
             + Decimal(unpaid_amt or 0),
         )
@@ -14138,9 +14273,11 @@ def _sales_breakdown_table(
         ("Cash", cash_by_bucket, "cash", "money"),
         ("M-Pesa", mpesa_by_bucket, "mpesa", "money"),
         ("Card", card_by_bucket, "card", "money"),
+        ("M-Pesa Till", till_by_bucket, "till", "money"),
         ("Paid cash", paid_cash_by_bucket, "credits", "money"),
         ("Paid M-Pesa", paid_mpesa_by_bucket, "credits", "money"),
         ("Paid card", paid_card_by_bucket, "credits", "money"),
+        ("Paid M-Pesa Till", paid_till_by_bucket, "credits", "money"),
         ("Paid total", paid_total_by_bucket, "credits", "pair"),
         ("Unpaid", unpaid_credit_by_bucket, "unpaid", "pair"),
         ("General total", general_by_bucket, "total", "pair"),
@@ -14149,12 +14286,14 @@ def _sales_breakdown_table(
         "Cash": "POS cash payments on sale receipts",
         "M-Pesa": "POS M-Pesa payments on sale receipts",
         "Card": "POS card payments on sale receipts",
+        "M-Pesa Till": "POS M-Pesa Till payments on sale receipts",
         "Paid cash": "Credit account collections paid in cash this bucket",
         "Paid M-Pesa": "Credit account collections paid via M-Pesa this bucket",
         "Paid card": "Credit account collections paid via card this bucket",
-        "Paid total": "Paid cash + Paid M-Pesa + Paid card",
+        "Paid M-Pesa Till": "Credit account collections paid via M-Pesa Till this bucket",
+        "Paid total": "Paid cash + Paid M-Pesa + Paid card + Paid M-Pesa Till",
         "Unpaid": "Outstanding balance on open credit receipts this bucket",
-        "General total": "Cash + M-Pesa + Card + Paid total + Unpaid",
+        "General total": "Cash + M-Pesa + Card + M-Pesa Till + Paid total + Unpaid",
     }
 
     columns = [config["column_label"]]
@@ -14163,6 +14302,7 @@ def _sales_breakdown_table(
             "Cash",
             "M-Pesa",
             "Card",
+            "M-Pesa Till",
             "Paid cash",
             "Unpaid",
             "General total",
@@ -14205,7 +14345,7 @@ def _sales_breakdown_table(
             },
             {
                 "label": "Actual profit",
-                "title": "Cash + M-Pesa + Card + Paid total − stock (this bucket)",
+                "title": "Cash + M-Pesa + Card + M-Pesa Till + Paid total − stock (this bucket)",
                 "band": "result",
             },
         ]
@@ -14242,6 +14382,7 @@ def _sales_breakdown_table(
             cash_by_bucket.get(label, (0, _zero()))[1]
             + mpesa_by_bucket.get(label, (0, _zero()))[1]
             + card_by_bucket.get(label, (0, _zero()))[1]
+            + till_by_bucket.get(label, (0, _zero()))[1]
             + paid_amt
         )
         expected_profit = selling - stock
@@ -14291,13 +14432,13 @@ def _sales_breakdown_table(
         shop_grid=True,
         footnote=(
             f"{config['title']} for the selected range. "
-            "Cash, M-Pesa and Card are POS sale payments; "
-            "Paid cash / Paid M-Pesa / Paid card are credit account collections in this bucket; "
-            "Paid total = Paid cash + Paid M-Pesa + Paid card; "
+            "Cash, M-Pesa, Card and M-Pesa Till are POS sale payments; "
+            "Paid cash / Paid M-Pesa / Paid card / Paid M-Pesa Till are credit account collections in this bucket; "
+            "Paid total = Paid cash + Paid M-Pesa + Paid card + Paid M-Pesa Till; "
             "Unpaid = open credit balances; "
-            "General total = Cash + M-Pesa + Card + Paid total + Unpaid; "
+            "General total = Cash + M-Pesa + Card + M-Pesa Till + Paid total + Unpaid; "
             "Expected profit = selling value − stock; "
-            "Actual profit = Cash + M-Pesa + Card + Paid total − stock."
+            "Actual profit = Cash + M-Pesa + Card + M-Pesa Till + Paid total − stock."
         ),
     )
 
@@ -14326,6 +14467,11 @@ def _build_sales(filters):
         default=zero_money,
         output_field=money_field,
     )
+    till_expr = Case(
+        When(settled_from_credit=False, then=F("till_amount")),
+        default=zero_money,
+        output_field=money_field,
+    )
     unpaid_due_expr = Greatest(
         ExpressionWrapper(
             F("total") - F("amount_paid"),
@@ -14338,31 +14484,38 @@ def _build_sales(filters):
     cash_by_shop: dict[int, tuple[int, Decimal]] = {}
     mpesa_by_shop: dict[int, tuple[int, Decimal]] = {}
     card_by_shop: dict[int, tuple[int, Decimal]] = {}
+    till_by_shop: dict[int, tuple[int, Decimal]] = {}
     unpaid_credit_by_shop: dict[int, tuple[int, Decimal]] = {}
     if flags["credit_collections"]:
         (
             paid_cash_by_shop,
             paid_mpesa_by_shop,
             paid_card_by_shop,
+            paid_till_by_shop,
         ) = _credit_payment_totals_by_shop(
             shop_ids=shop_ids,
             start=start,
             end=end,
         )
     else:
-        paid_cash_by_shop, paid_mpesa_by_shop, paid_card_by_shop = {}, {}, {}
+        paid_cash_by_shop = {}
+        paid_mpesa_by_shop = {}
+        paid_card_by_shop = {}
+        paid_till_by_shop = {}
     for row in sales.values("shop_id").annotate(
         docs=Count("id"),
         amount=Coalesce(Sum("total"), _zero()),
         cash=Coalesce(Sum(cash_expr), _zero()),
         mpesa=Coalesce(Sum(mpesa_expr), _zero()),
         card=Coalesce(Sum(card_expr), _zero()),
+        till=Coalesce(Sum(till_expr), _zero()),
     ):
         shop_id = row["shop_id"]
         total_by_shop[shop_id] = (int(row["docs"] or 0), Decimal(row["amount"] or 0))
         cash_by_shop[shop_id] = (0, Decimal(row["cash"] or 0))
         mpesa_by_shop[shop_id] = (0, Decimal(row["mpesa"] or 0))
         card_by_shop[shop_id] = (0, Decimal(row["card"] or 0))
+        till_by_shop[shop_id] = (0, Decimal(row["till"] or 0))
 
     if flags["credit"]:
         for row in credits.values("shop_id").annotate(
@@ -14400,20 +14553,26 @@ def _build_sales(filters):
         card_amt = (
             card_by_shop.get(shop.pk, (0, _zero()))[1] if flags["card"] else _zero()
         )
+        till_amt = (
+            till_by_shop.get(shop.pk, (0, _zero()))[1] if flags["till"] else _zero()
+        )
         paid_cash_docs, paid_cash_amt = paid_cash_by_shop.get(shop.pk, (0, _zero()))
         paid_mpesa_docs, paid_mpesa_amt = paid_mpesa_by_shop.get(shop.pk, (0, _zero()))
         paid_card_docs, paid_card_amt = paid_card_by_shop.get(shop.pk, (0, _zero()))
+        paid_till_docs, paid_till_amt = paid_till_by_shop.get(shop.pk, (0, _zero()))
         unpaid_docs, unpaid_amt = unpaid_credit_by_shop.get(shop.pk, (0, _zero()))
         sale_docs = total_by_shop.get(shop.pk, (0, _zero()))[0]
         paid_amt = (
             Decimal(paid_cash_amt or 0)
             + Decimal(paid_mpesa_amt or 0)
             + Decimal(paid_card_amt or 0)
+            + Decimal(paid_till_amt or 0)
         )
         collected = (
             Decimal(cash_amt or 0)
             + Decimal(mpesa_amt or 0)
             + Decimal(card_amt or 0)
+            + Decimal(till_amt or 0)
             + paid_amt
         )
         general_amt = collected + Decimal(unpaid_amt or 0)
@@ -14424,7 +14583,8 @@ def _build_sales(filters):
         paid_total_by_shop[shop.pk] = (
             int(paid_cash_docs or 0)
             + int(paid_mpesa_docs or 0)
-            + int(paid_card_docs or 0),
+            + int(paid_card_docs or 0)
+            + int(paid_till_docs or 0),
             paid_amt,
         )
         general_by_shop[shop.pk] = (
@@ -14436,9 +14596,11 @@ def _build_sales(filters):
         ("Cash", cash_by_shop, "cash", "money"),
         ("M-Pesa", mpesa_by_shop, "mpesa", "money"),
         ("Card", card_by_shop, "card", "money"),
+        ("M-Pesa Till", till_by_shop, "till", "money"),
         ("Paid cash", paid_cash_by_shop, "credits", "money"),
         ("Paid M-Pesa", paid_mpesa_by_shop, "credits", "money"),
         ("Paid card", paid_card_by_shop, "credits", "money"),
+        ("Paid M-Pesa Till", paid_till_by_shop, "credits", "money"),
         ("Paid total", paid_total_by_shop, "credits", "pair"),
         ("Unpaid", unpaid_credit_by_shop, "unpaid", "pair"),
         ("General total", general_by_shop, "total", "pair"),
@@ -14447,12 +14609,14 @@ def _build_sales(filters):
         "Cash": "POS cash payments on sale receipts",
         "M-Pesa": "POS M-Pesa payments on sale receipts",
         "Card": "POS card payments on sale receipts",
+        "M-Pesa Till": "POS M-Pesa Till payments on sale receipts",
         "Paid cash": "Credit account collections paid in cash this period",
         "Paid M-Pesa": "Credit account collections paid via M-Pesa this period",
         "Paid card": "Credit account collections paid via card this period",
-        "Paid total": "Paid cash + Paid M-Pesa + Paid card",
+        "Paid M-Pesa Till": "Credit account collections paid via M-Pesa Till this period",
+        "Paid total": "Paid cash + Paid M-Pesa + Paid card + Paid M-Pesa Till",
         "Unpaid": "Outstanding balance on open credit receipts this period",
-        "General total": "Cash + M-Pesa + Card + Paid total + Unpaid",
+        "General total": "Cash + M-Pesa + Card + M-Pesa Till + Paid total + Unpaid",
     }
 
     shops_sorted = sorted(
@@ -14469,6 +14633,7 @@ def _build_sales(filters):
             "Cash",
             "M-Pesa",
             "Card",
+            "M-Pesa Till",
             "Paid cash",
             "Unpaid",
             "General total",
@@ -14511,7 +14676,7 @@ def _build_sales(filters):
             },
             {
                 "label": "Actual profit",
-                "title": "Cash + M-Pesa + Card + Paid total − stock (this period)",
+                "title": "Cash + M-Pesa + Card + M-Pesa Till + Paid total − stock (this period)",
                 "band": "result",
             },
         ]
@@ -14580,9 +14745,11 @@ def _build_sales(filters):
     cash_amount = _zero()
     mpesa_amount = _zero()
     card_amount = _zero()
+    till_amount = _zero()
     paid_cash_amount = _zero()
     paid_mpesa_amount = _zero()
     paid_card_amount = _zero()
+    paid_till_amount = _zero()
     unpaid_credit_amount = _zero()
     for shop in shops_sorted:
         qty, amount = general_by_shop.get(shop.pk, (0, _zero()))
@@ -14591,16 +14758,22 @@ def _build_sales(filters):
         cash_amount += cash_by_shop.get(shop.pk, (0, _zero()))[1]
         mpesa_amount += mpesa_by_shop.get(shop.pk, (0, _zero()))[1]
         card_amount += card_by_shop.get(shop.pk, (0, _zero()))[1]
+        till_amount += till_by_shop.get(shop.pk, (0, _zero()))[1]
         paid_cash_amount += paid_cash_by_shop.get(shop.pk, (0, _zero()))[1]
         paid_mpesa_amount += paid_mpesa_by_shop.get(shop.pk, (0, _zero()))[1]
         paid_card_amount += paid_card_by_shop.get(shop.pk, (0, _zero()))[1]
+        paid_till_amount += paid_till_by_shop.get(shop.pk, (0, _zero()))[1]
         unpaid_credit_amount += unpaid_credit_by_shop.get(shop.pk, (0, _zero()))[1]
     total_stock = sum((stock_by_shop.get(shop.pk, _zero()) for shop in shops_sorted), _zero())
     total_selling = sum(
         (selling_by_shop.get(shop.pk, _zero()) for shop in shops_sorted), _zero()
     )
-    paid_credit_amount = paid_cash_amount + paid_mpesa_amount + paid_card_amount
-    total_collected = cash_amount + mpesa_amount + card_amount + paid_credit_amount
+    paid_credit_amount = (
+        paid_cash_amount + paid_mpesa_amount + paid_card_amount + paid_till_amount
+    )
+    total_collected = (
+        cash_amount + mpesa_amount + card_amount + till_amount + paid_credit_amount
+    )
     total_expected_profit = total_selling - total_stock
     total_actual_profit = total_collected - total_stock
     expected_margin_pct = (
@@ -14690,13 +14863,13 @@ def _build_sales(filters):
                 empty="No sales for selected shops and period.",
                 shop_grid=True,
                 footnote=(
-                    "Cash, M-Pesa and Card are POS sale payments. "
-                    "Paid cash / Paid M-Pesa / Paid card are credit account collections this period. "
-                    "Paid total = Paid cash + Paid M-Pesa + Paid card. "
+                    "Cash, M-Pesa, Card and M-Pesa Till are POS sale payments. "
+                    "Paid cash / Paid M-Pesa / Paid card / Paid M-Pesa Till are credit account collections this period. "
+                    "Paid total = Paid cash + Paid M-Pesa + Paid card + Paid M-Pesa Till. "
                     "Unpaid = open credit balances this period. "
-                    "General total = Cash + M-Pesa + Card + Paid total + Unpaid. "
+                    "General total = Cash + M-Pesa + Card + M-Pesa Till + Paid total + Unpaid. "
                     "Expected profit = selling value − stock. "
-                    "Actual profit = Cash + M-Pesa + Card + Paid total − stock."
+                    "Actual profit = Cash + M-Pesa + Card + M-Pesa Till + Paid total − stock."
                 ),
             )
         ],
@@ -17203,13 +17376,20 @@ def build_trade_out_detail(*, profile, receipt_id: int, request=None) -> dict:
         if receipt.kind in {ShopReceiptKind.TRADE_OUT, ShopReceiptKind.TRADE_IN}
         else _zero()
     )
+    from .module_permissions import employee_may
+
+    may_settle = employee_may(profile, "my-shop", "trade_out") or employee_may(
+        profile, "my-shop", "trade_in"
+    )
     can_settle = (
-        receipt.kind in {ShopReceiptKind.TRADE_OUT, ShopReceiptKind.TRADE_IN}
+        may_settle
+        and receipt.kind in {ShopReceiptKind.TRADE_OUT, ShopReceiptKind.TRADE_IN}
         and receipt.status != ShopReceiptStatus.CANCELLED
         and balance > 0
     )
     can_return = (
-        receipt.kind in {ShopReceiptKind.TRADE_OUT, ShopReceiptKind.TRADE_IN}
+        may_settle
+        and receipt.kind in {ShopReceiptKind.TRADE_OUT, ShopReceiptKind.TRADE_IN}
         and receipt.status != ShopReceiptStatus.CANCELLED
         and any(float(row["remaining"] or 0) > 0 for row in lines)
     )
@@ -17313,6 +17493,7 @@ def build_trade_out_detail(*, profile, receipt_id: int, request=None) -> dict:
         "pos_pay_cash": filters["pos_flags"]["pay_cash"],
         "pos_pay_mpesa": filters["pos_flags"]["pay_mpesa"],
         "pos_pay_card": filters["pos_flags"]["pay_card"],
+        "pos_pay_till": filters["pos_flags"]["pay_till"],
     }
 
 
@@ -21016,6 +21197,7 @@ def _collect_analytics_receipts_browse(
     filters,
     include_receipt_actions: bool = False,
     include_walkin_pay: bool = False,
+    include_checks: bool = False,
 ):
     """Shared receipt browse payload for analytics receipts + return pages."""
     shop_ids = filters["active_shop_ids"]
@@ -21028,6 +21210,44 @@ def _collect_analytics_receipts_browse(
     receipt_status = filters.get("receipt_status")
     apply_status = receipt_kind not in {"cancelled", "partial-returns"}
     walkins_only = filters.get("client_scope") in ("walkin", "walk-in", "walk_in")
+    # Independent per-role confirmation (Settings → Receipts → Confirm):
+    # the list gains a Checks column showing each receipt's tick verdict.
+    # Only the receipts browse asks for it — the return ledger shares this
+    # collector and keeps its own column layout.
+    independent_checks = (
+        include_checks and independent_receipt_confirmation_enabled()
+    )
+    role_labels = dict(EmployeeRole.choices) if independent_checks else {}
+
+    def _checks_cell(receipt):
+        checks = (
+            list(receipt.role_confirmations.all())
+            if independent_checks
+            else []
+        )
+        if not checks:
+            if receipt.kind not in {
+                ShopReceiptKind.SALE,
+                ShopReceiptKind.CREDIT,
+            }:
+                title = "Only sale & credit receipts can be checked"
+            elif receipt.status == ShopReceiptStatus.CANCELLED:
+                title = "Cancelled receipts drop their checks"
+            else:
+                title = "No role checks"
+            return {"label": "—", "title": title}
+        ticked = " · ".join(
+            role_labels.get(check.role, check.role) for check in checks
+        )
+        return {
+            "kind": "status",
+            "label": "Match" if len(checks) >= 2 else "Waiting",
+            "tone": "good" if len(checks) >= 2 else "warn",
+            "title": f"Checked: {ticked}",
+        }
+
+    _EMPTY_CHECKS_CELL = {"label": "—", "title": "Not a POS receipt"}
+
     credits_in_view = receipt_kind in ("", "credits")
     include_walkin_pay = bool(include_walkin_pay) and (
         walkins_only or credits_in_view
@@ -21232,6 +21452,7 @@ def _collect_analytics_receipts_browse(
         items_detail=None,
         raw_number="",
         pay_cell=None,
+        checks_cell=None,
     ):
         items_label = (items or "").strip() or "—"
         items_cell = {
@@ -21275,8 +21496,10 @@ def _collect_analytics_receipts_browse(
                 "title": f"Total {total}" if balance is not None else total,
             },
             {"kind": "status", "label": status_text, "tone": status_tone},
-            when,
         ]
+        if checks_cell is not None:
+            cells.append(checks_cell)
+        cells.append(when)
         payload = {
             "number": number,
             "kind": kind_label,
@@ -21319,7 +21542,7 @@ def _collect_analytics_receipts_browse(
                 created_at__lt=end,
             )
             .select_related("shop", "created_by", "created_by__user")
-            .prefetch_related("lines")
+            .prefetch_related("lines", "role_confirmations")
             .order_by("-created_at", "-id")
         )
         if receipt_kind in (
@@ -21423,6 +21646,9 @@ def _collect_analytics_receipts_browse(
                     receipt_id=row.pk,
                     shop_id=row.shop_id,
                     pay_cell=pay_cell,
+                    checks_cell=(
+                        _checks_cell(row) if independent_checks else None
+                    ),
                 )
             )
     if include_stock:
@@ -21445,6 +21671,9 @@ def _collect_analytics_receipts_browse(
                     kind_slug="stock",
                     status_label=row.get("status") or "",
                     total_raw=row.get("total_raw"),
+                    checks_cell=(
+                        _EMPTY_CHECKS_CELL if independent_checks else None
+                    ),
                 )
             )
     if include_expense:
@@ -21467,6 +21696,9 @@ def _collect_analytics_receipts_browse(
                     kind_slug="expense",
                     status_label=row.get("status") or "",
                     total_raw=row.get("total_raw"),
+                    checks_cell=(
+                        _EMPTY_CHECKS_CELL if independent_checks else None
+                    ),
                 )
             )
     if include_advancements:
@@ -21489,6 +21721,9 @@ def _collect_analytics_receipts_browse(
                     kind_slug="advancement",
                     status_label=row.get("status") or "",
                     total_raw=row.get("total_raw"),
+                    checks_cell=(
+                        _EMPTY_CHECKS_CELL if independent_checks else None
+                    ),
                 )
             )
     merged.sort(
@@ -21537,6 +21772,281 @@ def _collect_analytics_receipts_browse(
         "walkins_only": walkins_only,
         "walkin_credit_pay": include_walkin_pay,
         "walkin_credit_due": walkin_credit_due,
+        "independent_checks": independent_checks,
+    }
+
+
+_RECEIPT_DAY_POS_KINDS = {
+    "sales",
+    "credits",
+    "quotations",
+    "gifts",
+    "trade_out",
+    "trade_in",
+    "cancelled",
+    "partial-returns",
+}
+
+
+def _receipts_day_status_table(*, filters, period_label: str):
+    """Per-day pending/confirmed/cancelled POS receipt breakdown.
+
+    Deliberately ignores the page's receipt-status filter — the point of the
+    table is the three statuses side by side. Stock/expense/advancement kinds
+    aren't ShopReceipt rows, so those kind filters yield an empty table.
+    """
+    shop_ids = filters["active_shop_ids"]
+    start, end = filters["start"], filters["end"]
+    qs = ShopReceipt.objects.filter(
+        shop_id__in=shop_ids, created_at__gte=start, created_at__lt=end
+    )
+    if filters.get("client_scope") in ("walkin", "walk-in", "walk_in"):
+        qs = qs.filter(client__isnull=True)
+    flags = filters.get("pos_flags") or _pos_feature_flags()
+    receipt_kind = _normalize_analytics_receipt_kind(filters.get("receipt_kind"))
+    if receipt_kind and not _browse_kind_enabled(receipt_kind, flags):
+        receipt_kind = ""
+    pos_kind = receipt_kind in _RECEIPT_DAY_POS_KINDS
+    if receipt_kind and pos_kind:
+        qs = qs.filter(_analytics_receipt_kind_filter(receipt_kind))
+    elif receipt_kind == "sales_credits":
+        qs = qs.filter(
+            kind__in={ShopReceiptKind.SALE, ShopReceiptKind.CREDIT}
+        )
+
+    days: dict = {}
+    if pos_kind or not receipt_kind or receipt_kind == "sales_credits":
+        for row in (
+            qs.annotate(day=_created_at_trunc("created_at", "day"))
+            .values("day", "status")
+            .annotate(
+                docs=Count("id"), amount=Coalesce(Sum("total"), _zero())
+            )
+            .order_by("-day")
+        ):
+            entry = days.setdefault(
+                row["day"],
+                {
+                    "pending": [0, _zero()],
+                    "confirmed": [0, _zero()],
+                    "cancelled": [0, _zero()],
+                },
+            )
+            status = row["status"]
+            if status == ShopReceiptStatus.CANCELLED:
+                key = "cancelled"
+            elif status in (
+                ShopReceiptStatus.CONFIRMED,
+                ShopReceiptStatus.PARTIAL_RETURN,
+            ):
+                key = "confirmed"
+            else:
+                key = "pending"
+            entry[key][0] += int(row["docs"] or 0)
+            entry[key][1] += Decimal(row["amount"] or 0)
+
+    def _status_col(label, **kw):
+        col = {"label": label, "pair": True, "pair_qty": "Docs", "pair_amt": "Amt"}
+        col.update(kw)
+        return col
+
+    columns = [
+        "Day",
+        _status_col("Pending"),
+        _status_col("Confirmed"),
+        _status_col("Cancelled"),
+        {**_status_col("Total"), "total": True},
+    ]
+    tones = {"pending": "warn", "confirmed": "good", "cancelled": "bad"}
+    rows = []
+    totals = {"pending": [0, _zero()], "confirmed": [0, _zero()], "cancelled": [0, _zero()]}
+    for day in sorted(days, reverse=True):
+        entry = days[day]
+        day_docs = sum(part[0] for part in entry.values())
+        day_amount = sum((part[1] for part in entry.values()), _zero())
+        rows.append(
+            [
+                {"label": day.strftime("%a %d %b %Y")},
+                *(
+                    _qty_amount_cell(
+                        entry[key][0],
+                        entry[key][1],
+                        title=f"{entry[key][0]} docs · {_money_ksh(entry[key][1])}",
+                        tone=tones[key] if entry[key][0] else "neutral",
+                    )
+                    for key in ("pending", "confirmed", "cancelled")
+                ),
+                _qty_amount_cell(
+                    day_docs,
+                    day_amount,
+                    title=f"{day_docs} docs · {_money_ksh(day_amount)}",
+                    tone="good" if day_docs else "neutral",
+                ),
+            ]
+        )
+        for key in totals:
+            totals[key][0] += entry[key][0]
+            totals[key][1] += entry[key][1]
+    if days:
+        grand_docs = sum(part[0] for part in totals.values())
+        grand_amount = sum((part[1] for part in totals.values()), _zero())
+        rows.append(
+            [
+                {"label": "Total"},
+                *(
+                    _qty_amount_cell(
+                        totals[key][0],
+                        totals[key][1],
+                        title=f"{totals[key][0]} docs · {_money_ksh(totals[key][1])}",
+                        tone=tones[key] if totals[key][0] else "neutral",
+                    )
+                    for key in ("pending", "confirmed", "cancelled")
+                ),
+                _qty_amount_cell(
+                    grand_docs,
+                    grand_amount,
+                    title=f"{grand_docs} docs · {_money_ksh(grand_amount)}",
+                    tone="good" if grand_docs else "neutral",
+                ),
+            ]
+        )
+    return _table(
+        f"Receipts by day · {period_label}",
+        columns,
+        rows,
+        empty="No POS receipts for selected shops and period.",
+        footnote=(
+            "Status columns count every receipt — the page's receipt-status "
+            "filter doesn't apply here. Partial returns count as confirmed."
+        ),
+        shop_grid=True,
+    )
+
+
+def _receipts_role_check_stats(*, filters) -> dict:
+    """Independent per-role confirmation stats for period sale/credit receipts.
+
+    ``checked`` receipts hold ≥1 ShopReceiptRoleConfirmation tick; ``co_checked``
+    receipts were ticked by ≥2 distinct roles (convergent reviews — the
+    "similarity" signal); agreement = checked receipts that ended confirmed.
+    """
+    from shops.models import ShopReceiptRoleConfirmation
+
+    shop_ids = filters["active_shop_ids"]
+    start, end = filters["start"], filters["end"]
+    base = ShopReceipt.objects.filter(
+        shop_id__in=shop_ids,
+        created_at__gte=start,
+        created_at__lt=end,
+        kind__in={ShopReceiptKind.SALE, ShopReceiptKind.CREDIT},
+    )
+    if filters.get("client_scope") in ("walkin", "walk-in", "walk_in"):
+        base = base.filter(client__isnull=True)
+
+    per_receipt: dict[int, dict] = {}
+    for row in (
+        ShopReceiptRoleConfirmation.objects.filter(receipt__in=base)
+        .values("receipt_id", "role", "receipt__status")
+    ):
+        entry = per_receipt.setdefault(
+            row["receipt_id"],
+            {"roles": set(), "status": row["receipt__status"]},
+        )
+        entry["roles"].add(row["role"])
+
+    role_labels = dict(EmployeeRole.choices)
+    checked = len(per_receipt)
+    co_checked = sum(1 for e in per_receipt.values() if len(e["roles"]) >= 2)
+    confirmed_checked = sum(
+        1
+        for e in per_receipt.values()
+        if e["status"]
+        in (ShopReceiptStatus.CONFIRMED, ShopReceiptStatus.PARTIAL_RETURN)
+    )
+    pending_checked = sum(
+        1 for e in per_receipt.values() if e["status"] == ShopReceiptStatus.ACTIVE
+    )
+    agreement = (
+        Decimal(confirmed_checked) * 100 / Decimal(checked) if checked else None
+    )
+    match_rate = (
+        Decimal(co_checked) * 100 / Decimal(checked) if checked else None
+    )
+
+    per_role: dict[str, dict] = {}
+    for entry in per_receipt.values():
+        co = len(entry["roles"]) >= 2
+        confirmed = entry["status"] in (
+            ShopReceiptStatus.CONFIRMED,
+            ShopReceiptStatus.PARTIAL_RETURN,
+        )
+        for role in entry["roles"]:
+            slot = per_role.setdefault(
+                role, {"checks": 0, "co": 0, "confirmed": 0, "pending": 0}
+            )
+            slot["checks"] += 1
+            if co:
+                slot["co"] += 1
+            if confirmed:
+                slot["confirmed"] += 1
+            elif entry["status"] == ShopReceiptStatus.ACTIVE:
+                slot["pending"] += 1
+
+    rows = []
+    for role, slot in sorted(
+        per_role.items(), key=lambda kv: (-kv[1]["checks"], kv[0])
+    ):
+        similarity = (
+            Decimal(slot["co"]) * 100 / Decimal(slot["checks"])
+            if slot["checks"]
+            else None
+        )
+        rows.append(
+            [
+                {"label": role_labels.get(role, role)},
+                {"label": str(slot["checks"])},
+                {"label": str(slot["co"])},
+                (
+                    _pct_cell(
+                        similarity,
+                        tone="good" if similarity >= 50 else "warn",
+                        title=f"{slot['co']} of {slot['checks']} checks another role also ticked",
+                    )
+                    if similarity is not None
+                    else {"label": "—"}
+                ),
+                {"label": str(slot["confirmed"])},
+                {"label": str(slot["pending"])},
+            ]
+        )
+    if checked:
+        rows.append(
+            [
+                {"label": "All checked receipts"},
+                {"label": str(checked)},
+                {"label": str(co_checked)},
+                (
+                    _pct_cell(
+                        match_rate,
+                        tone="good" if match_rate >= 50 else "warn",
+                        title=f"{co_checked} of {checked} checked receipts ticked by ≥2 roles",
+                    )
+                    if match_rate is not None
+                    else {"label": "—"}
+                ),
+                {"label": str(confirmed_checked)},
+                {"label": str(pending_checked)},
+            ]
+        )
+
+    return {
+        "checked": checked,
+        "co_checked": co_checked,
+        "confirmed_checked": confirmed_checked,
+        "pending_checked": pending_checked,
+        "agreement": agreement,
+        "match_rate": match_rate,
+        "rows": rows,
     }
 
 
@@ -21553,10 +22063,28 @@ def _build_receipts(filters):
         filters=filters,
         include_receipt_actions=False,
         include_walkin_pay=can_pay,
+        include_checks=True,
     )
     receipt_kind = browse["receipt_kind"]
     kind_label = browse["kind_label"]
     period_label = browse["period_label"]
+    day_table = _receipts_day_status_table(
+        filters=filters, period_label=period_label
+    )
+    role_stats = _receipts_role_check_stats(filters=filters)
+    role_check_footnote = (
+        f"{role_stats['checked']} checked · {role_stats['co_checked']} by ≥2 roles"
+        + (
+            f" · {role_stats['confirmed_checked']} confirmed"
+            f" · {role_stats['pending_checked']} pending"
+            if role_stats["checked"]
+            else ""
+        )
+        + ". Match = share of the role's checked receipts another role also "
+        "ticked — the similarity signal for independent confirmation. Cancelling "
+        "a receipt drops its ticks, so only live checks appear. Only sale & "
+        "credit receipts are checkable."
+    )
     list_footnote = (
         f"{browse['receipt_total']} receipt"
         f"{'' if browse['receipt_total'] == 1 else 's'}"
@@ -21571,6 +22099,7 @@ def _build_receipts(filters):
         "Items",
         "Balance" if receipt_kind == "credits" else "Total",
         "Status",
+        *(["Checks"] if browse.get("independent_checks") else []),
         "Date & time",
     ]
     if browse["walkin_credit_pay"]:
@@ -21638,6 +22167,22 @@ def _build_receipts(filters):
                 hint="All document types" if not receipt_kind else kind_label,
                 tone="good" if browse["grand_amount"] > 0 else "neutral",
             ),
+            _metric(
+                "Check agreement",
+                (
+                    f"{role_stats['agreement']:.1f}%"
+                    if role_stats["agreement"] is not None
+                    else "—"
+                ),
+                hint=(
+                    f"{role_stats['confirmed_checked']} of "
+                    f"{role_stats['checked']} checked → confirmed · "
+                    f"{role_stats['co_checked']} by ≥2 roles"
+                    if role_stats["checked"]
+                    else "No independent role checks in period"
+                ),
+                tone="good" if role_stats["checked"] else "neutral",
+            ),
         ],
         "trends": [],
         "charts": [],
@@ -21652,6 +22197,7 @@ def _build_receipts(filters):
                 footnote=list_footnote,
                 shop_grid=False,
                 searchable=True,
+                table_class="ax-table--receipts",
             ),
             _table(
                 "Documents by shop",
@@ -21659,6 +22205,25 @@ def _build_receipts(filters):
                 browse["table_rows"],
                 empty="No receipts for selected shops and period.",
                 footnote="Docs = receipt count · Amt = document total.",
+            ),
+            day_table,
+            _table(
+                "Independent confirmation · by role",
+                [
+                    "Role",
+                    {"label": "Checks"},
+                    {"label": "Co-checked"},
+                    {"label": "Match"},
+                    {"label": "Confirmed"},
+                    {"label": "Pending"},
+                ],
+                role_stats["rows"],
+                empty=(
+                    "No independent role checks in the period — ticks only "
+                    "record while independent confirmation is on."
+                ),
+                footnote=role_check_footnote,
+                shop_grid=False,
             ),
         ],
     }

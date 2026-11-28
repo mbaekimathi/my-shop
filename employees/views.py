@@ -3570,10 +3570,18 @@ POS_SETTING_GROUPS = (
             ("enable_cash", "Cash"),
             ("enable_mpesa", "M-Pesa"),
             ("enable_card", "Card"),
+            ("enable_till", "M-Pesa Till"),
             ("enable_cash_mpesa", "Cash + M-Pesa"),
             ("enable_cash_card", "Cash + Card"),
+            ("enable_cash_till", "Cash + Till"),
             ("enable_mpesa_card", "M-Pesa + Card"),
+            ("enable_mpesa_till", "M-Pesa + Till"),
+            ("enable_card_till", "Card + Till"),
             ("enable_cash_mpesa_card", "Cash + M-Pesa + Card"),
+            ("enable_cash_mpesa_till", "Cash + M-Pesa + Till"),
+            ("enable_cash_card_till", "Cash + Card + Till"),
+            ("enable_mpesa_card_till", "M-Pesa + Card + Till"),
+            ("enable_cash_mpesa_card_till", "Cash + M-Pesa + Card + Till"),
             ("enable_cart_payment_options", "Show options in cart"),
         ),
     },
@@ -3722,6 +3730,23 @@ RECEIPT_SETTING_GROUPS = (
             (
                 "require_mpesa_reference_on_confirm",
                 "Compulsory reference number",
+            ),
+        ),
+    },
+    {
+        "title": "Independent confirmation",
+        "summary": (
+            "On: each role's confirmation is tracked separately on "
+            "confirm-receipts so they can be cross-checked — the receipt "
+            "status only flips when a confirmer with the Finalize receipts "
+            "permission confirms. Off: the first confirmation marks the "
+            "receipt confirmed for everyone."
+        ),
+        "tab": "confirm",
+        "toggles": (
+            (
+                "enable_independent_receipt_confirmation",
+                "Separate confirmation per role",
             ),
         ),
     },

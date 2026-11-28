@@ -668,6 +668,11 @@ urlpatterns = [
         name="analytics_receipt_cancel",
     ),
     path(
+        "<role_segment:role_segment>/analytics/api/receipts/<int:shop_id>/<int:receipt_id>/uncheck/",
+        analytics_views.analytics_receipt_role_uncheck,
+        name="analytics_receipt_role_uncheck",
+    ),
+    path(
         "<role_segment:role_segment>/analytics/api/receipts/<int:shop_id>/<int:receipt_id>/set-status/",
         analytics_views.analytics_receipt_set_status,
         name="analytics_receipt_set_status",

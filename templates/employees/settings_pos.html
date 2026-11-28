@@ -75,7 +75,7 @@
           {% if not pos_settings.enable_stock_tracking %}hidden{% endif %}
           {% endif %}
           {% if toggle.field == "enable_cart_payment_options" %}
-          data-pos-requires="enable_cash|enable_mpesa|enable_card|enable_cash_mpesa|enable_cash_card|enable_mpesa_card|enable_cash_mpesa_card"
+          data-pos-requires="enable_cash|enable_mpesa|enable_card|enable_till|enable_cash_mpesa|enable_cash_card|enable_cash_till|enable_mpesa_card|enable_mpesa_till|enable_card_till|enable_cash_mpesa_card|enable_cash_mpesa_till|enable_cash_card_till|enable_mpesa_card_till|enable_cash_mpesa_card_till"
           {% if not pos_payment_methods_enabled %}hidden{% endif %}
           {% endif %}
           {% if toggle.field == "enable_sidebar_trade" %}
@@ -339,5 +339,5 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script src="{% static 'js/pos-settings.js' %}?v=18"></script>
+<script src="{% static 'js/pos-settings.js' %}?v=19"></script>
 {% endblock %}

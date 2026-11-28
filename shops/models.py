@@ -3,6 +3,8 @@ import uuid
 
 from django.db import models
 
+from employees.models import EmployeeRole
+
 
 def shop_image_path(instance, filename):
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else "jpg"
@@ -156,10 +158,18 @@ class ShopPaymentMethod(models.TextChoices):
     CASH = "cash", "Cash"
     MPESA = "mpesa", "M-Pesa"
     CARD = "card", "Card"
+    TILL = "till", "M-Pesa Till"
     BOTH = "both", "Cash & M-Pesa"
     CASH_CARD = "cash_card", "Cash & Card"
+    CASH_TILL = "cash_till", "Cash & Till"
     MPESA_CARD = "mpesa_card", "M-Pesa & Card"
+    MPESA_TILL = "mpesa_till", "M-Pesa & Till"
+    CARD_TILL = "card_till", "Card & Till"
     CASH_MPESA_CARD = "cash_mpesa_card", "Cash, M-Pesa & Card"
+    CASH_MPESA_TILL = "cash_mpesa_till", "Cash, M-Pesa & Till"
+    CASH_CARD_TILL = "cash_card_till", "Cash, Card & Till"
+    MPESA_CARD_TILL = "mpesa_card_till", "M-Pesa, Card & Till"
+    CASH_MPESA_CARD_TILL = "cash_mpesa_card_till", "Cash, M-Pesa, Card & Till"
     NONE = "none", "None"
 
 
@@ -168,10 +178,18 @@ PAYMENT_METHOD_CHANNELS = {
     ShopPaymentMethod.CASH: ("cash",),
     ShopPaymentMethod.MPESA: ("mpesa",),
     ShopPaymentMethod.CARD: ("card",),
+    ShopPaymentMethod.TILL: ("till",),
     ShopPaymentMethod.BOTH: ("cash", "mpesa"),
     ShopPaymentMethod.CASH_CARD: ("cash", "card"),
+    ShopPaymentMethod.CASH_TILL: ("cash", "till"),
     ShopPaymentMethod.MPESA_CARD: ("mpesa", "card"),
+    ShopPaymentMethod.MPESA_TILL: ("mpesa", "till"),
+    ShopPaymentMethod.CARD_TILL: ("card", "till"),
     ShopPaymentMethod.CASH_MPESA_CARD: ("cash", "mpesa", "card"),
+    ShopPaymentMethod.CASH_MPESA_TILL: ("cash", "mpesa", "till"),
+    ShopPaymentMethod.CASH_CARD_TILL: ("cash", "card", "till"),
+    ShopPaymentMethod.MPESA_CARD_TILL: ("mpesa", "card", "till"),
+    ShopPaymentMethod.CASH_MPESA_CARD_TILL: ("cash", "mpesa", "card", "till"),
     ShopPaymentMethod.NONE: (),
 }
 
@@ -180,16 +198,33 @@ PAYMENT_METHOD_TOGGLES = {
     ShopPaymentMethod.CASH: "enable_cash",
     ShopPaymentMethod.MPESA: "enable_mpesa",
     ShopPaymentMethod.CARD: "enable_card",
+    ShopPaymentMethod.TILL: "enable_till",
     ShopPaymentMethod.BOTH: "enable_cash_mpesa",
     ShopPaymentMethod.CASH_CARD: "enable_cash_card",
+    ShopPaymentMethod.CASH_TILL: "enable_cash_till",
     ShopPaymentMethod.MPESA_CARD: "enable_mpesa_card",
+    ShopPaymentMethod.MPESA_TILL: "enable_mpesa_till",
+    ShopPaymentMethod.CARD_TILL: "enable_card_till",
     ShopPaymentMethod.CASH_MPESA_CARD: "enable_cash_mpesa_card",
+    ShopPaymentMethod.CASH_MPESA_TILL: "enable_cash_mpesa_till",
+    ShopPaymentMethod.CASH_CARD_TILL: "enable_cash_card_till",
+    ShopPaymentMethod.MPESA_CARD_TILL: "enable_mpesa_card_till",
+    ShopPaymentMethod.CASH_MPESA_CARD_TILL: "enable_cash_mpesa_card_till",
 }
 
 # Methods a customer can pay a sale with at checkout (all except NONE).
 SALE_PAYMENT_METHODS = tuple(PAYMENT_METHOD_TOGGLES)
 
-CHANNEL_LABELS = {"cash": "Cash", "mpesa": "M-Pesa", "card": "Card"}
+CHANNEL_LABELS = {
+    "cash": "Cash",
+    "mpesa": "M-Pesa",
+    "card": "Card",
+    "till": "M-Pesa Till",
+}
+
+# Tender channels in deterministic order (the till columns on receipts,
+# day sessions, expenses, and the cashiers report).
+TILL_CHANNELS = tuple(CHANNEL_LABELS)
 
 _CHANNEL_SET_TO_METHOD = {
     frozenset(channels): method
@@ -199,7 +234,7 @@ _CHANNEL_SET_TO_METHOD = {
 
 
 def payment_method_channels(method) -> tuple:
-    """Till channels (cash/mpesa/card) a payment method draws on."""
+    """Till channels (cash/mpesa/card/till) a payment method draws on."""
     return PAYMENT_METHOD_CHANNELS.get((method or "").strip().lower(), ())
 
 
@@ -259,7 +294,7 @@ class ShopReceipt(models.Model):
         db_index=True,
     )
     payment_method = models.CharField(
-        max_length=16,
+        max_length=24,
         choices=ShopPaymentMethod.choices,
         default=ShopPaymentMethod.CASH,
     )
@@ -280,6 +315,7 @@ class ShopReceipt(models.Model):
     cash_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     mpesa_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     card_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    till_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     mpesa_receipt_number = models.CharField(max_length=40, blank=True, default="")
     confirmed_payment_at = models.DateTimeField(
         null=True,
@@ -437,6 +473,43 @@ class ShopReceipt(models.Model):
 
     def __str__(self):
         return f"{self.receipt_number} ({self.get_kind_display()})"
+
+
+class ShopReceiptRoleConfirmation(models.Model):
+    """One role's independent check on a receipt from confirm-receipts.
+
+    Only written while CompanyPosSettings.enable_independent_receipt_confirmation
+    is on: every role with the confirm permission records its own tick here so
+    the page can show which roles checked — the real receipt status still only
+    flips when a role holding analytics/finalize-receipts confirms.
+    """
+
+    receipt = models.ForeignKey(
+        ShopReceipt,
+        on_delete=models.CASCADE,
+        related_name="role_confirmations",
+    )
+    role = models.CharField(max_length=40, choices=EmployeeRole.choices)
+    confirmed_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="receipt_role_confirmations",
+    )
+    confirmed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["confirmed_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["receipt", "role"],
+                name="uniq_receipt_role_confirmation",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.receipt.receipt_number} · {self.get_role_display()}"
 
 
 class ShopDeliveryStatus(models.TextChoices):
@@ -723,6 +796,7 @@ class ShopDaySession(models.Model):
     opening_cash = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     opening_mpesa = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     opening_card = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    opening_till = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     opening_credit = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     closing_cash = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
@@ -731,6 +805,9 @@ class ShopDaySession(models.Model):
         max_digits=12, decimal_places=2, null=True, blank=True
     )
     closing_card = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    closing_till = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
     )
     closing_credit = models.DecimalField(
@@ -819,10 +896,18 @@ class CompanyPosSettings(models.Model):
     enable_cash = models.BooleanField(default=True)
     enable_mpesa = models.BooleanField(default=True)
     enable_card = models.BooleanField(default=False)
+    enable_till = models.BooleanField(default=False)
     enable_cash_mpesa = models.BooleanField(default=True)
     enable_cash_card = models.BooleanField(default=False)
+    enable_cash_till = models.BooleanField(default=False)
     enable_mpesa_card = models.BooleanField(default=False)
+    enable_mpesa_till = models.BooleanField(default=False)
+    enable_card_till = models.BooleanField(default=False)
     enable_cash_mpesa_card = models.BooleanField(default=False)
+    enable_cash_mpesa_till = models.BooleanField(default=False)
+    enable_cash_card_till = models.BooleanField(default=False)
+    enable_mpesa_card_till = models.BooleanField(default=False)
+    enable_cash_mpesa_card_till = models.BooleanField(default=False)
     enable_discount = models.BooleanField(default=True)
     enable_stock_tracking = models.BooleanField(
         default=True,
@@ -1029,6 +1114,17 @@ class CompanyPosSettings(models.Model):
             "When on, confirming a sale requires a reference number for "
             "M-Pesa/Card payments (cash has no reference). "
             "When off, the reference is optional."
+        ),
+    )
+    enable_independent_receipt_confirmation = models.BooleanField(
+        default=False,
+        help_text=(
+            "When on, the confirm-receipts page tracks each role's "
+            "confirmation separately (ShopReceiptRoleConfirmation) so roles "
+            "can be cross-checked — the receipt status only flips when a "
+            "profile holding analytics/finalize-receipts confirms. "
+            "When off, the first confirmation marks the receipt confirmed "
+            "for everyone."
         ),
     )
     show_maintainer_on_receipt = models.BooleanField(
@@ -1249,10 +1345,18 @@ class ShopPosSettings(models.Model):
     enable_cash = models.BooleanField(default=True)
     enable_mpesa = models.BooleanField(default=True)
     enable_card = models.BooleanField(default=False)
+    enable_till = models.BooleanField(default=False)
     enable_cash_mpesa = models.BooleanField(default=True)
     enable_cash_card = models.BooleanField(default=False)
+    enable_cash_till = models.BooleanField(default=False)
     enable_mpesa_card = models.BooleanField(default=False)
+    enable_mpesa_till = models.BooleanField(default=False)
+    enable_card_till = models.BooleanField(default=False)
     enable_cash_mpesa_card = models.BooleanField(default=False)
+    enable_cash_mpesa_till = models.BooleanField(default=False)
+    enable_cash_card_till = models.BooleanField(default=False)
+    enable_mpesa_card_till = models.BooleanField(default=False)
+    enable_cash_mpesa_card_till = models.BooleanField(default=False)
     enable_discount = models.BooleanField(default=True)
     enable_stock_tracking = models.BooleanField(
         default=True,
@@ -2097,6 +2201,12 @@ class Expense(models.Model):
         default=0,
         help_text="Card portion paid from the till (used for owner drawings).",
     )
+    till_amount = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+        help_text="M-Pesa Till portion paid from the till (used for owner drawings).",
+    )
     payment_status = models.CharField(
         max_length=16,
         choices=ExpensePaymentStatus.choices,
@@ -2147,13 +2257,14 @@ class CustomerPrepayment(models.Model):
     purpose = models.CharField(max_length=255)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     payment_method = models.CharField(
-        max_length=16,
+        max_length=24,
         choices=ShopPaymentMethod.choices,
         default=ShopPaymentMethod.CASH,
     )
     cash_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     mpesa_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     card_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    till_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     created_by = models.ForeignKey(
         "employees.EmployeeProfile",
         on_delete=models.PROTECT,
@@ -2188,6 +2299,7 @@ class ClientCreditAccountEventKind(models.TextChoices):
     PAYMENT_CASH = "payment_cash", "Cash payment"
     PAYMENT_MPESA = "payment_mpesa", "M-Pesa payment"
     PAYMENT_CARD = "payment_card", "Card payment"
+    PAYMENT_TILL = "payment_till", "M-Pesa Till payment"
     DUE_DATE_SET = "due_date_set", "Payment due date set"
     DUE_DATE_CHANGED = "due_date_changed", "Payment due date changed"
     FOLLOW_UP_SET = "follow_up_set", "Follow-up date set"

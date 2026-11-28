@@ -68,6 +68,7 @@
                   {% if balance_channels.cash %}<span class="shop-day-chan is-cash"><b>C</b>{{ row.opening_cash|floatformat:0|intcomma }}</span>{% endif %}
                   {% if balance_channels.mpesa %}<span class="shop-day-chan is-mpesa"><b>M</b>{{ row.opening_mpesa|floatformat:0|intcomma }}</span>{% endif %}
                   {% if balance_channels.card %}<span class="shop-day-chan is-card"><b>K</b>{{ row.opening_card|floatformat:0|intcomma }}</span>{% endif %}
+                  {% if balance_channels.till %}<span class="shop-day-chan is-till"><b>T</b>{{ row.opening_till|floatformat:0|intcomma }}</span>{% endif %}
                 </span>
               </div>
             </td>
@@ -82,6 +83,7 @@
                   {% if balance_channels.cash %}<span class="shop-day-chan is-cash"><b>C</b>{{ row.closing_cash|floatformat:0|intcomma }}</span>{% endif %}
                   {% if balance_channels.mpesa %}<span class="shop-day-chan is-mpesa"><b>M</b>{{ row.closing_mpesa|floatformat:0|intcomma }}</span>{% endif %}
                   {% if balance_channels.card %}<span class="shop-day-chan is-card"><b>K</b>{{ row.closing_card|floatformat:0|intcomma }}</span>{% endif %}
+                  {% if balance_channels.till %}<span class="shop-day-chan is-till"><b>T</b>{{ row.closing_till|floatformat:0|intcomma }}</span>{% endif %}
                 </span>
                 {% else %}
                 <span class="shop-day-table-sub">Expected</span>

@@ -1470,10 +1470,18 @@ def receipts_view(request):
             ("cash", "Cash"),
             ("mpesa", "M-Pesa"),
             ("card", "Card"),
+            ("till", "M-Pesa Till"),
             ("both", "Cash + M-Pesa"),
             ("cash_card", "Cash + Card"),
+            ("cash_till", "Cash + Till"),
             ("mpesa_card", "M-Pesa + Card"),
+            ("mpesa_till", "M-Pesa + Till"),
+            ("card_till", "Card + Till"),
             ("cash_mpesa_card", "Cash + M-Pesa + Card"),
+            ("cash_mpesa_till", "Cash + M-Pesa + Till"),
+            ("cash_card_till", "Cash + Card + Till"),
+            ("mpesa_card_till", "M-Pesa + Card + Till"),
+            ("cash_mpesa_card_till", "Cash + M-Pesa + Card + Till"),
         )
         if stock_ops.payment_method_enabled(pos, m)
     ]
@@ -2003,6 +2011,7 @@ def api_receipts_confirm(request):
             cash_amount=data.get("cash_amount"),
             mpesa_amount=data.get("mpesa_amount"),
             card_amount=data.get("card_amount"),
+            till_amount=data.get("till_amount"),
         )
     except stock_ops.StockError as exc:
         return _err(str(exc))
@@ -2875,6 +2884,7 @@ def api_sale(request):
             cash_amount=data.get("cash_amount"),
             mpesa_amount=data.get("mpesa_amount"),
             card_amount=data.get("card_amount"),
+            till_amount=data.get("till_amount"),
             client_name=data.get("client_name") or "",
             client_phone=data.get("client_phone") or "",
             credit_due_date=due,

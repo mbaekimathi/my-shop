@@ -3434,6 +3434,7 @@ def my_shop_receipt_confirm(request, shop_id, receipt_id):
                 "cash_amount": request.POST.get("cash_amount"),
                 "mpesa_amount": request.POST.get("mpesa_amount"),
                 "card_amount": request.POST.get("card_amount"),
+                "till_amount": request.POST.get("till_amount"),
             }
     except (TypeError, ValueError, json.JSONDecodeError):
         return JsonResponse({"ok": False, "error": "Invalid confirm payload."}, status=400)
@@ -3478,6 +3479,7 @@ def my_shop_receipt_confirm(request, shop_id, receipt_id):
             cash_amount=payload.get("cash_amount"),
             mpesa_amount=payload.get("mpesa_amount"),
             card_amount=payload.get("card_amount"),
+            till_amount=payload.get("till_amount"),
         )
     except ValidationError as exc:
         errors = _validation_errors(exc)
@@ -3514,6 +3516,7 @@ def my_shop_day_toggle(request, shop_id):
         "cash_amount": "",
         "mpesa_amount": "",
         "card_amount": "",
+        "till_amount": "",
         "credit_amount": "",
         "login_code": "",
     }
@@ -3521,6 +3524,7 @@ def my_shop_day_toggle(request, shop_id):
         "cash_amount": "",
         "mpesa_amount": "",
         "card_amount": "",
+        "till_amount": "",
         "name": "",
         "login_code": "",
         "drawer_login_code": "",
@@ -3576,6 +3580,7 @@ def my_shop_day_toggle(request, shop_id):
                 "cash_amount": (request.POST.get("cash_amount") or "").strip(),
                 "mpesa_amount": (request.POST.get("mpesa_amount") or "").strip(),
                 "card_amount": (request.POST.get("card_amount") or "").strip(),
+                "till_amount": (request.POST.get("till_amount") or "").strip(),
                 "amount": (request.POST.get("amount") or "").strip(),
                 "name": (request.POST.get("name") or "").strip(),
                 "login_code": (request.POST.get("login_code") or "").strip(),
@@ -3625,6 +3630,7 @@ def my_shop_day_toggle(request, shop_id):
                 "cash_amount": (request.POST.get("cash_amount") or "").strip(),
                 "mpesa_amount": (request.POST.get("mpesa_amount") or "").strip(),
                 "card_amount": (request.POST.get("card_amount") or "").strip(),
+                "till_amount": (request.POST.get("till_amount") or "").strip(),
                 "credit_amount": (request.POST.get("credit_amount") or "").strip(),
                 "login_code": (request.POST.get("login_code") or "").strip(),
             }
@@ -3632,6 +3638,7 @@ def my_shop_day_toggle(request, shop_id):
                 "cash_amount": form_data["cash_amount"],
                 "mpesa_amount": form_data["mpesa_amount"],
                 "card_amount": form_data["card_amount"],
+                "till_amount": form_data["till_amount"],
                 "credit_amount": form_data["credit_amount"],
                 "login_code": form_data["login_code"],
             }
@@ -4038,6 +4045,7 @@ def my_shop_drawings(request, shop_id):
         "cash_amount": "",
         "mpesa_amount": "",
         "card_amount": "",
+        "till_amount": "",
         "name": "",
         "login_code": "",
         "drawer_login_code": "",
@@ -4065,6 +4073,9 @@ def my_shop_drawings(request, shop_id):
                 ).strip(),
                 "card_amount": (
                     request.POST.get("card_amount") or ""
+                ).strip(),
+                "till_amount": (
+                    request.POST.get("till_amount") or ""
                 ).strip(),
                 "amount": (request.POST.get("amount") or "").strip(),
                 "name": (request.POST.get("name") or "").strip(),
@@ -4222,6 +4233,7 @@ def my_shop_checkout(request, shop_id):
                 "cash_amount": request.POST.get("cash_amount"),
                 "mpesa_amount": request.POST.get("mpesa_amount"),
                 "card_amount": request.POST.get("card_amount"),
+                "till_amount": request.POST.get("till_amount"),
                 "client_name": request.POST.get("client_name"),
                 "client_phone": request.POST.get("client_phone"),
                 "login_code": request.POST.get("login_code"),

@@ -26,7 +26,7 @@ def _due(total, paid) -> Decimal:
 def _sync_sale_payment_fields(receipt) -> None:
     used = [
         channel
-        for channel in ("cash", "mpesa", "card")
+        for channel in ("cash", "mpesa", "card", "till")
         if _money(getattr(receipt, f"{channel}_amount", 0)) > 0
     ]
     if used:
@@ -92,6 +92,11 @@ def record_credit_collection(
             Decimal(getattr(receipt, "card_amount", 0) or 0) + apply
         )
         update_fields.append("card_amount")
+    elif method == "till":
+        receipt.till_amount = _money(
+            Decimal(getattr(receipt, "till_amount", 0) or 0) + apply
+        )
+        update_fields.append("till_amount")
     else:
         receipt.cash_amount = _money(Decimal(receipt.cash_amount or 0) + apply)
         update_fields.append("cash_amount")
@@ -105,6 +110,7 @@ def record_credit_collection(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "settled_from_credit",
             "converted_from_kind",
         ):

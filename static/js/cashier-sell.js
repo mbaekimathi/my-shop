@@ -46,6 +46,7 @@
   const cashInput = $("[data-sell-cash]");
   const mpesaInput = $("[data-sell-mpesa]");
   const cardInput = $("[data-sell-card]");
+  const tillInput = $("[data-sell-till]");
   const clientWrap = $("[data-sell-client]");
   const clientHeading = $("[data-sell-client-heading]");
   const clientNote = $("[data-sell-client-note]");
@@ -179,10 +180,18 @@
       cash: ["cash"],
       mpesa: ["mpesa"],
       card: ["card"],
+      till: ["till"],
       both: ["cash", "mpesa"],
       cash_card: ["cash", "card"],
+      cash_till: ["cash", "till"],
       mpesa_card: ["mpesa", "card"],
+      mpesa_till: ["mpesa", "till"],
+      card_till: ["card", "till"],
       cash_mpesa_card: ["cash", "mpesa", "card"],
+      cash_mpesa_till: ["cash", "mpesa", "till"],
+      cash_card_till: ["cash", "card", "till"],
+      mpesa_card_till: ["mpesa", "card", "till"],
+      cash_mpesa_card_till: ["cash", "mpesa", "card", "till"],
     })[method] || [];
 
   const serialsNeeded = (line) => line.trackSerial && currentKind() !== "quotation";
@@ -579,13 +588,13 @@
     const isSplit = currentKind() === "sale" && channels.length > 1;
     splitWrap.hidden = !isSplit;
     if (!isSplit) return;
-    const wrap = { cash: "[data-sell-split-cash]", mpesa: "[data-sell-split-mpesa]", card: "[data-sell-split-card]" };
+    const wrap = { cash: "[data-sell-split-cash]", mpesa: "[data-sell-split-mpesa]", card: "[data-sell-split-card]", till: "[data-sell-split-till]" };
     Object.entries(wrap).forEach(([channel, sel]) => {
       const el = $(sel);
       if (el) el.hidden = !channels.includes(channel);
     });
     // Prefill the first channel with the total so the split sums correctly.
-    const inputs = { cash: cashInput, mpesa: mpesaInput, card: cardInput };
+    const inputs = { cash: cashInput, mpesa: mpesaInput, card: cardInput, till: tillInput };
     const first = channels[0];
     if (inputs[first] && !inputs[first].dataset.touched) {
       inputs[first].value = cartTotal().toFixed(2);
@@ -602,13 +611,13 @@
   );
   $$("[data-sell-pay]").forEach((input) =>
     input.addEventListener("change", () => {
-      [cashInput, mpesaInput, cardInput].forEach((el) => {
+      [cashInput, mpesaInput, cardInput, tillInput].forEach((el) => {
         if (el) delete el.dataset.touched;
       });
       syncSplitUI();
     })
   );
-  [cashInput, mpesaInput, cardInput].forEach((el) => {
+  [cashInput, mpesaInput, cardInput, tillInput].forEach((el) => {
     el?.addEventListener("input", () => {
       el.dataset.touched = "1";
     });
@@ -826,6 +835,7 @@
           cash: Number(cashInput?.value || 0),
           mpesa: Number(mpesaInput?.value || 0),
           card: Number(cardInput?.value || 0),
+          till: Number(tillInput?.value || 0),
         };
         channels.forEach((channel) => {
           payload[`${channel}_amount`] = String(amounts[channel] || 0);

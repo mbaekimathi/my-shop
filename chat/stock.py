@@ -1812,10 +1812,18 @@ _PAYMENT_METHOD_TOGGLES = {
     "cash": "enable_cash",
     "mpesa": "enable_mpesa",
     "card": "enable_card",
+    "till": "enable_till",
     "both": "enable_cash_mpesa",
     "cash_card": "enable_cash_card",
+    "cash_till": "enable_cash_till",
     "mpesa_card": "enable_mpesa_card",
+    "mpesa_till": "enable_mpesa_till",
+    "card_till": "enable_card_till",
     "cash_mpesa_card": "enable_cash_mpesa_card",
+    "cash_mpesa_till": "enable_cash_mpesa_till",
+    "cash_card_till": "enable_cash_card_till",
+    "mpesa_card_till": "enable_mpesa_card_till",
+    "cash_mpesa_card_till": "enable_cash_mpesa_card_till",
 }
 
 # Payment method -> tender channels (mirrors shops PAYMENT_METHOD_CHANNELS).
@@ -1823,16 +1831,24 @@ _PAYMENT_CHANNELS = {
     "cash": ("cash",),
     "mpesa": ("mpesa",),
     "card": ("card",),
+    "till": ("till",),
     "both": ("cash", "mpesa"),
     "cash_card": ("cash", "card"),
+    "cash_till": ("cash", "till"),
     "mpesa_card": ("mpesa", "card"),
+    "mpesa_till": ("mpesa", "till"),
+    "card_till": ("card", "till"),
     "cash_mpesa_card": ("cash", "mpesa", "card"),
+    "cash_mpesa_till": ("cash", "mpesa", "till"),
+    "cash_card_till": ("cash", "card", "till"),
+    "mpesa_card_till": ("mpesa", "card", "till"),
+    "cash_mpesa_card_till": ("cash", "mpesa", "card", "till"),
 }
 
 
 @transaction.atomic
 def create_sale(me, raw_lines, *, payment_method, cash_amount=None,
-                mpesa_amount=None, card_amount=None,
+                mpesa_amount=None, card_amount=None, till_amount=None,
                 client_name="", client_phone="",
                 kind="sale", credit_due_date=None, staff_code="",
                 share_whatsapp: bool = False,
@@ -1945,7 +1961,7 @@ def create_sale(me, raw_lines, *, payment_method, cash_amount=None,
         Decimal("0.01")
     )
     split = {"cash": Decimal("0.00"), "mpesa": Decimal("0.00"),
-             "card": Decimal("0.00")}
+             "card": Decimal("0.00"), "till": Decimal("0.00")}
     channels = _PAYMENT_CHANNELS.get(method, ())
     if len(channels) == 1:
         split[channels[0]] = total
@@ -1954,6 +1970,7 @@ def create_sale(me, raw_lines, *, payment_method, cash_amount=None,
             "cash": _money(cash_amount),
             "mpesa": _money(mpesa_amount),
             "card": _money(card_amount),
+            "till": _money(till_amount),
         }
         paid = sum(entered[ch] for ch in channels)
         if paid != total:
@@ -1971,7 +1988,12 @@ def create_sale(me, raw_lines, *, payment_method, cash_amount=None,
                     "For split payment all amounts must be > 0."
                 )
             split[ch] = entered[ch]
-    cash, mpesa, card = split["cash"], split["mpesa"], split["card"]
+    cash, mpesa, card, till = (
+        split["cash"],
+        split["mpesa"],
+        split["card"],
+        split["till"],
+    )
 
     receipt = ShopReceipt.objects.create(
         shop_id=me.pk,
@@ -1991,6 +2013,7 @@ def create_sale(me, raw_lines, *, payment_method, cash_amount=None,
         cash_amount=cash,
         mpesa_amount=mpesa,
         card_amount=card,
+        till_amount=till,
         credit_due_date=credit_due_date if kind == "credit" else None,
         share_whatsapp=share_whatsapp,
         # Cash sales stay pending until confirmed on the Receipts page;
@@ -2184,10 +2207,18 @@ PAYMENT_LABELS = {
     "cash": "Cash",
     "mpesa": "M-Pesa",
     "card": "Card",
+    "till": "M-Pesa Till",
     "both": "Cash + M-Pesa",
     "cash_card": "Cash + Card",
+    "cash_till": "Cash + Till",
     "mpesa_card": "M-Pesa + Card",
+    "mpesa_till": "M-Pesa + Till",
+    "card_till": "Card + Till",
     "cash_mpesa_card": "Cash + M-Pesa + Card",
+    "cash_mpesa_till": "Cash + M-Pesa + Till",
+    "cash_card_till": "Cash + Card + Till",
+    "mpesa_card_till": "M-Pesa + Card + Till",
+    "cash_mpesa_card_till": "Cash + M-Pesa + Card + Till",
     "credit": "Credit",
 }
 
@@ -2439,6 +2470,7 @@ def receipt_detail(shop, receipt_id: int) -> dict:
         "cash_amount": str(receipt.cash_amount),
         "mpesa_amount": str(receipt.mpesa_amount),
         "card_amount": str(receipt.card_amount),
+        "till_amount": str(getattr(receipt, "till_amount", 0) or 0),
         "lines": line_rows,
         "returnable_lines": returnable,
     }
@@ -2465,7 +2497,7 @@ def _sync_sale_payment_fields(receipt) -> None:
     """Mirror credit_settlement._sync_sale_payment_fields."""
     used = [
         channel
-        for channel in ("cash", "mpesa", "card")
+        for channel in ("cash", "mpesa", "card", "till")
         if _money(getattr(receipt, f"{channel}_amount", 0)) > 0
     ]
     if used:
@@ -2532,6 +2564,11 @@ def _record_credit_collection(
             Decimal(getattr(receipt, "card_amount", 0) or 0) + apply
         )
         update_fields.append("card_amount")
+    elif method == "till":
+        receipt.till_amount = _money(
+            Decimal(getattr(receipt, "till_amount", 0) or 0) + apply
+        )
+        update_fields.append("till_amount")
     else:
         receipt.cash_amount = _money(Decimal(receipt.cash_amount or 0) + apply)
         update_fields.append("cash_amount")
@@ -2547,6 +2584,7 @@ def _record_credit_collection(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "settled_from_credit",
             "converted_from_kind",
         ):
@@ -2642,6 +2680,7 @@ def _confirm_one_receipt(
     cash_amount=None,
     mpesa_amount=None,
     card_amount=None,
+    till_amount=None,
 ) -> dict:
     """Mirror shops.services.confirm_shop_receipt (sale + credit + gift)."""
     is_credit = receipt.kind == "credit"
@@ -2672,7 +2711,7 @@ def _confirm_one_receipt(
     # confirm has nothing to reference.
     if is_credit:
         ref_method = (payment_method or "").strip().lower()
-        ref_applies = ref_method in {"mpesa", "card"} or (
+        ref_applies = ref_method in {"mpesa", "card", "till"} or (
             ref_method != "cash" and bool(ref or existing_ref)
         )
     else:
@@ -2719,7 +2758,7 @@ def _confirm_one_receipt(
                     f"(KSh {due:,.2f})."
                 )
         method = (payment_method or "").strip().lower()
-        if method not in {"cash", "mpesa", "card"}:
+        if method not in {"cash", "mpesa", "card", "till"}:
             method = "mpesa" if ref or existing_ref else "cash"
         if apply_amount > 0:
             if not payment_method_enabled(pos, method):
@@ -2750,6 +2789,7 @@ def _confirm_one_receipt(
                         "cash_amount",
                         "mpesa_amount",
                         "card_amount",
+                        "till_amount",
                         "settled_from_credit",
                         "converted_from_kind",
                         "confirmed_payment_at",
@@ -2798,6 +2838,7 @@ def _confirm_one_receipt(
             receipt.cash_amount = Decimal("0.00")
             receipt.mpesa_amount = Decimal("0.00")
             receipt.card_amount = Decimal("0.00")
+            receipt.till_amount = Decimal("0.00")
             if len(channels) == 1:
                 setattr(receipt, f"{channels[0]}_amount", total)
             else:
@@ -2805,6 +2846,7 @@ def _confirm_one_receipt(
                     "cash": _money(cash_amount),
                     "mpesa": _money(mpesa_amount),
                     "card": _money(card_amount),
+                    "till": _money(till_amount),
                 }
                 paid = sum(entered[ch] for ch in channels)
                 if paid != total:
@@ -2828,6 +2870,7 @@ def _confirm_one_receipt(
                 "cash_amount",
                 "mpesa_amount",
                 "card_amount",
+                "till_amount",
             ]
     if cleared_credit:
         for field in (
@@ -2837,6 +2880,7 @@ def _confirm_one_receipt(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "settled_from_credit",
             "converted_from_kind",
         ):
@@ -2879,6 +2923,7 @@ def confirm_receipt(
     cash_amount=None,
     mpesa_amount=None,
     card_amount=None,
+    till_amount=None,
 ) -> dict:
     employee_id = verify_employee_code(
         staff_code, shop, require_member=True
@@ -2907,6 +2952,7 @@ def confirm_receipt(
         cash_amount=cash_amount,
         mpesa_amount=mpesa_amount,
         card_amount=card_amount,
+        till_amount=till_amount,
     )
     out["by"] = employee_label(employee_id)
     return out
@@ -2930,12 +2976,13 @@ def _append_return_batch(line, *, qty, serials, at, by_id, reason="") -> None:
 
 
 def _append_return_payment_event(
-    receipt, *, at, cash, mpesa, by_id, card=0
+    receipt, *, at, cash, mpesa, by_id, card=0, till=0
 ) -> bool:
     cash = _money(cash)
     mpesa = _money(mpesa)
     card = _money(card)
-    if cash <= 0 and mpesa <= 0 and card <= 0:
+    till = _money(till)
+    if cash <= 0 and mpesa <= 0 and card <= 0 and till <= 0:
         return False
     events = [
         e for e in (receipt.return_payment_events or []) if isinstance(e, dict)
@@ -2946,6 +2993,7 @@ def _append_return_payment_event(
             "cash": str(cash),
             "mpesa": str(mpesa),
             "card": str(card),
+            "till": str(till),
             "by_id": by_id,
         }
     )
@@ -3244,6 +3292,7 @@ def return_receipt_items(
     prior_cash = _money(receipt.cash_amount)
     prior_mpesa = _money(receipt.mpesa_amount)
     prior_card = _money(getattr(receipt, "card_amount", 0) or 0)
+    prior_till = _money(getattr(receipt, "till_amount", 0) or 0)
 
     if remaining_subtotal <= 0:
         tax_amount = Decimal("0.00")
@@ -3251,6 +3300,7 @@ def return_receipt_items(
         cash_amount = Decimal("0.00")
         mpesa_amount = Decimal("0.00")
         card_amount = Decimal("0.00")
+        till_amount = Decimal("0.00")
         status = STATUS_CANCELLED
     else:
         tax_amount = (remaining_subtotal * tax_percent / Decimal("100")).quantize(
@@ -3269,6 +3319,7 @@ def return_receipt_items(
         cash_amount = receipt.cash_amount
         mpesa_amount = receipt.mpesa_amount
         card_amount = getattr(receipt, "card_amount", 0) or Decimal("0.00")
+        till_amount = getattr(receipt, "till_amount", 0) or Decimal("0.00")
         if receipt.kind == "sale":
             channels = _PAYMENT_CHANNELS.get(
                 receipt.payment_method or "cash", ()
@@ -3277,6 +3328,7 @@ def return_receipt_items(
                 "cash": _money(cash_amount),
                 "mpesa": _money(mpesa_amount),
                 "card": _money(card_amount),
+                "till": _money(till_amount),
             }
             if len(channels) == 1:
                 tender = {ch: Decimal("0.00") for ch in tender}
@@ -3301,10 +3353,12 @@ def return_receipt_items(
             cash_amount = tender["cash"]
             mpesa_amount = tender["mpesa"]
             card_amount = tender["card"]
+            till_amount = tender["till"]
         elif receipt.kind not in ("credit", "trade_out"):
             cash_amount = Decimal("0.00")
             mpesa_amount = Decimal("0.00")
             card_amount = Decimal("0.00")
+            till_amount = Decimal("0.00")
 
     receipt.subtotal = remaining_subtotal
     receipt.tax_amount = tax_amount
@@ -3312,6 +3366,7 @@ def return_receipt_items(
     receipt.cash_amount = cash_amount
     receipt.mpesa_amount = mpesa_amount
     receipt.card_amount = card_amount
+    receipt.till_amount = till_amount
     receipt.status = status
     receipt.last_returned_at = now
     receipt.last_returned_by_id = employee_id
@@ -3322,6 +3377,7 @@ def return_receipt_items(
         "cash_amount",
         "mpesa_amount",
         "card_amount",
+        "till_amount",
         "status",
         "last_returned_at",
         "last_returned_by_id",
@@ -3332,6 +3388,7 @@ def return_receipt_items(
         cash=prior_cash - _money(cash_amount),
         mpesa=prior_mpesa - _money(mpesa_amount),
         card=prior_card - _money(card_amount),
+        till=prior_till - _money(till_amount),
         by_id=employee_id,
     ):
         update_fields.append("return_payment_events")
@@ -3441,6 +3498,7 @@ def confirm_receipts_bulk(
     cash_amount=None,
     mpesa_amount=None,
     card_amount=None,
+    till_amount=None,
 ) -> dict:
     employee_id = verify_employee_code(
         staff_code, shop, require_member=True
@@ -3481,6 +3539,7 @@ def confirm_receipts_bulk(
                 cash_amount=cash_amount,
                 mpesa_amount=mpesa_amount,
                 card_amount=card_amount,
+                till_amount=till_amount,
             )
         except StockError as exc:
             errors.append(str(exc))
@@ -3872,6 +3931,7 @@ def create_trade(me, raw_lines, *, kind, client_name="", client_phone="",
         cash_amount=Decimal("0.00"),
         mpesa_amount=Decimal("0.00"),
         card_amount=Decimal("0.00"),
+        till_amount=Decimal("0.00"),
         status="active",
     )
 
@@ -4130,6 +4190,7 @@ def create_expenses(me, *, lines=None, category="", name="", amount=None,
                 cash_amount=paid,
                 mpesa_amount=Decimal("0"),
                 card_amount=Decimal("0"),
+                till_amount=Decimal("0"),
                 payment_status=status,
                 supplier_id=supplier.pk if supplier else None,
                 supplier_name=sname.upper(),
@@ -4338,6 +4399,7 @@ def _run_action(action: str, me, payload: dict, employee_id):
             cash_amount=payload.get("cash_amount"),
             mpesa_amount=payload.get("mpesa_amount"),
             card_amount=payload.get("card_amount"),
+            till_amount=payload.get("till_amount"),
             client_name=payload.get("client_name") or "",
             client_phone=payload.get("client_phone") or "",
             credit_due_date=due,

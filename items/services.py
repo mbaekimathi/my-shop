@@ -1325,12 +1325,14 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
     prior_cash = Decimal(receipt.cash_amount or 0)
     prior_mpesa = Decimal(receipt.mpesa_amount or 0)
     prior_card = Decimal(getattr(receipt, "card_amount", None) or 0)
+    prior_till = Decimal(getattr(receipt, "till_amount", None) or 0)
     if remaining_subtotal <= 0:
         tax_amount = Decimal("0.00")
         total = Decimal("0.00")
         cash_amount = Decimal("0.00")
         mpesa_amount = Decimal("0.00")
         card_amount = Decimal("0.00")
+        till_amount = Decimal("0.00")
         status = ShopReceiptStatus.CANCELLED
     else:
         tax_amount = (remaining_subtotal * tax_percent / Decimal("100")).quantize(
@@ -1352,16 +1354,18 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
         cash_amount = receipt.cash_amount
         mpesa_amount = receipt.mpesa_amount
         card_amount = getattr(receipt, "card_amount", 0) or Decimal("0.00")
+        till_amount = getattr(receipt, "till_amount", 0) or Decimal("0.00")
         if receipt.kind == ShopReceiptKind.SALE:
             from shops.services import _sale_tender_for_total
 
-            cash_amount, mpesa_amount, card_amount = _sale_tender_for_total(
-                receipt, total
+            cash_amount, mpesa_amount, card_amount, till_amount = (
+                _sale_tender_for_total(receipt, total)
             )
         elif receipt.kind != ShopReceiptKind.CREDIT:
             cash_amount = Decimal("0.00")
             mpesa_amount = Decimal("0.00")
             card_amount = Decimal("0.00")
+            till_amount = Decimal("0.00")
 
     receipt.subtotal = remaining_subtotal
     receipt.tax_amount = tax_amount
@@ -1369,6 +1373,7 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
     receipt.cash_amount = cash_amount
     receipt.mpesa_amount = mpesa_amount
     receipt.card_amount = card_amount
+    receipt.till_amount = till_amount
     receipt.status = status
     receipt.last_returned_at = now
     receipt.last_returned_by = profile
@@ -1379,6 +1384,7 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
         "cash_amount",
         "mpesa_amount",
         "card_amount",
+        "till_amount",
         "status",
         "last_returned_at",
         "last_returned_by",
@@ -1389,6 +1395,7 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
         cash=prior_cash - Decimal(cash_amount or 0),
         mpesa=prior_mpesa - Decimal(mpesa_amount or 0),
         card=prior_card - Decimal(card_amount or 0),
+        till=prior_till - Decimal(till_amount or 0),
         by_id=profile.pk if profile else None,
     ):
         return_update_fields.append("return_payment_events")

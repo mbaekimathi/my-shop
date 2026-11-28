@@ -467,15 +467,24 @@
     cash: ["cash"],
     mpesa: ["mpesa"],
     card: ["card"],
+    till: ["till"],
     both: ["cash", "mpesa"],
     cash_card: ["cash", "card"],
+    cash_till: ["cash", "till"],
     mpesa_card: ["mpesa", "card"],
+    mpesa_till: ["mpesa", "till"],
+    card_till: ["card", "till"],
     cash_mpesa_card: ["cash", "mpesa", "card"],
+    cash_mpesa_till: ["cash", "mpesa", "till"],
+    cash_card_till: ["cash", "card", "till"],
+    mpesa_card_till: ["mpesa", "card", "till"],
+    cash_mpesa_card_till: ["cash", "mpesa", "card", "till"],
   };
   const CONFIRM_CHANNEL_LABELS = {
     cash: "Cash",
     mpesa: "M-Pesa",
     card: "Card",
+    till: "M-Pesa Till",
   };
   const confirmMethodChannels = (method) =>
     CONFIRM_METHOD_CHANNELS[String(method || "").toLowerCase()] || [];
@@ -537,6 +546,9 @@
     const cardAmount = (
       modalBody?.querySelector("[data-confirm-card-amount]")?.value || ""
     ).trim();
+    const tillAmount = (
+      modalBody?.querySelector("[data-confirm-till-amount]")?.value || ""
+    ).trim();
     return {
       paymentAt,
       paymentDate,
@@ -551,6 +563,7 @@
       cashAmount,
       mpesaAmount,
       cardAmount,
+      tillAmount,
       refApplies: confirmRefApplies(),
     };
   };
@@ -569,6 +582,7 @@
       cashAmount,
       mpesaAmount,
       cardAmount,
+      tillAmount,
       refApplies,
     } = confirmFieldValues();
     const detailsOk =
@@ -581,6 +595,7 @@
       cash: cashAmount,
       mpesa: mpesaAmount,
       card: cardAmount,
+      till: tillAmount,
     };
     const splitChannels = confirmMethodChannels(method);
     const splitOk =
@@ -825,10 +840,18 @@
       cash: "Cash",
       mpesa: "M-Pesa",
       card: "Card",
+      till: "M-Pesa Till",
       both: "Cash + M-Pesa",
       cash_card: "Cash + Card",
+      cash_till: "Cash + Till",
       mpesa_card: "M-Pesa + Card",
+      mpesa_till: "M-Pesa + Till",
+      card_till: "Card + Till",
       cash_mpesa_card: "Cash + M-Pesa + Card",
+      cash_mpesa_till: "Cash + M-Pesa + Till",
+      cash_card_till: "Cash + Card + Till",
+      mpesa_card_till: "M-Pesa + Card + Till",
+      cash_mpesa_card_till: "Cash + M-Pesa + Card + Till",
     };
     const currentMethod = String(receipt.payment_method || "")
       .trim()
@@ -897,6 +920,7 @@
         ${splitFieldFor("cash")}
         ${splitFieldFor("mpesa")}
         ${splitFieldFor("card")}
+        ${splitFieldFor("till")}
       </div>`;
     }
 
@@ -1298,6 +1322,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
       cashAmount,
       mpesaAmount,
       cardAmount,
+      tillAmount,
       refApplies,
     } = confirmFieldValues();
     if (requireDetails) {
@@ -1353,6 +1378,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
         cash: Number(cashAmount),
         mpesa: Number(mpesaAmount),
         card: Number(cardAmount),
+        till: Number(tillAmount),
       };
       const total = Number(currentDetail?.receipt?.total || 0);
       const labels = methodChannels
@@ -1421,6 +1447,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
         if (methodChannels.includes("cash")) body.cash_amount = cashAmount;
         if (methodChannels.includes("mpesa")) body.mpesa_amount = mpesaAmount;
         if (methodChannels.includes("card")) body.card_amount = cardAmount;
+        if (methodChannels.includes("till")) body.till_amount = tillAmount;
       }
       const res = await fetch(
         urlFor(confirmUrlTemplate, currentDetail.receipt.id),
@@ -1563,7 +1590,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
     wrap.hidden = channels.length < 2;
     if (channels.length < 2) return;
     const receipt = currentDetail?.receipt || {};
-    for (const channel of ["cash", "mpesa", "card"]) {
+    for (const channel of ["cash", "mpesa", "card", "till"]) {
       const field = wrap.querySelector(`[data-confirm-split-${channel}]`);
       const input = wrap.querySelector(`[data-confirm-${channel}-amount]`);
       const on = channels.includes(channel);
@@ -1607,7 +1634,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
     const target = event.target;
     if (
       target?.matches?.(
-        "[data-confirm-cash-amount], [data-confirm-mpesa-amount], [data-confirm-card-amount]"
+        "[data-confirm-cash-amount], [data-confirm-mpesa-amount], [data-confirm-card-amount], [data-confirm-till-amount]"
       )
     ) {
       autoBalanceSplit(target);

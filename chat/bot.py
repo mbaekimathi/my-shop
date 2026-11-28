@@ -50,7 +50,12 @@ CREDIT_KIND = "credit"
 GIFT_KIND = "gift"
 # Credit account collections — ClientCreditAccountEvent kinds that put money
 # in the till (the "Credit payments collected" day-report section).
-CREDIT_PAID_KINDS = ("payment_cash", "payment_mpesa", "payment_card")
+CREDIT_PAID_KINDS = (
+    "payment_cash",
+    "payment_mpesa",
+    "payment_card",
+    "payment_till",
+)
 
 GREETING_RE = re.compile(
     r"^(hi+|hello|hey|habari|mambo|sasa|niaje|good\s*(morning|afternoon|evening|day)|"
@@ -311,6 +316,7 @@ def _tender_exprs() -> dict:
         "cash": _tender("cash_amount"),
         "mpesa": _tender("mpesa_amount"),
         "card": _tender("card_amount"),
+        "till": _tender("till_amount"),
     }
 
 
@@ -388,7 +394,8 @@ def _sales_reply(shop: Shop, text: str) -> str:
     lines = [
         f"*Sales — {shop.name} ({scope})*",
         f"Total: *{money(agg['total'])}* across {count} receipt{'s' if count != 1 else ''}",
-        f"Cash {money(agg['cash'])}  |  M-Pesa {money(agg['mpesa'])}  |  Card {money(agg['card'])}",
+        f"Cash {money(agg['cash'])}  |  M-Pesa {money(agg['mpesa'])}  |  "
+        f"Card {money(agg['card'])}  |  Till {money(agg['till'])}",
     ]
     credit_qs = _receipts(
         shop, start, end, kinds=(CREDIT_KIND,), receipt_status=status
@@ -448,8 +455,11 @@ def _prepayments_reply(shop: Shop, text: str) -> str:
         "",
     ]
     for r in qs.order_by("-created_at")[:8]:
-        channels = _dec(r.cash_amount) + _dec(r.mpesa_amount) + _dec(
-            r.card_amount
+        channels = (
+            _dec(r.cash_amount)
+            + _dec(r.mpesa_amount)
+            + _dec(r.card_amount)
+            + _dec(getattr(r, "till_amount", 0) or 0)
         )
         purpose = (r.purpose or "").strip()
         lines.append(
@@ -669,7 +679,9 @@ def _day_status_reply(shop: Shop, text: str) -> str:
             f"*{shop.name}* day is *open* — started "
             f"{timezone.localtime(session.opened_at):%d %b %Y at %H:%M}.\n"
             f"Opening till: cash {money(session.opening_cash)}, "
-            f"M-Pesa {money(session.opening_mpesa)}."
+            f"M-Pesa {money(session.opening_mpesa)}, "
+            f"card {money(getattr(session, 'opening_card', 0) or 0)}, "
+            f"till {money(getattr(session, 'opening_till', 0) or 0)}."
         )
     return (
         f"*{shop.name}* last trading day closed at "
@@ -1033,6 +1045,7 @@ def card_meta(shop: Shop, text: str):
                 "cash": money(agg["cash"]),
                 "mpesa": money(agg["mpesa"]),
                 "card": money(agg["card"]),
+                "till": money(agg["till"]),
                 "credit": money(credit),
                 "start": start.isoformat(),
                 "end": end.isoformat(),
@@ -1217,6 +1230,7 @@ def _refund_events(shop_ids, start_dt, end_dt) -> list:
                 _dec(event.get("cash"))
                 + _dec(event.get("mpesa"))
                 + _dec(event.get("card"))
+                + _dec(event.get("till"))
             )
             if amount > 0:
                 events.append((row["shop_id"], when, amount))
@@ -1312,7 +1326,7 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
         .values(
             "shop_id", "created_at", "total", "settled_from_credit",
             "confirmed_payment_at",
-            "cash_amount", "mpesa_amount", "card_amount",
+            "cash_amount", "mpesa_amount", "card_amount", "till_amount",
         )
     )
     expense_rows = list(
@@ -1356,7 +1370,7 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
             created_at__lt=end_dt,
         ).values(
             "shop_id", "created_at", "amount",
-            "cash_amount", "mpesa_amount", "card_amount",
+            "cash_amount", "mpesa_amount", "card_amount", "till_amount",
         )
     )
     credit_paid_rows = list(
@@ -1413,7 +1427,7 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
 
     tot = {
         key: Decimal("0")
-        for key in ("sales", "cash", "mpesa", "card", "expenses",
+        for key in ("sales", "cash", "mpesa", "card", "till", "expenses",
                     "drawings", "stock", "shelf", "refunds",
                     "prepayments", "credit_paid")
     }
@@ -1433,10 +1447,12 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
                 _dec(r["cash_amount"])
                 + _dec(r["mpesa_amount"])
                 + _dec(r["card_amount"])
+                + _dec(r["till_amount"])
             )
             tot["cash"] += _dec(r["cash_amount"])
             tot["mpesa"] += _dec(r["mpesa_amount"])
             tot["card"] += _dec(r["card_amount"])
+            tot["till"] += _dec(r["till_amount"])
         _add(r["shop_id"], when, tender, "sales")
     for r in expense_rows:
         paid = r["amount_paid"] if r["amount_paid"] is not None else r["amount"]
@@ -1465,6 +1481,7 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
             _dec(r["cash_amount"])
             + _dec(r["mpesa_amount"])
             + _dec(r["card_amount"])
+            + _dec(r["till_amount"])
         ) or _dec(r["amount"])
         tot["prepayments"] += paid
         _add(r["shop_id"], r["created_at"], paid, "prepayments")
@@ -1538,6 +1555,7 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
         "cash": tot["cash"],
         "mpesa": tot["mpesa"],
         "card": tot["card"],
+        "till": tot["till"],
         "prepayments": tot["prepayments"],
         "credit_paid": tot["credit_paid"],
         "expenses": tot["expenses"],
@@ -1861,7 +1879,7 @@ def reply_for_all(text: str, section_visible=None) -> str:
                 f"Sales: *{money(rep['sales'])}* across "
                 f"{rep['receipts']} receipts",
                 f"Cash {money(rep['cash'])}  |  M-Pesa {money(rep['mpesa'])}"
-                f"  |  Card {money(rep['card'])}",
+                f"  |  Card {money(rep['card'])}  |  Till {money(rep['till'])}",
             ]
         if _sec("day_report_sec_prepayments") and rep["prepayments"]:
             lines.append(
@@ -1951,7 +1969,8 @@ def reply_for_all(text: str, section_visible=None) -> str:
         lines = [
             f"*Sales — ALL SHOPS ({scope})*",
             f"Total: *{money(agg['total'])}* across {count} receipts",
-            f"Cash {money(agg['cash'])}  |  M-Pesa {money(agg['mpesa'])}  |  Card {money(agg['card'])}",
+            f"Cash {money(agg['cash'])}  |  M-Pesa {money(agg['mpesa'])}  |  "
+            f"Card {money(agg['card'])}  |  Till {money(agg['till'])}",
             "",
         ]
         for r in per_shop:
@@ -2083,6 +2102,7 @@ def card_for_all(text: str, section_visible=None):
                     "cash": money(rep["cash"]),
                     "mpesa": money(rep["mpesa"]),
                     "card": money(rep["card"]),
+                    "till": money(rep["till"]),
                     "refunds": money(rep["refunds"]),
                 }
             )
@@ -2158,6 +2178,7 @@ def card_for_all(text: str, section_visible=None):
                 "cash": money(agg["cash"]),
                 "mpesa": money(agg["mpesa"]),
                 "card": money(agg["card"]),
+                "till": money(agg["till"]),
                 "credit": money(credit),
                 "start": start.isoformat(),
                 "end": end.isoformat(),

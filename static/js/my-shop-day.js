@@ -48,10 +48,12 @@
     setText("[data-till-cash]", till.expected_cash);
     setText("[data-till-mpesa]", till.expected_mpesa);
     setText("[data-till-card]", till.expected_card);
+    setText("[data-till-till]", till.expected_till);
     setText("[data-till-opening]", till.opening_total);
     setText("[data-till-cash-sales]", till.cash_sales);
     setText("[data-till-mpesa-sales]", till.mpesa_sales);
     setText("[data-till-card-sales]", till.card_sales);
+    setText("[data-till-till-sales]", till.till_sales);
     setRefundRow(
       "[data-till-cash-refunds-row]",
       "[data-till-cash-refunds]",
@@ -67,11 +69,17 @@
       "[data-till-card-refunds]",
       till.card_refunds
     );
+    setRefundRow(
+      "[data-till-till-refunds-row]",
+      "[data-till-till-refunds]",
+      till.till_refunds
+    );
     setText("[data-till-expenses]", till.expenses_paid);
     setText("[data-till-drawings]", till.drawings_paid);
     setText("[data-till-drawings-cash]", till.drawings_cash);
     setText("[data-till-drawings-mpesa]", till.drawings_mpesa);
     setText("[data-till-drawings-card]", till.drawings_card);
+    setText("[data-till-drawings-till]", till.drawings_till);
     setText("[data-till-suppliers]", till.suppliers_paid);
   };
 
@@ -184,7 +192,7 @@
   });
 
   form.addEventListener("submit", async (event) => {
-    const missing = ["cash_amount", "mpesa_amount", "card_amount"].filter(
+    const missing = ["cash_amount", "mpesa_amount", "card_amount", "till_amount"].filter(
       (name) => {
         const input = form.querySelector(`[name="${name}"]`);
         if (!input) return false;
@@ -198,7 +206,9 @@
           ? "cash"
           : missing[0] === "mpesa_amount"
             ? "M-Pesa"
-            : "card";
+            : missing[0] === "card_amount"
+              ? "card"
+              : "M-Pesa Till";
       setStatus(`Enter the ${label} balance.`, { error: true });
       form.querySelector(`[name="${missing[0]}"]`)?.focus();
       return;
@@ -230,6 +240,9 @@
     const drawingCardAmount = drawingForm.querySelector(
       "[data-drawing-card-amount]"
     );
+    const drawingTillAmount = drawingForm.querySelector(
+      "[data-drawing-till-amount]"
+    );
     const drawingAmount = drawingForm.querySelector("[data-drawing-amount]");
     const drawingStatus = drawingForm.querySelector("[data-drawing-status]");
     const drawingSubmit = drawingForm.querySelector("[data-drawing-submit]");
@@ -256,6 +269,7 @@
       if (drawingCashAmount) parts.push(parseAmount(drawingCashAmount));
       if (drawingMpesaAmount) parts.push(parseAmount(drawingMpesaAmount));
       if (drawingCardAmount) parts.push(parseAmount(drawingCardAmount));
+      if (drawingTillAmount) parts.push(parseAmount(drawingTillAmount));
       if (!parts.length && drawingAmount) {
         parts.push(parseAmount(drawingAmount));
       }
@@ -313,10 +327,12 @@
         const cash = drawingCashAmount ? parseAmount(drawingCashAmount) : 0;
         const mpesa = drawingMpesaAmount ? parseAmount(drawingMpesaAmount) : 0;
         const card = drawingCardAmount ? parseAmount(drawingCardAmount) : 0;
+        const till = drawingTillAmount ? parseAmount(drawingTillAmount) : 0;
         const used = [];
         if (cash > 0) used.push("cash");
         if (mpesa > 0) used.push("M-Pesa");
         if (card > 0) used.push("card");
+        if (till > 0) used.push("till");
         const channelNote = used.length ? used.join(" + ") : "funds";
         setDrawingStatus(
           `Ready: ${staffName || "employee"} releases · ${
@@ -483,6 +499,10 @@
       syncDrawingSubmit();
       if (staffVerified && drawerVerified) refreshDrawingStatus();
     });
+    drawingTillAmount?.addEventListener("input", () => {
+      syncDrawingSubmit();
+      if (staffVerified && drawerVerified) refreshDrawingStatus();
+    });
     drawingAmount?.addEventListener("input", syncDrawingSubmit);
 
     drawingForm.addEventListener("submit", async (event) => {
@@ -492,6 +512,7 @@
           drawingCashAmount && "cash",
           drawingMpesaAmount && "M-Pesa",
           drawingCardAmount && "card",
+          drawingTillAmount && "M-Pesa Till",
         ].filter(Boolean);
         const message =
           present.length > 1
@@ -553,6 +574,7 @@
         if (drawingCashAmount) drawingCashAmount.value = "";
         if (drawingMpesaAmount) drawingMpesaAmount.value = "";
         if (drawingCardAmount) drawingCardAmount.value = "";
+        if (drawingTillAmount) drawingTillAmount.value = "";
         if (drawingAmount) drawingAmount.value = "";
         if (drawingCode) drawingCode.value = "";
         if (drawerCode) drawerCode.value = "";

@@ -4,6 +4,12 @@
 Django 5 app: `employees` (portal + HR), `shops` (shop floor/POS), `items` (stock),
 `pos`, `communications`. Templates in `templates/`, JS in `static/js/`.
 
+## Static files
+- WhiteNoise serves `staticfiles/` (STATIC_ROOT, `CompressedStaticFilesStorage`),
+  NOT `static/` — after editing anything under `static/`, run
+  `python manage.py collectstatic --noinput` or the browser gets the stale
+  collected copy. Template `?v=` busts still help, but only after collectstatic.
+
 ## Database
 - `MYSQL_ENABLED=True` (default) expects MariaDB/MySQL on 127.0.0.1:3306 (XAMPP).
   Start it with: `"C:\xampp\mysql\bin\mysqld.exe" --defaults-file="C:\xampp\mysql\bin\my.ini"`
@@ -631,9 +637,15 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (`details["pending_sales"]` — every ACTIVE sale receipt; `counted` marks
   the ones the status pick also lists inside sales_count) + credit sales +
   gift issues; Actual sales =
-  `summary["sales_total"]`. Expected profit = expected sales − expenses
-  (paid + unpaid) − stock bought (paid + unpaid) + customer prepayments;
-  actual profit charges paid costs only. Group-header rows split Sales vs
+  `summary["sales_total"]`. Profit is true margin: sales value net of
+  returns (refund events are subtracted; gift value is never revenue —
+  gifts charge their goods cost only) − `details["cogs"]` (net buying
+  cost of items issued across the counted/pending/credit/gift receipts,
+  accumulated in `day_session_report_details` as `unit_cost × remaining
+  qty`) − expenses; stock purchases stay an asset and prepayments are
+  deposits — neither is deducted. Expected charges every expense
+  (paid + unpaid), actual paid costs only, so the gap = uncollected
+  sales less unpaid expenses. Group-header rows split Sales vs
   Costs & profit; component rows carry paid · unpaid breakdowns in their
   sub-labels, and the same table renders on screen, the `?paper=` sheet
   and the A4 PDF (plus Expected sales / Expected profit / Actual profit
@@ -668,9 +680,8 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   panes switched by `data-edit-goto`/`data-edit-back`): **Opening float**,
   **Counted closing** (always shown — on an open day it records a
   provisional count prefilled with the live expected), **Owner drawing**
-  (when the shop has ANY drawings — the editor lists all drawings at the
-  shop newest-first, not just ones inside the session window, so rows
-  recorded before day sessions existed stay correctable), or **Expense**
+  (when the session window has drawings — the editor lists the same
+  window-bound rows the day report shows), or **Expense**
   (when the session window has non-drawing expenses). Each editor posts
   `edit_scope=opening|closing|drawing|expense` — opening/closing carry the
   shown `opening_*`/`closing_*` per-channel fields; expense/drawing pick
@@ -688,8 +699,8 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (closing still skipped while the day is open there); `expense` /
   `drawing` run `_update_session_expense` / `_update_session_drawing`
   over `_locked_session_expense`, which requires the row to sit at the
-  session's shop and match its kind (the session-window check applies to
-  expenses only — drawings are shop-wide). The expense edit rewrites
+  session's shop, match its kind, and fall inside the session's
+  [opened, closed) activity window — expenses and drawings alike. The expense edit rewrites
   name/category/amount/amount_paid (paid ≤ amount), re-stamps
   `payment_status` and mirrors `cash_amount = amount_paid`; the drawing
   edit rewrites the channel split, sets amount = paid = sum and rebuilds
@@ -1188,11 +1199,12 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   + `hidden`, rotates the `workspace-nav-caret` chevron).
   `.workspace-nav-link[hidden]` in `shell.css` keeps collapsed children
   hidden (the base `display:flex` would otherwise beat the attribute).
-- IT support / shop manager sidebars use this for **Store management**
-  (`_it_support_stock_links` in `employees/workspace.py`): a sidebar-only
-  parent (`sidebar_only=True` → no Quick-actions card) wrapping the
-  Item/Shelf stock management child links. Single-stock-type setups keep a
-  flat link instead of a one-child group.
+- IT support / shop manager / company accountant sidebars use this for
+  **Store management** (`_it_support_stock_links` in
+  `employees/workspace.py`): a sidebar-only parent (`sidebar_only=True` →
+  no Quick-actions card) wrapping the Item/Shelf stock management child
+  links. Single-stock-type setups keep a flat link instead of a one-child
+  group.
 
 ## Wi‑Fi printing
 - Channels (Bluetooth/USB/Wi‑Fi) → `enable_print_*` flags; "Connect to printer"
@@ -1395,28 +1407,71 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   is a read-only oversight role: company-wide (`COMPANY_WIDE_SHOP_ROLES`,
   sees every active shop without allocation — not shop-scoped).
 - Its permission default is the `ACCOUNTANT_ALLOWED_KEYS` allow-list in
-  `employees/module_permissions.py` (`role_default_permission`) — analytics
-  `view`/`balances`/`stock`/`suppliers` + stock-management
-  `view`/`movements`/`report` + `settings/company-pos` (the Cashiers
-  report's `?mode=settings` cashier-defaults panel); everything else
-  defaults to deny. Explicit HR permission rows still override (the matrix
-  works as for any role).
+  `employees/module_permissions.py` (`role_default_permission`) — every
+  read-only analytics section (`view`/`revenue`/`balances`/`sales`/
+  `credits`/`items`/`stock`/`supply`/`deliveries`/`quotations`/`gifts`/
+  `tradings`/`clients`/`employees`/`suppliers`/`expenses`/`receipts`) +
+  stock-management `view`/`movements`/`report` + `settings/company-pos`
+  (the Cashiers report's `?mode=settings` cashier-defaults panel) +
+  `analytics/account_pay` so the accountant can clear credit receipts
+  (the walk-in Pay column on `/analytics/receipts/`, the "Pay amount"
+  button, client-account and supplier payments) +
+  `analytics/confirm-receipts` so the accountant opens and works the
+  confirm-receipts page — under independent receipt confirmation their
+  confirm only leaves a cross-check tick (finalize-receipts is NOT in the
+  allowed set; only a designated confirmer's — cashier / IT support —
+  check flips the real status — cancel and
+  undo-confirmed still need `return-receipts`, which stays denied, so
+  `_confirm_rows_apply_permissions` masks `can_cancel`/`can_set_pending`
+  on confirmed rows); everything else
+  defaults to deny — including the write analytics keys
+  `edit-balances`/`change-receipt-type`/
+  `return-receipts`. Explicit HR permission rows still
+  override (the matrix works as for any role). The `credits` grant opens
+  the whole credits workspace (`/analytics/credits/`, report, clients,
+  follow-ups, activity audits), and the per-client credit-payments audit
+  (`/analytics/clients/<id>/payments/`, whose `from_credits` path check
+  never matches since it lives under `/clients/`) falls back to the
+  `credits` permission when `clients` is denied, same as the follow-up
+  endpoint.
+- `analytics/tradings` stays view-only: `analytics_trade_settle` (the
+  Clear-trade payment/exchange/return POST) additionally requires
+  `my-shop/trade_out` or `my-shop/trade_in`, and `build_trade_out_detail`
+  hides the settle/return panels through the same `may_settle` check — so
+  read-only roles can browse tradings without settling them.
+- Role-dashboard "Receipts" links (`_cashier_dashboard_links`,
+  accountant `sidebar_for_role_dashboard` via
+  `workspace._receipts_nav_url`) land on the confirm-receipts page
+  (`analytics_receipts_url` → `/analytics/confirm-receipts/`) when
+  `analytics/confirm-receipts` is allowed, else the read-only
+  `/analytics/receipts/` browse section. The **analytics section
+  sidebar** (`sidebar_for_analytics_section`) always points its Receipts
+  link at the browse section — Confirm receipts / Return receipt already
+  exist there as separate tool links.
 - It is also in `FULL_STOCK_WORKFLOW_ROLES` so the stock-management view's
   role gate lets `movements`/`report` open — the per-mode permission check
   still blocks in/out/transfer/serials; treat the set as "eligible for the
   full stock pages", not "can run every stock action".
 - Dashboard sidebar (`sidebar_for_role_dashboard` →
-  `_dashboard_analytics_section_links`) shows: Stock Management, Analytics,
-  Cashiers, Suppliers. The sidebar **footer** gets an "Accounts settings"
+  `_dashboard_analytics_section_links`) shows: Item stock management (+
+  Shelf stock management when a shelf-mode shop exists — the accountant is
+  in `split_stock_roles`, same split nav as IT support), Analytics,
+  Cashiers, Credits, Suppliers, Clients. The sidebar **footer** gets an "Accounts settings"
   link (`_footer_site_links` → `analytics/balances/?mode=settings`, marked
   active via `sidebar_for_analytics_section(settings_active=…)` on the
   settings mode) instead of the usual "System settings" — `settings/home`
   is denied, so the settings hub would dead-end. Tests:
   `employees/tests.py::CompanyAccountantRoleTests`.
+- Shelf read access on the stock pages is `profile_can_view_shelf_stock`
+  (`employees/store_stock_views.py`): managers via `my-shop/shelf_stock`,
+  the accountant via `stock-management/view` — it opens the `?tab=shelf`
+  view tab, the read-only shelf matrix, and the shelf report/movements
+  pages while register / in / out / transfer stay on
+  `my-shop/shelf_stock` (`can_shelf_stock` / `_stock_shelf_post`).
 - The analytics **overview** (`/…/analytics/`, `_build_overview`) carries an
-  "Employee performance" table after "Individual shops" — needed because the
-  Employees section (`analytics/employees`) is not on the accountant's
-  allow-list. `_employee_performance_for_period` roll-ups sales+credit docs
+  "Employee performance" table after "Individual shops" — a handy inline
+  rollup alongside the Employees section (`analytics/employees`).
+  `_employee_performance_for_period` roll-ups sales+credit docs
   and line-level value/COGS per `receipt__created_by` (same netting and
   last-buy cost fallback as `_trading_by_shop_for_period`), labelled
   "name · employee_id"; columns mirror the shop rollup minus
@@ -1532,6 +1587,70 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
 - Tests: `shops/tests/test_permission_enforcement.py`
   (`ReceiptReturnCancelPermissionTests`, `TradeCheckoutPermissionTests`,
   `FloorReceiptReturnPermissionTests`).
+
+## Independent receipt confirmation (Settings → Receipts → Confirm)
+- `CompanyPosSettings.enable_independent_receipt_confirmation` (company-only,
+  "Independent confirmation" group on the company-receipt Confirm tab — the
+  field sits outside `SHOP_RECEIPT_FIELD_NAMES` so shops can't override).
+  **Off** (default): today's shared behaviour — the first confirm flips
+  `ShopReceipt.status` for everyone. **On**: each role's confirmation is
+  tracked separately as a `ShopReceiptRoleConfirmation` row
+  (`receipt.role_confirmations`, unique per receipt+role,
+  `confirmed_by`/`confirmed_at`) so the page can show which roles checked —
+  the real status only flips when the confirmer holds the
+  `analytics/finalize-receipts` permission (the "designated" role(s)).
+- `analytics/finalize-receipts` is a catalog sibling of `confirm-receipts`;
+  `role_default_permission` default-allows it for **shop_cashier and
+  it_support** (`FINALIZE_RECEIPT_DEFAULT_ROLES`) — a designated
+  confirmer's check is the one that flips the real status (and gets the
+  full confirm modal — receipt type / paid by / payment date-time /
+  reference — since `check_only` stays off). Manager / store manager /
+  accountant confirms stay cross-check ticks on the code-only panel (HR
+  rows can still grant/deny per employee; SUPER_ADMIN passes every
+  permission check anyway).
+- All confirm-receipts confirm paths route through
+  `confirm_receipt_review` (`shops/services.py`): `analytics_receipt_confirm`
+  (modal, staff-code authorised — the tick lands on the **authorising**
+  employee's role) and `set_confirm_receipt_status` (bulk/modal Set confirmed,
+  `actor=profile`) — intercepts `target=confirmed` before the
+  "already confirmed" early return so late checks still register on confirmed
+  receipts. A finaliser runs `confirm_shop_receipt` first (a failed confirm
+  leaves no stray tick); a non-finaliser just gets the tick +
+  `checked_only` detail — payment fields are ignored and their "confirm"
+  never records a credit payment. Floor/checkout confirms
+  (`confirm_shop_receipt` direct, `chat/stock.py`) are unaffected.
+- Role checks clear when the cycle restarts: `cancel_pending_shop_receipt`
+  deletes them on cancel and `set_confirm_receipt_status` deletes them on
+  confirmed→pending. `analytics_receipt_role_uncheck`
+  (`…/api/receipts/<shop>/<id>/uncheck/`) removes one role's tick — needs a
+  staff 6-digit ID from that role (same authorisation pattern as confirm).
+- Rows: `_confirm_receipt_sale_rows` prefetches `role_confirmations` and
+  stamps `role_checks`/`role_checkable` (sale/credit, not cancelled —
+  `_receipt_role_check_target`); `_confirm_rows_apply_permissions` stamps
+  `my_role_checked`/`can_finalize`/`check_only` and rewrites `can_confirm`
+  to the check action for non-finalisers; `serialize_confirm_receipt_rows`
+  passes them through; `stamp_receipt_role_checks` adds the same fields to
+  `analytics_receipt_detail` payloads (plus `can_uncheck`/`my_role_label`).
+- UI: a "Checked: Cashier · Manager" sub-line under the row status pill +
+  a "Checked by" line in the receipt modal; check-only viewers get a
+  code-only confirm panel; "Undo check" reuses the code panel and hits the
+  uncheck endpoint. `?v=45` on `analytics-confirm-receipts.js`.
+- The analytics **Receipts browse** (`/…/analytics/receipts/`,
+  `_build_receipts`) reports on the checks too: a "Receipts by day" table
+  (pending/confirmed/cancelled docs+amount per day, status-filter
+  independent, `_receipts_day_status_table`), an "Independent confirmation
+  · by role" table (`_receipts_role_check_stats` — per-role Checks /
+  Co-checked / **Match** % = similarity rate of convergent checks /
+  Confirmed / Pending on sale & credit receipts), and a "Check agreement"
+  metric (checked → confirmed %). Cancelling drops ticks, so the role
+  table reflects live checks only. The "All receipts" list itself also
+  gains a **Checks** column while independent confirmation is on
+  (`include_checks=True` on `_collect_analytics_receipts_browse` — the
+  shared return ledger doesn't opt in and keeps its own columns):
+  per-receipt pill **Match** (≥2 roles ticked) / **Waiting** (1) / "—",
+  hover title lists the ticked roles (`_checks_cell`).
+- Tests: `employees/tests.py::IndependentReceiptConfirmationTests`,
+  `AnalyticsReceiptsBrowseTests` (day table + role-check similarity).
 
 ## Confirm-receipts: change receipt type
 - The page Type filter (`CONFIRM_RECEIPT_KIND_FILTERS`) merges sales +

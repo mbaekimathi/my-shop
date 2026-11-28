@@ -1959,6 +1959,21 @@ def analytics_trade_settle(request, role_segment, receipt_id):
     if denied is not None:
         return denied
 
+    # Settling is a floor-ops write — the view-level tradings permission is
+    # not enough on its own (keeps read-only analytics roles out).
+    from .module_permissions import employee_may, permission_denied_response
+
+    if not (
+        employee_may(profile, "my-shop", "trade_out")
+        or employee_may(profile, "my-shop", "trade_in")
+    ):
+        return permission_denied_response(
+            request,
+            profile,
+            message="You do not have permission to settle trades.",
+            as_json=True,
+        )
+
     from .analytics_services import _filters_context
 
     filters = _filters_context(profile, request, allow_all_time=True, default_all_time=True)
@@ -2172,11 +2187,17 @@ def analytics_client_credit_audit(request, role_segment, client_id):
     from_credits = "/analytics/credits/" in (request.path or "")
     back_section = "credits" if from_credits else "clients"
 
-    from .module_permissions import require_module_permission
+    from .module_permissions import employee_may, require_module_permission
 
     denied = require_module_permission(request, profile, "analytics", back_section)
     if denied is not None:
-        return denied
+        # The audit URL lives under /analytics/clients/, so the credits
+        # workspace's "Credit payments" links reach it too — let a
+        # credits-permitted viewer without clients access through (same
+        # fallback as the follow-up endpoint).
+        if from_credits or not employee_may(profile, "analytics", "credits"):
+            return denied
+        back_section = "credits"
 
     trail = build_client_credit_audit_trail(
         profile=profile, client_id=client_id, request=request
@@ -2896,7 +2917,7 @@ def _analytics_role_or_error(request, role_segment, *, as_json=False):
 def analytics_receipt_detail(request, role_segment, shop_id, receipt_id):
     """JSON receipt detail for analytics return/reprint modal."""
     from .module_permissions import require_module_permission
-    from shops.services import get_shop_receipt_detail
+    from shops.services import get_shop_receipt_detail, stamp_receipt_role_checks
 
     profile, err = _analytics_role_or_error(request, role_segment, as_json=True)
     if err is not None:
@@ -2923,6 +2944,9 @@ def analytics_receipt_detail(request, role_segment, shop_id, receipt_id):
             shop=shop,
             receipt_id=receipt_id,
             source=request.GET.get("source") or "pos",
+        )
+        stamp_receipt_role_checks(
+            payload, profile=profile, shop=shop, receipt_id=receipt_id
         )
     except ValidationError as exc:
         message = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
@@ -2970,7 +2994,7 @@ def analytics_receipt_confirm(request, role_segment, shop_id, receipt_id):
         invalid_staff_code_message,
         verify_active_employee_code,
     )
-    from shops.services import confirm_shop_receipt
+    from shops.services import confirm_receipt_review, stamp_receipt_role_checks
 
     profile, err = _analytics_role_or_error(request, role_segment, as_json=True)
     if err is not None:
@@ -3047,6 +3071,7 @@ def analytics_receipt_confirm(request, role_segment, shop_id, receipt_id):
                     cash_amount=payload.get("cash_amount") or None,
                     mpesa_amount=payload.get("mpesa_amount") or None,
                     card_amount=payload.get("card_amount") or None,
+                    till_amount=payload.get("till_amount") or None,
                     mpesa_receipt_number=(
                         payload.get("mpesa_receipt_number") or ""
                     ).strip(),
@@ -3067,7 +3092,7 @@ def analytics_receipt_confirm(request, role_segment, shop_id, receipt_id):
             return JsonResponse(result)
 
     try:
-        result = confirm_shop_receipt(
+        result = confirm_receipt_review(
             shop=shop,
             receipt_id=receipt_id,
             actor=authorising,
@@ -3080,10 +3105,115 @@ def analytics_receipt_confirm(request, role_segment, shop_id, receipt_id):
             cash_amount=payload.get("cash_amount") or None,
             mpesa_amount=payload.get("mpesa_amount") or None,
             card_amount=payload.get("card_amount") or None,
+            till_amount=payload.get("till_amount") or None,
         )
     except ValidationError as exc:
         message = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
         return JsonResponse({"ok": False, "error": message}, status=400)
+    stamp_receipt_role_checks(
+        result, profile=profile, shop=shop, receipt_id=receipt_id
+    )
+    return JsonResponse(result)
+
+
+@active_employee_required
+@require_POST
+def analytics_receipt_role_uncheck(request, role_segment, shop_id, receipt_id):
+    """Remove the authorising role's check (independent confirmation mode)."""
+    import json
+
+    from .module_permissions import require_module_permission
+    from .services import (
+        invalid_staff_code_message,
+        verify_active_employee_code,
+    )
+    from shops.models import ShopReceipt
+    from shops.services import (
+        get_shop_receipt_detail,
+        independent_receipt_confirmation_enabled,
+        remove_receipt_role_confirmation,
+        stamp_receipt_role_checks,
+    )
+
+    profile, err = _analytics_role_or_error(request, role_segment, as_json=True)
+    if err is not None:
+        return err
+
+    denied = require_module_permission(
+        request, profile, "analytics", "confirm-receipts", as_json=True
+    )
+    if denied is not None:
+        return denied
+
+    if not independent_receipt_confirmation_enabled():
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": "Independent receipt confirmation is off.",
+            },
+            status=400,
+        )
+
+    shop = _analytics_receipt_shop_access(profile, shop_id)
+    if shop is None:
+        return JsonResponse({"ok": False, "error": "Shop not found."}, status=404)
+
+    try:
+        if request.content_type and "application/json" in request.content_type:
+            payload = json.loads(request.body.decode("utf-8") or "{}")
+        else:
+            payload = request.POST
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return JsonResponse(
+            {"ok": False, "error": "Invalid payload."}, status=400
+        )
+
+    # Removing a role's check needs a staff code from that role — the same
+    # authorisation pattern as confirming.
+    login_code = (payload.get("login_code") or "").strip()
+    authorising = verify_active_employee_code(login_code)
+    if authorising is None:
+        return JsonResponse(
+            {
+                "ok": False,
+                "error": invalid_staff_code_message(login_code, shop=shop),
+            },
+            status=400,
+        )
+    denied = require_module_permission(
+        request, authorising, "my-shop", "receipts", as_json=True
+    )
+    if denied is not None:
+        return denied
+
+    receipt = ShopReceipt.objects.filter(pk=receipt_id, shop=shop).first()
+    if receipt is None:
+        return JsonResponse(
+            {"ok": False, "error": "Receipt not found."}, status=404
+        )
+
+    removed = remove_receipt_role_confirmation(
+        receipt=receipt, role=authorising.role
+    )
+    try:
+        result = get_shop_receipt_detail(shop=shop, receipt_id=receipt_id)
+    except ValidationError as exc:
+        message = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        return JsonResponse({"ok": False, "error": message}, status=404)
+    stamp_receipt_role_checks(
+        result, profile=profile, shop=shop, receipt_id=receipt_id
+    )
+    role_label = (
+        authorising.get_role_display()
+        if hasattr(authorising, "get_role_display")
+        else authorising.role
+    )
+    result["ok"] = True
+    result["message"] = (
+        f"{receipt.receipt_number} {role_label} check removed."
+        if removed
+        else f"No {role_label} check on {receipt.receipt_number}."
+    )
     return JsonResponse(result)
 
 
@@ -3130,7 +3260,10 @@ def analytics_receipt_cancel(request, role_segment, shop_id, receipt_id):
 def analytics_receipt_set_status(request, role_segment, shop_id, receipt_id):
     """Set a sales receipt to pending, confirmed, or cancelled."""
     from .module_permissions import require_module_permission
-    from shops.services import set_confirm_receipt_status
+    from shops.services import (
+        set_confirm_receipt_status,
+        stamp_receipt_role_checks,
+    )
 
     profile, err = _analytics_role_or_error(request, role_segment, as_json=True)
     if err is not None:
@@ -3186,6 +3319,7 @@ def analytics_receipt_set_status(request, role_segment, shop_id, receipt_id):
     cash_amount = (request.POST.get("cash_amount") or "").strip()
     mpesa_amount = (request.POST.get("mpesa_amount") or "").strip()
     card_amount = (request.POST.get("card_amount") or "").strip()
+    till_amount = (request.POST.get("till_amount") or "").strip()
     try:
         result = set_confirm_receipt_status(
             shop=shop,
@@ -3199,10 +3333,14 @@ def analytics_receipt_set_status(request, role_segment, shop_id, receipt_id):
             cash_amount=cash_amount or None,
             mpesa_amount=mpesa_amount or None,
             card_amount=card_amount or None,
+            till_amount=till_amount or None,
         )
     except ValidationError as exc:
         message = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
         return JsonResponse({"ok": False, "error": message}, status=400)
+    stamp_receipt_role_checks(
+        result, profile=profile, shop=shop, receipt_id=receipt_id
+    )
     return JsonResponse(result)
 
 

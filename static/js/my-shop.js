@@ -2538,12 +2538,19 @@
     const cashInput = checkoutForm?.querySelector("[data-cart-cash]");
     const mpesaInput = checkoutForm?.querySelector("[data-cart-mpesa]");
     const cardInput = checkoutForm?.querySelector("[data-cart-card]");
+    const tillInput = checkoutForm?.querySelector("[data-cart-till]");
     const splitFields = {
       cash: checkoutForm?.querySelector("[data-cart-split-cash]"),
       mpesa: checkoutForm?.querySelector("[data-cart-split-mpesa]"),
       card: checkoutForm?.querySelector("[data-cart-split-card]"),
+      till: checkoutForm?.querySelector("[data-cart-split-till]"),
     };
-    const splitInputs = { cash: cashInput, mpesa: mpesaInput, card: cardInput };
+    const splitInputs = {
+      cash: cashInput,
+      mpesa: mpesaInput,
+      card: cardInput,
+      till: tillInput,
+    };
     const cartStatus = checkoutForm?.querySelector("[data-cart-status]");
     const cartSubmit = checkoutForm?.querySelector("[data-cart-submit]");
     const cartLoginCode = checkoutForm?.querySelector("[data-cart-login-code]");
@@ -2697,10 +2704,18 @@
       cash: ["cash"],
       mpesa: ["mpesa"],
       card: ["card"],
+      till: ["till"],
       both: ["cash", "mpesa"],
       cash_card: ["cash", "card"],
+      cash_till: ["cash", "till"],
       mpesa_card: ["mpesa", "card"],
+      mpesa_till: ["mpesa", "till"],
+      card_till: ["card", "till"],
       cash_mpesa_card: ["cash", "mpesa", "card"],
+      cash_mpesa_till: ["cash", "mpesa", "till"],
+      cash_card_till: ["cash", "card", "till"],
+      mpesa_card_till: ["mpesa", "card", "till"],
+      cash_mpesa_card_till: ["cash", "mpesa", "card", "till"],
     };
     const paymentChannels = (method) =>
       PAYMENT_METHOD_CHANNELS[method] || [];
@@ -4733,6 +4748,9 @@
             }
             if (splitChannels.includes("card")) {
               payload.card_amount = cardInput?.value || "0";
+            }
+            if (splitChannels.includes("till")) {
+              payload.till_amount = tillInput?.value || "0";
             }
           }
         }
@@ -7026,6 +7044,13 @@
       splitLastEdited = "card";
       splitTouched.add("card");
       syncSplitAmounts("card");
+      syncStkPanel();
+    });
+    tillInput?.addEventListener("input", () => {
+      if (splitSyncing) return;
+      splitLastEdited = "till";
+      splitTouched.add("till");
+      syncSplitAmounts("till");
       syncStkPanel();
     });
 

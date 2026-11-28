@@ -390,6 +390,12 @@
             <span>Card</span>
           </label>
           {% endif %}
+          {% if "till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="till" data-cart-pay{% if default_payment == "till" %} checked{% endif %}>
+            <span>M-Pesa Till</span>
+          </label>
+          {% endif %}
           {% if "both" in pos_flags.payment_methods %}
           <label class="shop-cart-seg-option">
             <input type="radio" name="payment_method" value="both" data-cart-pay{% if default_payment == "both" %} checked{% endif %}>
@@ -402,10 +408,28 @@
             <span>Cash + Card</span>
           </label>
           {% endif %}
+          {% if "cash_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="cash_till" data-cart-pay{% if default_payment == "cash_till" %} checked{% endif %}>
+            <span>Cash + Till</span>
+          </label>
+          {% endif %}
           {% if "mpesa_card" in pos_flags.payment_methods %}
           <label class="shop-cart-seg-option">
             <input type="radio" name="payment_method" value="mpesa_card" data-cart-pay{% if default_payment == "mpesa_card" %} checked{% endif %}>
             <span>M-Pesa + Card</span>
+          </label>
+          {% endif %}
+          {% if "mpesa_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="mpesa_till" data-cart-pay{% if default_payment == "mpesa_till" %} checked{% endif %}>
+            <span>M-Pesa + Till</span>
+          </label>
+          {% endif %}
+          {% if "card_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="card_till" data-cart-pay{% if default_payment == "card_till" %} checked{% endif %}>
+            <span>Card + Till</span>
           </label>
           {% endif %}
           {% if "cash_mpesa_card" in pos_flags.payment_methods %}
@@ -414,10 +438,34 @@
             <span>Cash + M-Pesa + Card</span>
           </label>
           {% endif %}
+          {% if "cash_mpesa_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="cash_mpesa_till" data-cart-pay{% if default_payment == "cash_mpesa_till" %} checked{% endif %}>
+            <span>Cash + M-Pesa + Till</span>
+          </label>
+          {% endif %}
+          {% if "cash_card_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="cash_card_till" data-cart-pay{% if default_payment == "cash_card_till" %} checked{% endif %}>
+            <span>Cash + Card + Till</span>
+          </label>
+          {% endif %}
+          {% if "mpesa_card_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="mpesa_card_till" data-cart-pay{% if default_payment == "mpesa_card_till" %} checked{% endif %}>
+            <span>M-Pesa + Card + Till</span>
+          </label>
+          {% endif %}
+          {% if "cash_mpesa_card_till" in pos_flags.payment_methods %}
+          <label class="shop-cart-seg-option">
+            <input type="radio" name="payment_method" value="cash_mpesa_card_till" data-cart-pay{% if default_payment == "cash_mpesa_card_till" %} checked{% endif %}>
+            <span>Cash + M-Pesa + Card + Till</span>
+          </label>
+          {% endif %}
         </div>
       </div>
 
-      {% if "both" in pos_flags.payment_methods or "cash_card" in pos_flags.payment_methods or "mpesa_card" in pos_flags.payment_methods or "cash_mpesa_card" in pos_flags.payment_methods %}
+      {% if "both" in pos_flags.payment_methods or "cash_card" in pos_flags.payment_methods or "cash_till" in pos_flags.payment_methods or "mpesa_card" in pos_flags.payment_methods or "mpesa_till" in pos_flags.payment_methods or "card_till" in pos_flags.payment_methods or "cash_mpesa_card" in pos_flags.payment_methods or "cash_mpesa_till" in pos_flags.payment_methods or "cash_card_till" in pos_flags.payment_methods or "mpesa_card_till" in pos_flags.payment_methods or "cash_mpesa_card_till" in pos_flags.payment_methods %}
       <div class="shop-cart-split" data-cart-split hidden>
         <label class="shop-cart-input" data-cart-split-cash>
           <span>Cash</span>
@@ -452,6 +500,18 @@
             step="0.01"
             inputmode="decimal"
             data-cart-card
+            placeholder="0.00"
+          >
+        </label>
+        <label class="shop-cart-input" data-cart-split-till>
+          <span>M-Pesa Till</span>
+          <input
+            type="text"
+            name="till_amount"
+            min="0"
+            step="0.01"
+            inputmode="decimal"
+            data-cart-till
             placeholder="0.00"
           >
         </label>
@@ -1046,7 +1106,7 @@
 <script defer src="{% static 'js/item-search.js' %}?v=7"></script>
 <script defer src="{% static 'js/shop-printer-session.js' %}?v=1"></script>
 <script defer src="{% static 'js/shop-printer.js' %}?v=20261217-batch-copies"></script>
-<script defer src="{% static 'js/my-shop.js' %}?v=20261119-gift"></script>
+<script defer src="{% static 'js/my-shop.js' %}?v=20261129-till"></script>
 <script defer src="{% static 'js/stock-catalog.js' %}?v=20261118-avg-cost"></script>
 <script defer src="{% static 'js/shop-stock-take.js' %}?v=8"></script>
 <script defer src="{% static 'js/input-uppercase.js' %}"></script>

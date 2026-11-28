@@ -216,6 +216,12 @@
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   overflow: hidden;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dr-meta-item:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
 }
 
 .dr-meta-item::before {
@@ -248,10 +254,23 @@
 
 .dr-meta-value {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--text-strong);
   line-height: 1.3;
+}
+
+/* Tone the whole card's value, not just the edge bar. */
+.dr-meta-item.is-good .dr-meta-value {
+  color: var(--success-text);
+}
+
+.dr-meta-item.is-warn .dr-meta-value {
+  color: var(--warning-text);
+}
+
+.dr-meta-item.is-bad .dr-meta-value {
+  color: var(--danger-text);
 }
 
 .dr-meta-hint {
@@ -346,38 +365,47 @@
   background: var(--info);
 }
 
-/* ---------- In-card tabs ---------- */
+/* ---------- In-card tabs — segmented control ---------- */
 
 .dr-tabs {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  padding: 0.6rem 1.1rem 0;
+  gap: 0.3rem;
+  margin: 0.75rem 1.1rem 0;
+  padding: 0.25rem;
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--surface));
 }
 
 .dr-tab {
   display: inline-flex;
   align-items: center;
-  min-height: 1.9rem;
-  padding: 0.26rem 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
+  justify-content: center;
+  min-height: 1.85rem;
+  padding: 0.28rem 0.95rem;
+  border: 0;
+  border-radius: 9px;
   background: transparent;
-  color: var(--text-strong);
+  color: var(--mist-dim);
   font-size: 0.76rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .dr-tab:hover {
-  background: color-mix(in srgb, var(--mist) 6%, var(--surface));
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--mist) 8%, var(--surface));
 }
 
 .dr-tab.is-active {
-  border-color: color-mix(in srgb, var(--teal) 55%, var(--line));
-  background: color-mix(in srgb, var(--teal) 12%, var(--surface));
+  background: var(--surface);
   color: var(--teal);
+  box-shadow: var(--shadow-sm),
+    inset 0 0 0 1px color-mix(in srgb, var(--teal) 45%, var(--line));
 }
 
 .dr-tab:focus-visible {
@@ -385,11 +413,38 @@
   outline-offset: 1px;
 }
 
+.dr-tabpanel {
+  animation: dr-panel-in 0.22s ease;
+}
+
+@keyframes dr-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* ---------- Tables ---------- */
 
 .dr-table-scroll {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mist-dim) 40%, transparent)
+    transparent;
+}
+
+.dr-table-scroll::-webkit-scrollbar {
+  height: 8px;
+}
+
+.dr-table-scroll::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mist-dim) 35%, transparent);
 }
 
 .dr-table {
@@ -402,6 +457,7 @@
 .dr-table th {
   padding: 0.55rem 0.7rem;
   border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
   font-size: 0.64rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -442,8 +498,44 @@
   border-bottom: 0;
 }
 
-.dr-table tbody tr:hover td {
-  background: color-mix(in srgb, var(--teal) 4%, var(--surface));
+/* Zebra on plain rows — :where() keeps specificity under the hover and
+   the semantic flow-row fills. */
+.dr-table
+  tbody
+  :where(
+    tr:nth-child(even):not(.dr-row--group):not(.dr-row--total):not(
+        .ax-flow-row--expected
+      ):not(.ax-flow-row--variance)
+  )
+  td:not(.is-total) {
+  background: color-mix(in srgb, var(--surface-2) 38%, var(--surface));
+}
+
+.dr-table tbody tr:nth-child(n):hover td:nth-child(n) {
+  background: color-mix(in srgb, var(--teal) 5%, var(--surface));
+}
+
+/* Lead column — entry names read slightly stronger. */
+.dr-table td.dr-cell--lead {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+/* Result column (Difference / Total) — hairline + faint tint mark it as
+   the summary, except on the coloured flow check rows. */
+.dr-table th.is-total,
+.dr-table td.is-total {
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--line) 65%, transparent);
+}
+
+.dr-table
+  tr:not(.ax-flow-row--expected):not(.ax-flow-row--variance)
+  td.is-total {
+  background: color-mix(in srgb, var(--teal) 3.5%, var(--surface));
+}
+
+.dr-table td.is-total .dr-money {
+  font-weight: 700;
 }
 
 @media (min-width: 721px) {
@@ -841,6 +933,23 @@
     padding: 0.7rem 0.9rem 0.55rem;
   }
 
+  /* Tabs stretch to fill the card width. */
+  .dr-tabs {
+    display: flex;
+    margin: 0.65rem 0.9rem 0;
+  }
+
+  .dr-tab {
+    flex: 1 1 auto;
+  }
+
+  /* Stacked cells are full-width label:value lines — the column
+     hairline would sit inside the row, drop it. */
+  .dr-table th.is-total,
+  .dr-table td.is-total {
+    box-shadow: none;
+  }
+
   /* Stacked layout: hide the header row, each body row reads as a
      mini record — first cell is the record title, the rest are
      label : value lines. */
@@ -891,7 +1000,7 @@
   }
 
   /* Record title — no column label, full-width band. */
-  .dr-table td.dr-cell--lead {
+  .dr-table tbody tr:nth-child(n) td.dr-cell--lead {
     display: block;
     padding: 0.4rem 0.9rem;
     margin-bottom: 0.15rem;
@@ -921,7 +1030,7 @@
     vertical-align: 0.06em;
   }
 
-  .dr-table tbody tr:hover td {
+  .dr-table tbody tr:nth-child(n):hover td:nth-child(n) {
     background: transparent;
   }
 
@@ -982,11 +1091,18 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dr-btn,
+  .dr-tab,
+  .dr-meta-item,
   .dr-details-toggle svg {
     transition: none;
   }
 
-  .dr-btn:hover {
+  .dr-tabpanel {
+    animation: none;
+  }
+
+  .dr-btn:hover,
+  .dr-meta-item:hover {
     transform: none;
   }
 }

@@ -380,6 +380,28 @@ def shelf_mode_shops():
     ]
 
 
+def profile_can_view_shelf_stock(profile):
+    """Shelf-stock read access on the stock pages (shelf tab + shelf report).
+
+    Shelf managers hold ``my-shop/shelf_stock``; the read-only Company
+    Accountant sees shelf stock through ``stock-management/view`` instead.
+    Write actions (register / in / out / transfer) still require
+    ``my-shop/shelf_stock`` — this only opens the read surfaces.
+    """
+    from .models import EmployeeRole
+    from .module_permissions import employee_may
+
+    if profile is None:
+        return False
+    if employee_may(profile, "my-shop", "shelf_stock"):
+        return True
+    return getattr(
+        profile, "role", None
+    ) == EmployeeRole.COMPANY_ACCOUNTANT and employee_may(
+        profile, "stock-management", "view"
+    )
+
+
 SHELF_PAGE_MODES = (
     "stock", "in", "out", "trade", "movements", "report", "audits", "suspended",
 )

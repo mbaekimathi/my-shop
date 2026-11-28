@@ -106,7 +106,7 @@ class ShopReceipt(models.Model):
     shop_id = models.BigIntegerField()
     receipt_number = models.CharField(max_length=40)
     kind = models.CharField(max_length=16)
-    payment_method = models.CharField(max_length=16)
+    payment_method = models.CharField(max_length=24)
     client_id = models.BigIntegerField(null=True, blank=True)
     client_name = models.CharField(max_length=200)
     client_phone = models.CharField(max_length=40, blank=True, default="")
@@ -118,6 +118,7 @@ class ShopReceipt(models.Model):
     cash_amount = models.DecimalField(max_digits=12, decimal_places=2)
     mpesa_amount = models.DecimalField(max_digits=12, decimal_places=2)
     card_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    till_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     mpesa_receipt_number = models.CharField(max_length=40, blank=True, default="")
     share_whatsapp = models.BooleanField(default=False)
     created_by_id = models.BigIntegerField(null=True, blank=True)
@@ -226,6 +227,9 @@ class ShopDaySession(models.Model):
     opening_card = models.DecimalField(
         max_digits=12, decimal_places=2, default=0
     )
+    opening_till = models.DecimalField(
+        max_digits=12, decimal_places=2, default=0
+    )
     opening_credit = models.DecimalField(
         max_digits=12, decimal_places=2, default=0
     )
@@ -236,6 +240,9 @@ class ShopDaySession(models.Model):
         max_digits=12, decimal_places=2, null=True, blank=True
     )
     closing_card = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    closing_till = models.DecimalField(
         max_digits=12, decimal_places=2, null=True, blank=True
     )
     closing_credit = models.DecimalField(
@@ -285,6 +292,7 @@ class Expense(models.Model):
     cash_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     mpesa_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     card_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    till_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     payment_status = models.CharField(max_length=16)
     supplier_id = models.BigIntegerField(null=True, blank=True)
     supplier_name = models.CharField(max_length=160, blank=True, default="")
@@ -331,10 +339,18 @@ class CompanyPosSettings(models.Model):
     enable_cash = models.BooleanField(default=True)
     enable_mpesa = models.BooleanField(default=True)
     enable_card = models.BooleanField(default=False)
+    enable_till = models.BooleanField(default=False)
     enable_cash_mpesa = models.BooleanField(default=True)
     enable_cash_card = models.BooleanField(default=False)
+    enable_cash_till = models.BooleanField(default=False)
     enable_mpesa_card = models.BooleanField(default=False)
+    enable_mpesa_till = models.BooleanField(default=False)
+    enable_card_till = models.BooleanField(default=False)
     enable_cash_mpesa_card = models.BooleanField(default=False)
+    enable_cash_mpesa_till = models.BooleanField(default=False)
+    enable_cash_card_till = models.BooleanField(default=False)
+    enable_mpesa_card_till = models.BooleanField(default=False)
+    enable_cash_mpesa_card_till = models.BooleanField(default=False)
     enable_discount = models.BooleanField(default=True)
     enable_stock_tracking = models.BooleanField(default=True)
     enable_shelf_mode = models.BooleanField(default=False)
@@ -376,10 +392,18 @@ class ShopPosSettings(models.Model):
     enable_cash = models.BooleanField(default=True)
     enable_mpesa = models.BooleanField(default=True)
     enable_card = models.BooleanField(default=False)
+    enable_till = models.BooleanField(default=False)
     enable_cash_mpesa = models.BooleanField(default=True)
     enable_cash_card = models.BooleanField(default=False)
+    enable_cash_till = models.BooleanField(default=False)
     enable_mpesa_card = models.BooleanField(default=False)
+    enable_mpesa_till = models.BooleanField(default=False)
+    enable_card_till = models.BooleanField(default=False)
     enable_cash_mpesa_card = models.BooleanField(default=False)
+    enable_cash_mpesa_till = models.BooleanField(default=False)
+    enable_cash_card_till = models.BooleanField(default=False)
+    enable_mpesa_card_till = models.BooleanField(default=False)
+    enable_cash_mpesa_card_till = models.BooleanField(default=False)
     enable_discount = models.BooleanField(default=True)
     enable_stock_tracking = models.BooleanField(default=True)
     enable_shelf_mode = models.BooleanField(default=False)
@@ -730,10 +754,11 @@ class CustomerPrepayment(models.Model):
     customer_phone = models.CharField(max_length=40)
     purpose = models.CharField(max_length=255)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
-    payment_method = models.CharField(max_length=16, default="cash")
+    payment_method = models.CharField(max_length=24, default="cash")
     cash_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     mpesa_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     card_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    till_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     created_by_id = models.BigIntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -83,6 +83,18 @@
               <span>Card</span>
             </label>
             {% endif %}
+            {% if pos_pay_till %}
+            <label class="ax-pay-method{% if not pos_pay_cash and not pos_pay_mpesa and not pos_pay_card %} is-active{% endif %}">
+              <input
+                type="radio"
+                name="payment_method"
+                value="till"
+                {% if not pos_pay_cash and not pos_pay_mpesa and not pos_pay_card %}checked{% endif %}
+                data-ax-receipt-manage-method
+              >
+              <span>M-Pesa Till</span>
+            </label>
+            {% endif %}
           </div>
 
           <label class="ax-pay-label ax-pay-mpesa-row" data-ax-receipt-manage-mpesa-row hidden>

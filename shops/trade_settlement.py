@@ -35,7 +35,7 @@ def trade_balance_due(receipt) -> Decimal:
 def _sync_sale_payment_fields(receipt) -> None:
     used = [
         channel
-        for channel in ("cash", "mpesa", "card")
+        for channel in ("cash", "mpesa", "card", "till")
         if _money(getattr(receipt, f"{channel}_amount", 0)) > 0
     ]
     if used:
@@ -121,8 +121,9 @@ def record_trade_payment(
         ShopPaymentMethod.CASH,
         ShopPaymentMethod.MPESA,
         ShopPaymentMethod.CARD,
+        ShopPaymentMethod.TILL,
     }:
-        raise ValidationError("Choose cash, M-Pesa, or card.")
+        raise ValidationError("Choose cash, M-Pesa, card, or M-Pesa Till.")
 
     receipt.amount_paid = _money(Decimal(receipt.amount_paid or 0) + apply)
     update_fields = ["amount_paid", "trade_settlements"]
@@ -138,6 +139,11 @@ def record_trade_payment(
             Decimal(getattr(receipt, "card_amount", 0) or 0) + apply
         )
         update_fields.append("card_amount")
+    elif method == ShopPaymentMethod.TILL:
+        receipt.till_amount = _money(
+            Decimal(getattr(receipt, "till_amount", 0) or 0) + apply
+        )
+        update_fields.append("till_amount")
     else:
         receipt.cash_amount = _money(Decimal(receipt.cash_amount or 0) + apply)
         update_fields.append("cash_amount")
@@ -162,6 +168,7 @@ def record_trade_payment(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "settled_from_trade",
             "converted_from_kind",
             "status",
@@ -355,6 +362,7 @@ def record_trade_exchange(
             "cash_amount",
             "mpesa_amount",
             "card_amount",
+            "till_amount",
             "settled_from_trade",
             "converted_from_kind",
             "status",
@@ -407,10 +415,11 @@ def _clamp_trade_applied_to_total(receipt) -> list[str]:
         cash = _money(receipt.cash_amount)
         mpesa = _money(receipt.mpesa_amount)
         card = _money(getattr(receipt, "card_amount", 0))
-        if cash + mpesa + card > 0:
-            # Trim cash first, then M-Pesa, then card.
+        till = _money(getattr(receipt, "till_amount", 0))
+        if cash + mpesa + card + till > 0:
+            # Trim cash first, then M-Pesa, then card, then till.
             leftover = trim
-            for channel in ("cash", "mpesa", "card"):
+            for channel in ("cash", "mpesa", "card", "till"):
                 if leftover <= 0:
                     break
                 current = _money(getattr(receipt, f"{channel}_amount", 0))
@@ -421,7 +430,9 @@ def _clamp_trade_applied_to_total(receipt) -> list[str]:
                     _money(current - channel_trim),
                 )
                 leftover -= channel_trim
-            update_fields.extend(["cash_amount", "mpesa_amount", "card_amount"])
+            update_fields.extend(
+                ["cash_amount", "mpesa_amount", "card_amount", "till_amount"]
+            )
         excess -= trim
         paid = _money(receipt.amount_paid)
 
@@ -529,6 +540,8 @@ def record_trade_return(receipt, *, lines, actor=None) -> dict:
                 "payment_method",
                 "cash_amount",
                 "mpesa_amount",
+                "card_amount",
+                "till_amount",
                 "settled_from_trade",
                 "converted_from_kind",
                 "status",

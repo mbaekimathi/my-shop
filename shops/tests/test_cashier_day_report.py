@@ -599,15 +599,49 @@ class CashierDayReportScopeTests(TestCase):
 
     def test_sales_profit_overview_breakdown(self):
         """Expected/actual sales & profit rows add up per the formulas."""
+        from django.utils import timezone
+
         from shops.models import (
             ShopReceipt,
             ShopReceiptKind,
+            ShopReceiptLine,
             ShopReceiptStatus,
         )
 
         session = self._open_day(self.next)
-        self._sale("SALE-CONF-1", status=ShopReceiptStatus.CONFIRMED,
-                   cash="1000", total="1000")
+        # cash_amount holds what's left after the 500 refund — original
+        # tender rebuilds to 500 + 500 = 1000.
+        confirmed = self._sale(
+            "SALE-CONF-1",
+            status=ShopReceiptStatus.PARTIAL_RETURN,
+            cash="500",
+            total="1000",
+        )
+        # 2 units @500 sold (1000) costing 300 each; one came back —
+        # remaining COGS 300 and a 500 cash refund left the till.
+        ShopReceiptLine.objects.create(
+            receipt=confirmed,
+            item_name="Profit Item",
+            quantity=Decimal("2"),
+            returned_quantity=Decimal("1"),
+            unit_price=Decimal("500.00"),
+            unit_cost=Decimal("300.00"),
+            line_total=Decimal("1000.00"),
+        )
+        now = timezone.now()
+        confirmed.last_returned_at = now
+        confirmed.return_payment_events = [
+            {
+                "at": now.isoformat(),
+                "cash": "500",
+                "mpesa": "0",
+                "card": "0",
+                "by_id": self.next.user_id,
+            }
+        ]
+        confirmed.save(
+            update_fields=["last_returned_at", "return_payment_events"]
+        )
         # Pending receipt — still counted as sold in "all" mode, but its
         # tender is not money at hand until it clears.
         self._sale("SALE-PEND-1", status=ShopReceiptStatus.ACTIVE,
@@ -665,15 +699,18 @@ class CashierDayReportScopeTests(TestCase):
         self.assertIn("5,000", credit[1]["label"])
         self.assertIn("1,200", credit[2]["label"])
         self.assertIn("3,800", credit[3]["label"])  # still owed
-        # expenses 40 paid + 70 unpaid = 110; expected profit = 7000-110
+        # expenses 40 paid + 70 unpaid = 110
         expenses = self._sp_row(sp, "Expenses")
         self.assertIn("110", expenses[1]["label"])
         self.assertIn("40", expenses[2]["label"])
         self.assertIn("70", expenses[3]["label"])  # unpaid
+        # profit = net sales − COGS − expenses:
+        #   expected = 7000 − 800 gift − 500 refund − 300 cogs − 110
+        #   actual   = 1000 − 500 refund − 300 cogs − 40 paid
         profit = self._sp_row(sp, "Profit")
-        self.assertIn("6,890", profit[1]["label"])
-        # actual profit = 1000 - 40
-        self.assertIn("960", profit[2]["label"])
+        self.assertIn("5,290", profit[1]["label"])
+        self.assertIn("160", profit[2]["label"])
+        self.assertIn("5,130", profit[3]["label"])  # gap
 
         labels = [m["label"] for m in response.context["page"]["metrics"]]
         self.assertIn("Cashier", labels)

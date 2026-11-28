@@ -7018,9 +7018,10 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
     # Shelf stock tab (tab=shelf): scope the page to shelf-mode shops and use
     # the dedicated shelf report/movements page.
     from employees.module_permissions import employee_may
+    from employees.store_stock_views import profile_can_view_shelf_stock
 
     shelf_tab = (
-        employee_may(profile, "my-shop", "shelf_stock")
+        profile_can_view_shelf_stock(profile)
         and (request.GET.get("tab") or "").strip().lower() == "shelf"
     )
     if shelf_tab:
@@ -7059,8 +7060,12 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
         _shop_shelf_mode_enabled(shop) and shop.pk not in tracked_shop_ids
         for shop in filter_shops
     )
-    # IT support reports are item-stock only — shelf stock has its own tab.
-    item_stock_only = profile.role == EmployeeRole.IT_SUPPORT
+    # IT support + the company accountant report item stock only — shelf
+    # stock has its own tab.
+    item_stock_only = profile.role in (
+        EmployeeRole.IT_SUPPORT,
+        EmployeeRole.COMPANY_ACCOUNTANT,
+    )
     if not item_stock_only and (
         (
             shelf_report_shop is not None
@@ -10449,12 +10454,18 @@ def stock_management(request, profile, meta, module, page_sidebar):
     all_shops = shops
 
     can_shelf_stock = employee_may(profile, "my-shop", "shelf_stock")
+    # Read-only stock viewers (e.g. the company accountant) open the Shelf
+    # stock tab and read-only shelf matrices without the manage permission —
+    # register / in / out / transfer stay gated on can_shelf_stock.
+    from employees.store_stock_views import profile_can_view_shelf_stock
+
+    can_view_shelf_stock = profile_can_view_shelf_stock(profile)
     # Shelf stock tab (tab=shelf): the whole page — sidebar, shop pickers, and
     # data — is scoped to shelf-mode shops. tab_scope_shops keeps the
     # untrimmed list so the view page's Item stock / Shelf stock tab bar can
     # still point back at item stock.
     shelf_tab = (
-        can_shelf_stock
+        can_view_shelf_stock
         and (request.GET.get("tab") or "").strip().lower() == "shelf"
         and any(_shop_shelf_mode_enabled(shop) for shop in shops)
     )
@@ -10932,13 +10943,14 @@ def stock_management(request, profile, meta, module, page_sidebar):
         use_stock_catalog_api = False
 
     # When the selected shop runs shelf stock, the page also lists its shelf
-    # items (register / in / out / transfer) — requires the shelf permission.
+    # items (register / in / out / transfer) — the write controls still need
+    # can_shelf_stock; read-only viewers get the same lists on the shelf tab.
     shelf_register_shops = []
     shelf_shop = None
     shelf_items = []
     shelf_movements = []
     shelf_transfer_shops = []
-    if can_shelf_stock:
+    if can_view_shelf_stock:
         from employees.store_stock_views import shelf_mode_shops
 
         from .shelf_stock_services import list_shelf_items, recent_shelf_movements
@@ -11000,11 +11012,16 @@ def stock_management(request, profile, meta, module, page_sidebar):
             None,
         )
 
-    # IT support item pages are item-stock only — shelf stock is managed from
-    # the Shelf stock tab. shelf_only stays so a shelf-only shop still shows
-    # its "tracks shelf stock" placeholder instead of an empty matrix.
+    # IT support + accountant item pages are item-stock only — shelf stock is
+    # managed from the Shelf stock tab. shelf_only stays so a shelf-only shop
+    # still shows its "tracks shelf stock" placeholder instead of an empty
+    # matrix.
     item_stock_only = (
-        profile.role == EmployeeRole.IT_SUPPORT
+        profile.role
+        in (
+            EmployeeRole.IT_SUPPORT,
+            EmployeeRole.COMPANY_ACCOUNTANT,
+        )
         and (request.GET.get("tab") or "").strip().lower() != "shelf"
     )
 
@@ -11050,7 +11067,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
     shelf_matrix_item_count = 0
     shelf_matrix_has_low = False
     if (
-        can_shelf_stock
+        can_view_shelf_stock
         and (shelf_shop is not None or shelf_register_shops)
         and not (mode == "view" and shelf_tab)
     ):
@@ -11061,7 +11078,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
             [shelf_shop] if shelf_shop is not None else list(shelf_register_shops)
         )
         shelf_matrix_groups = _shelf_view_matrix(shelf_matrix_shops)
-    if mode == "view" and can_shelf_stock:
+    if mode == "view" and can_view_shelf_stock:
         tab_scope = [selected_shop] if selected_shop else tab_scope_shops
         shelf_scope_shops = [
             shop for shop in tab_scope if _shop_shelf_mode_enabled(shop)

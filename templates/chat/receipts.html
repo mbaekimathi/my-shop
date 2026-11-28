@@ -176,6 +176,10 @@
             <span>Card amount</span>
             <input type="number" data-rcpt-conf-card min="0" step="any" placeholder="0.00">
           </label>
+          <label class="rcpt-field" data-rcpt-conf-till-wrap hidden>
+            <span>M-Pesa Till amount</span>
+            <input type="number" data-rcpt-conf-till min="0" step="any" placeholder="0.00">
+          </label>
         </div>
       </div>
       <label class="rcpt-field">
@@ -225,5 +229,5 @@
 {% endblock %}
 
 {% block extra_js %}
-<script defer src="{% static 'js/receipts.js' %}?v=7"></script>
+<script defer src="{% static 'js/receipts.js' %}?v=8"></script>
 {% endblock %}
