@@ -2586,6 +2586,30 @@ class AnalyticsDaySessionReportTests(TestCase):
             drawing.name, "OWNER DRAWING · JOHN DOE · CASH 250 · MPESA 150"
         )
 
+    def test_edit_session_post_drawing_counts_edits(self):
+        """Each saved drawing correction bumps edit_count — shown as a chip."""
+        session = self._close(self._session())
+        drawing = self._drawing()
+        self.client.force_login(self.user)
+        url = f"/shop-manager/analytics/balances/{session.pk}/"
+        for cash in ("250", "275"):
+            response = self.client.post(
+                url,
+                {
+                    "edit_scope": "drawing",
+                    "expense_id": drawing.pk,
+                    "drawing_cash": cash,
+                    "drawing_mpesa": "150",
+                },
+            )
+            self.assertEqual(response.status_code, 302)
+        drawing.refresh_from_db()
+        self.assertEqual(drawing.edit_count, 2)
+
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Edited ×2")
+
     def test_edit_session_post_drawing_outside_window_rejected(self):
         """Only drawings inside the session window are listed or editable."""
         from datetime import timedelta

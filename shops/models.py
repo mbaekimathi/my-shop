@@ -2229,6 +2229,10 @@ class Expense(models.Model):
         related_name="expenses_created",
     )
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    edit_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Times this record was corrected through the day-session editor.",
+    )
 
     class Meta:
         ordering = ["-created_at"]

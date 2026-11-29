@@ -705,7 +705,9 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `payment_status` and mirrors `cash_amount = amount_paid`; the drawing
   edit rewrites the channel split, sets amount = paid = sum and rebuilds
   the stamped `OWNER DRAWING · <drawer> · <split>` name — every report
-  figure recalculates off the saved values.
+  figure recalculates off the saved values. Both record editors bump the
+  row's `Expense.edit_count`; the drawing cards show an "Edited ×N" chip
+  (`.ax-edit-expense-edits`) whenever a drawing has been corrected.
   `messages` + redirect back to `request.get_full_path()` keeps the
   `?back=` link. Tests:
   `AnalyticsDaySessionReportTests::test_edit_session_*`.

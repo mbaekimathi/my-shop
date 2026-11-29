@@ -9,8 +9,9 @@ Expects `edit_session` dict:
   opening{cash,mpesa,card,till}, closing{cash,mpesa,card,till},
   expenses[{id,name,category,category_label,amount,paid,supplier_name,label}],
   expense_categories[{value,label}],
-  drawings[{id,drawer,when,cash,mpesa,card,till,label}]
-    (drawings inside this session's window — the rows the day report lists)
+  drawings[{id,drawer,when,cash,mpesa,card,till,edits,label}]
+    (drawings inside this session's window — the rows the day report lists;
+    `edits` is how many times the drawing has been corrected here)
 {% endcomment %}
 {% if edit_session %}
 <div
@@ -269,7 +270,15 @@ Expects `edit_session` dict:
           <input type="hidden" name="expense_id" value="{{ drawing.id }}">
           <p class="ax-edit-expense-head">
             <strong>{{ drawing.drawer }}</strong>
-            <span>Owner drawing · {{ drawing.when }}</span>
+            <span>
+              Owner drawing · {{ drawing.when }}
+              {% if drawing.edits %}
+              <span class="ax-edit-expense-edits">
+                <i data-lucide="pencil" aria-hidden="true"></i>
+                Edited ×{{ drawing.edits }}
+              </span>
+              {% endif %}
+            </span>
           </p>
           <div class="ax-day-session-edit-fields">
             {% if edit_session.channels.cash %}

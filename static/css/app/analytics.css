@@ -10916,6 +10916,24 @@ body.ax-credit-due-open {
   color: var(--mist-dim);
 }
 
+.ax-edit-expense-edits {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.3rem;
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--warning);
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.ax-edit-expense-edits svg {
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
 .ax-edit-expense-form .shop-cart-input select {
   width: 100%;
   min-height: 2.25rem;

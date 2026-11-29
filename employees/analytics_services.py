@@ -13968,6 +13968,7 @@ def build_day_session_report_page(
                     "mpesa": _dec(row.get("mpesa")),
                     "card": _dec(row.get("card")),
                     "till": _dec(row.get("till")),
+                    "edits": int(row.get("edits") or 0),
                     "label": f"{drawer} · {_money_ksh(row.get('amount'))}",
                 }
 

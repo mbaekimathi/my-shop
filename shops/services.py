@@ -9167,6 +9167,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             "mpesa_amount",
             "card_amount",
             "till_amount",
+            "edit_count",
             "supplier_name",
             "supplier_phone_country_code",
             "supplier_phone_number",
@@ -9200,6 +9201,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             "mpesa": Decimal(row["mpesa_amount"] or 0),
             "card": Decimal(row["card_amount"] or 0),
             "till": Decimal(row["till_amount"] or 0),
+            "edits": int(row["edit_count"] or 0),
         }
         if row["category"] == ExpenseCategory.OWNER_DRAWINGS:
             # Drawing names are stamped "OWNER DRAWING · <drawer> · <split>".
@@ -12595,6 +12597,7 @@ def _update_session_expense(session, payload: dict):
     expense.amount_paid = amount_paid
     expense.cash_amount = amount_paid
     expense.payment_status = status
+    expense.edit_count = (expense.edit_count or 0) + 1
     expense.save(
         update_fields=[
             "name",
@@ -12603,6 +12606,7 @@ def _update_session_expense(session, payload: dict):
             "amount_paid",
             "cash_amount",
             "payment_status",
+            "edit_count",
         ]
     )
     return expense
@@ -12678,6 +12682,7 @@ def _update_session_drawing(session, payload: dict):
     drawing.mpesa_amount = mpesa_amount
     drawing.card_amount = card_amount
     drawing.till_amount = till_amount
+    drawing.edit_count = (drawing.edit_count or 0) + 1
     drawing.save(
         update_fields=[
             "name",
@@ -12687,6 +12692,7 @@ def _update_session_drawing(session, payload: dict):
             "mpesa_amount",
             "card_amount",
             "till_amount",
+            "edit_count",
         ]
     )
     return drawing
