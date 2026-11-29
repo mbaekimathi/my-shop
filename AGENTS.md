@@ -586,7 +586,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   money-at-hand flow ending at Counted closing + Variance (closed
   days only). `page["sheet_tables"]` flattens tabbed tables into
   labelled sections ("Money flow — Expected/Actual") for the `?paper=`
-  sheet; the PDF keeps the realized flow only
+  sheet; the PDF keeps the realized flow only. Every flow row carries
+  all four channel splits incl. `till` (M-Pesa Till), so an activated
+  till column shows real figures rather than "—", and the Expected /
+  Counted closing / Variance check rows are flagged `total_row`
+  (`dr-row--total` on screen, `row-total` on the sheet); the table also
+  sets `sheet_grid` so the print sheet never collapses it into the
+  stacked ledger.
   (`day_report_not_till_lines` lines carry `key` = credit/gift so callers
   can split them). The "Credit payments collected" table + money-flow
   row hide under `day_report_sec_credit_payments` (all three keys are in
@@ -657,7 +663,10 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (browser print sheet — A4 portrait, or a thermal strip: narrow tables
   stay real columns — up to 5 on 80 mm, up to 4 on 58 mm — while wider
   ones get `table.sheet-grid.stack` = bold title cell then wrapped
-  "Label: value" pairs; to save roll paper the thermal sheet also hides
+  "Label: value" pairs — except tables flagged `sheet_grid` (Money
+  flow), which keep real rows & columns on every paper including the A4
+  screen preview (`.keep-grid` restore rules undo the stacked ledger);
+  to save roll paper the thermal sheet also hides
   the kicker, meta chips, the KPI strip, table footnotes and whole empty
   sections — `.sheet-section:has(.sheet-empty)`), `?estimate=1`
   returns the modal's A4 page-count JSON, `?download=1` stays the A4 PDF.

@@ -102,6 +102,20 @@
       text-align: right;
       font-size: 0.78rem;
     }
+    .sheet-meta p { margin: 0; }
+    .meta-opened {
+      font-weight: 700;
+      font-size: 1.08em;
+    }
+    .meta-closed {
+      margin-top: 0.05rem;
+      font-size: 0.85em;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .meta-cashier {
+      margin-top: 0.12rem;
+    }
     .meta-chips {
       display: flex;
       flex-wrap: wrap;
@@ -496,6 +510,53 @@
       body.paper-a4 table.sheet-grid tr.row-group td::before,
       body.paper-a4 table.sheet-grid tr.row-group td::after { content: none; }
       body.paper-a4 table.sheet-grid tr.row-total td { font-weight: 800; }
+
+      /* keep-grid tables (Money flow) stay real rows & columns on
+         screen too — the stacked ledger only suits cramped line lists. */
+      body.paper-a4 table.sheet-grid.keep-grid { display: table; border: 0; }
+      body.paper-a4 table.sheet-grid.keep-grid thead {
+        display: table-header-group;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid tbody {
+        display: table-row-group;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid tbody tr {
+        display: table-row;
+        border-top: 0;
+        padding: 0;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid tbody tr:nth-child(even) td {
+        background: var(--row-alt) !important;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid th,
+      body.paper-a4 table.sheet-grid.keep-grid td {
+        display: table-cell;
+        width: auto;
+        border: 1px solid #111;
+        padding: 0.28rem 0.35rem;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid td[data-label]::before,
+      body.paper-a4 table.sheet-grid.keep-grid td:not(:first-child):not(:last-child)::after {
+        content: none;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid td .cell-v br { display: block; }
+      body.paper-a4 table.sheet-grid.keep-grid td .cell-v small::before {
+        content: none;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid td:first-child {
+        font-weight: 650;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid tr.row-total td:first-child {
+        font-weight: 800;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid td.num,
+      body.paper-a4 table.sheet-grid.keep-grid td .num {
+        text-align: right;
+        white-space: nowrap;
+      }
+      body.paper-a4 table.sheet-grid.keep-grid tr.row-group td {
+        padding: 0.28rem 0.35rem;
+      }
     }
 
     /* Phones — tighter page padding, header stacks */
@@ -579,7 +640,11 @@
         </p>
       </div>
       <div class="sheet-meta">
-        <strong>{{ printed_at|date:"d M Y" }} · {{ printed_at|time:"H:i" }}</strong>
+        <p class="meta-opened"><strong>Opened {{ session.opened_at|date:"d M Y" }}</strong></p>
+        <p class="meta-closed">
+          {% if session.closed_at %}Closed {{ session.closed_at|date:"d M Y" }} · {{ session.closed_at|time:"H:i" }}{% else %}Open — live preview{% endif %}
+        </p>
+        <p class="meta-cashier">Cashier <strong>{{ session.opened_by.user.get_full_name|default:session.opened_by.user.username|default:"—" }}</strong></p>
         <div class="meta-chips">
           <span class="meta-chip">{{ page.sales_count }} sale{{ page.sales_count|pluralize }}</span>
           <span class="meta-chip">
@@ -614,7 +679,7 @@
       <h2>{{ table.title }}</h2>
       {% if table.rows %}
       {% with col_count=table.columns|length %}
-      <table class="sheet-grid{% if paper == "80" and col_count > 5 %} stack{% elif paper == "58" and col_count > 4 %} stack{% endif %}">
+      <table class="sheet-grid{% if table.sheet_grid %} keep-grid{% else %}{% if paper == "80" and col_count > 5 %} stack{% elif paper == "58" and col_count > 4 %} stack{% endif %}{% endif %}">
         <thead>
           <tr>
             {% for col in table.columns %}

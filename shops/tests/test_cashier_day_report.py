@@ -14,6 +14,7 @@ from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from decimal import Decimal
 
@@ -243,6 +244,25 @@ class CashierDayReportScopeTests(TestCase):
         response = client.get(f"{self._report_url(session=own)}&paper=58")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'class="paper-58"')
+        # Money flow keeps real rows & columns on every paper — never
+        # the stacked ledger blob.
+        self.assertContains(response, 'class="sheet-grid keep-grid"')
+        self.assertContains(response, "Money flow — Actual")
+        self.assertContains(response, "Money flow — Expected")
+        # Header leads with the session, not the print stamp: opened
+        # date bold on top, close state small, cashier name bold.
+        opened_date = timezone.localtime(own.opened_at).strftime("%d %b %Y")
+        self.assertContains(response, 'class="meta-opened"')
+        self.assertContains(response, f"Opened {opened_date}")
+        self.assertContains(response, "Open — live preview")
+        self.assertContains(response, "<strong>NEXT CASHIER</strong>")
+
+        self._close_day(self.next)
+        own.refresh_from_db()
+        response = client.get(f"{self._report_url(session=own)}&paper=58")
+        self.assertEqual(response.status_code, 200)
+        closed_date = timezone.localtime(own.closed_at).strftime("%d %b %Y")
+        self.assertContains(response, f"Closed {closed_date}")
 
     def test_report_lists_credit_and_gift_not_in_till(self):
         """Credit sales and gift issues show as not-in-till lines."""

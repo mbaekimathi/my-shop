@@ -12313,6 +12313,7 @@ def build_day_session_report_page(
         Decimal(summary.get("cash_refunds") or 0)
         + Decimal(summary.get("mpesa_refunds") or 0)
         + Decimal(summary.get("card_refunds") or 0)
+        + Decimal(summary.get("till_refunds") or 0)
     )
     # Money-flow receipts = the confirmed sales whose tender is in the
     # till (the report's own sales_count follows the status pick).
@@ -12381,9 +12382,10 @@ def build_day_session_report_page(
             "cash": summary.get(f"{prefix}_cash"),
             "mpesa": summary.get(f"{prefix}_mpesa"),
             "card": summary.get(f"{prefix}_card"),
+            "till": summary.get(f"{prefix}_till"),
         }
 
-    def _flow_row(label, by_channel, total, *, minus=False, row_class=""):
+    def _flow_row(label, by_channel, total, *, minus=False, row_class="", total_row=False):
         cells = [label]
         for key, _label in channel_cols:
             cells.append(_money_cell(by_channel.get(key), minus=minus))
@@ -12393,7 +12395,10 @@ def build_day_session_report_page(
             classes.append("ax-flow-row--out")
         if row_class:
             classes.append(row_class)
-        return {"cells": cells, "row_class": " ".join(classes)}
+        row = {"cells": cells, "row_class": " ".join(classes)}
+        if total_row:
+            row["total_row"] = True
+        return row
 
     flow_columns = [{"label": "Flow"}]
     flow_columns += [
@@ -12461,6 +12466,7 @@ def build_day_session_report_page(
                     "cash": summary.get("cash_sales"),
                     "mpesa": summary.get("mpesa_sales"),
                     "card": summary.get("card_sales"),
+                    "till": summary.get("till_sales"),
                 },
                 summary.get("sales_total"),
                 row_class="ax-flow-row--in",
@@ -12471,6 +12477,7 @@ def build_day_session_report_page(
                 Decimal(pending.get("cash") or 0)
                 + Decimal(pending.get("mpesa") or 0)
                 + Decimal(pending.get("card") or 0)
+                + Decimal(pending.get("till") or 0)
             )
             rows.append(
                 _flow_row(
@@ -12479,6 +12486,7 @@ def build_day_session_report_page(
                         "cash": pending.get("cash"),
                         "mpesa": pending.get("mpesa"),
                         "card": pending.get("card"),
+                        "till": pending.get("till"),
                     },
                     pending_tender_total,
                     row_class="ax-flow-row--in",
@@ -12493,6 +12501,7 @@ def build_day_session_report_page(
                         "cash": summary.get("credit_collected_cash"),
                         "mpesa": summary.get("credit_collected_mpesa"),
                         "card": summary.get("credit_collected_card"),
+                        "till": summary.get("credit_collected_till"),
                     },
                     summary.get("credit_collected_total"),
                     row_class="ax-flow-row--in",
@@ -12507,6 +12516,7 @@ def build_day_session_report_page(
                         "cash": summary.get("trade_collected_cash"),
                         "mpesa": summary.get("trade_collected_mpesa"),
                         "card": summary.get("trade_collected_card"),
+                        "till": summary.get("trade_collected_till"),
                     },
                     summary.get("trade_collected_total"),
                     row_class="ax-flow-row--in",
@@ -12536,6 +12546,7 @@ def build_day_session_report_page(
                         "cash": summary.get("cleared_pending_cash"),
                         "mpesa": summary.get("cleared_pending_mpesa"),
                         "card": summary.get("cleared_pending_card"),
+                        "till": summary.get("cleared_pending_till"),
                     },
                     summary.get("cleared_pending_total"),
                     row_class="ax-flow-row--in",
@@ -12548,6 +12559,7 @@ def build_day_session_report_page(
                     "cash": summary.get("cash_refunds"),
                     "mpesa": summary.get("mpesa_refunds"),
                     "card": summary.get("card_refunds"),
+                    "till": summary.get("till_refunds"),
                 },
                 refunds_total,
                 minus=True,
@@ -12597,6 +12609,7 @@ def build_day_session_report_page(
                         "cash": summary.get("drawings_cash"),
                         "mpesa": summary.get("drawings_mpesa"),
                         "card": summary.get("drawings_card"),
+                        "till": summary.get("drawings_till"),
                     },
                     summary.get("drawings_paid"),
                     minus=True,
@@ -12611,6 +12624,7 @@ def build_day_session_report_page(
                         "cash": summary.get("trade_paid_cash"),
                         "mpesa": summary.get("trade_paid_mpesa"),
                         "card": summary.get("trade_paid_card"),
+                        "till": summary.get("trade_paid_till"),
                     },
                     summary.get("trade_paid_total"),
                     minus=True,
@@ -12622,11 +12636,17 @@ def build_day_session_report_page(
         expected_values = _channel_values("expected")
         expected_total = summary.get("expected_total")
         if expected:
-            delta = {"cash": _zero(), "mpesa": _zero(), "card": _zero()}
+            delta = {
+                "cash": _zero(),
+                "mpesa": _zero(),
+                "card": _zero(),
+                "till": _zero(),
+            }
             if pending_count:
                 delta["cash"] += Decimal(pending.get("cash") or 0)
                 delta["mpesa"] += Decimal(pending.get("mpesa") or 0)
                 delta["card"] += Decimal(pending.get("card") or 0)
+                delta["till"] += Decimal(pending.get("till") or 0)
             delta["cash"] -= expenses_unpaid + stock_unpaid
             expected_values = {
                 key: (
@@ -12643,6 +12663,7 @@ def build_day_session_report_page(
                 expected_values,
                 expected_total,
                 row_class="ax-flow-row--expected",
+                total_row=True,
             )
         )
         # Pending receipts this session printed but a later session
@@ -12664,6 +12685,7 @@ def build_day_session_report_page(
                         "cash": summary.get("cleared_elsewhere_cash"),
                         "mpesa": summary.get("cleared_elsewhere_mpesa"),
                         "card": summary.get("cleared_elsewhere_card"),
+                        "till": summary.get("cleared_elsewhere_till"),
                     },
                     summary.get("cleared_elsewhere_total"),
                     minus=True,
@@ -12676,6 +12698,7 @@ def build_day_session_report_page(
                     _channel_values("closing"),
                     summary.get("closing_total"),
                     row_class="ax-flow-row--closing",
+                    total_row=True,
                 )
             )
             variance_cells = ["Variance"]
@@ -12696,6 +12719,7 @@ def build_day_session_report_page(
             rows.append(
                 {
                     "cells": variance_cells,
+                    "total_row": True,
                     "row_class": (
                         f"ax-flow-row ax-flow-row--variance "
                         f"{variance_class}"
@@ -12769,6 +12793,9 @@ def build_day_session_report_page(
         table_class="ax-table--moneyflow",
         wide=True,
     )
+    # The print sheet keeps this table as real rows & columns on every
+    # paper — the stacked ledger blob only suits cramped line lists.
+    flow_table["sheet_grid"] = True
     flow_table["bodies"] = [
         {
             "key": "actual",
