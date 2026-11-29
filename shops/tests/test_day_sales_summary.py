@@ -761,7 +761,9 @@ class CashierDaySummaryContextTests(TestCase):
         self.assertEqual(row["display"]["sales_total"], Decimal("100"))
         self.assertEqual(row["display"]["sales_count"], 1)
         amounts = {m["key"]: m["amount"] for m in row["display"]["methods"]}
-        self.assertEqual(amounts, {"cash": 100, "mpesa": 0, "card": 0})
+        self.assertEqual(
+            amounts, {"cash": 100, "mpesa": 0, "card": 0, "till": 0}
+        )
 
         context = cashier_day_summaries_context(
             factory.get("/shop-cashier/", {"status": "confirmed"}), self.profile
