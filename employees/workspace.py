@@ -1908,19 +1908,19 @@ def set_cashier_day_report_section_pref(profile, key: str, enabled: bool):
     return profile
 
 
-# Daily expected sales — the employee's sales target for one shop day,
-# edited on Cashier settings and featured on the day session report (the
-# session uses the target of whoever opened it). Stored per employee in
-# sidebar_prefs["daily_sales_target"] as a decimal string; missing or
-# non-positive = no target.
+# Daily expected sales — the sales target for one shop day, edited on
+# Cashier settings and featured on the day session report. It is ONE
+# shared target: the value lives on the company cashier defaults
+# (CompanyPosSettings.cashier_default_prefs), so whoever sets it applies
+# it to every day. An employee's own sidebar_prefs entry can still
+# shadow it — same convention as the other cashier picks.
 DAILY_SALES_TARGET_PREF_KEY = "daily_sales_target"
 
 
-def daily_sales_target(profile):
-    """The employee's daily expected sales (Decimal) — None when unset."""
-    prefs = getattr(profile, "sidebar_prefs", None) or {}
+def _daily_sales_target_value(raw):
+    """Parse a stored target value — Decimal > 0, else None."""
     try:
-        value = Decimal(str(prefs.get(DAILY_SALES_TARGET_PREF_KEY) or ""))
+        value = Decimal(str(raw or ""))
     except (InvalidOperation, ValueError, TypeError):
         return None
     if not value.is_finite() or value <= 0:
@@ -1928,13 +1928,26 @@ def daily_sales_target(profile):
     return value
 
 
+def daily_sales_target(profile):
+    """The day's expected sales — employee pick → shared company target."""
+    prefs = getattr(profile, "sidebar_prefs", None) or {}
+    value = _daily_sales_target_value(prefs.get(DAILY_SALES_TARGET_PREF_KEY))
+    if value is None:
+        value = _daily_sales_target_value(
+            cashier_default_pref(DAILY_SALES_TARGET_PREF_KEY)
+        )
+    return value
+
+
 def set_daily_sales_target(profile, raw):
-    """Save (or clear, when blank) the employee's daily expected sales."""
+    """Save (or clear, when blank) the shared daily expected sales.
+
+    Writes the company-level value and drops the employee's own entry so
+    a stale personal pick can't shadow the shared target.
+    """
     text = str(raw or "").strip().replace(",", "").replace(" ", "")
-    prefs = dict(getattr(profile, "sidebar_prefs", None) or {})
-    if not text:
-        prefs.pop(DAILY_SALES_TARGET_PREF_KEY, None)
-    else:
+    stored = ""
+    if text:
         try:
             value = Decimal(text)
         except (InvalidOperation, ValueError, TypeError):
@@ -1943,11 +1956,13 @@ def set_daily_sales_target(profile, raw):
             raise ValidationError("Enter a valid daily sales amount.")
         if value > Decimal("999999999.99"):
             raise ValidationError("The daily expected sales is too large.")
-        prefs[DAILY_SALES_TARGET_PREF_KEY] = str(
-            value.quantize(Decimal("0.01"))
-        )
-    profile.sidebar_prefs = prefs
-    profile.save(update_fields=["sidebar_prefs", "updated_at"])
+        stored = str(value.quantize(Decimal("0.01")))
+    prefs = dict(getattr(profile, "sidebar_prefs", None) or {})
+    if DAILY_SALES_TARGET_PREF_KEY in prefs:
+        prefs.pop(DAILY_SALES_TARGET_PREF_KEY, None)
+        profile.sidebar_prefs = prefs
+        profile.save(update_fields=["sidebar_prefs", "updated_at"])
+    _save_cashier_default_pref(DAILY_SALES_TARGET_PREF_KEY, stored or None)
     return profile
 
 
