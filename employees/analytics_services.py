@@ -319,6 +319,19 @@ def _pct_cell(pct, *, tone: str = "neutral", title: str = "") -> dict:
     }
 
 
+def _pct_share(part, whole) -> str:
+    """part ÷ whole as a percentage label — '72%' / '72.4%', '—' for no base."""
+    whole = Decimal(whole or 0)
+    if whole <= 0:
+        return "—"
+    pct = (Decimal(part or 0) / whole * Decimal("100")).quantize(
+        Decimal("0.1")
+    )
+    if pct == pct.to_integral_value():
+        pct = pct.quantize(Decimal("1"))
+    return f"{pct}%"
+
+
 def _pair_total_col(*, pair_qty: str = "Qty", pair_amt: str = "Amt") -> dict:
     return {
         "label": "Total",
@@ -12233,6 +12246,7 @@ def build_day_session_report_page(
 
     from .workspace import (
         analytics_section_url,
+        daily_sales_target,
         day_report_counted_statuses,
         day_report_section_enabled,
         day_report_status_mode,
@@ -13471,24 +13485,48 @@ def build_day_session_report_page(
     seller_amount_total = sum(
         (Decimal(row.get("amount") or 0) for row in sellers), _zero()
     )
+    # The day's expected sales is the opener's own cashier-settings target —
+    # the header chip and each employee's "% of target" share it as the base.
+    sales_target = daily_sales_target(session.opened_by)
+    seller_rows = []
+    for row in sellers:
+        amount = Decimal(row.get("amount") or 0)
+        receipts = int(row.get("receipts") or 0)
+        seller_rows.append(
+            [
+                {
+                    "label": row["seller"],
+                    "sub": (
+                        f"{receipts} sale{'s' if receipts != 1 else ''} · "
+                        f"{_qty_label(row['qty'])} units · "
+                        f"{_money_ksh(amount)}"
+                    ),
+                },
+                {
+                    "kind": "pct",
+                    "label": _pct_share(amount, seller_amount_total),
+                    "title": "Share of the day's sales",
+                },
+                (
+                    {
+                        "kind": "pct",
+                        "label": _pct_share(amount, sales_target),
+                        "title": "Share of the daily expected sales",
+                    }
+                    if sales_target
+                    else {"kind": "empty"}
+                ),
+            ]
+        )
     tables.append(
         _table(
             "Sales by employee",
             [
                 "Employee",
-                {"label": "Sales", "money": True},
-                {"label": "Qty", "money": True},
-                {"label": "Amount", "money": True},
+                {"label": "% of sales", "money": True},
+                {"label": "% of target", "money": True},
             ],
-            [
-                [
-                    row["seller"],
-                    str(row["receipts"]),
-                    _qty_label(row["qty"]),
-                    _money_ksh(row["amount"]),
-                ]
-                for row in sellers
-            ],
+            seller_rows,
             empty="No sales recorded this day.",
             footnote=(
                 f"{len(sellers)} employee"
@@ -13937,6 +13975,20 @@ def build_day_session_report_page(
         "hide_date_filters": True,
         "day_session_layout": True,
         "sales_count": sales_count,
+        "sales_target": (
+            {
+                "pct": _pct_share(seller_amount_total, sales_target),
+                "hint": (
+                    f"{_money_ksh(seller_amount_total)} of "
+                    f"{_money_ksh(sales_target)} expected today"
+                ),
+                "tone": (
+                    "good" if seller_amount_total >= sales_target else "info"
+                ),
+            }
+            if sales_target
+            else None
+        ),
         "alerts": alerts,
         "metrics": metrics,
         "insights": [],

@@ -137,6 +137,7 @@ from .workspace import (
     cashier_sidebar_key_from_field,
     cashier_sidebar_pref_enabled,
     cashier_sidebar_pref_field,
+    daily_sales_target,
     day_report_section_enabled,
     day_report_status_mode,
     day_report_status_mode_from_field,
@@ -149,6 +150,7 @@ from .workspace import (
     set_cashier_day_report_section_pref,
     set_cashier_sell_pref,
     set_cashier_sidebar_pref,
+    set_daily_sales_target,
     set_day_report_status_pref,
     settings_section_url,
     sidebar_for_cashier_settings,
@@ -1510,6 +1512,17 @@ def cashier_settings(request):
                 )
             messages.success(request, "Setting updated.")
             return redirect(request.path)
+        if action == "set_daily_sales_target":
+            try:
+                set_daily_sales_target(
+                    profile, request.POST.get("daily_sales_target")
+                )
+            except ValidationError as exc:
+                return _fail("; ".join(exc.messages))
+            if wants_json:
+                return JsonResponse({"ok": True})
+            messages.success(request, "Daily expected sales updated.")
+            return redirect(request.path)
         if action in ("set_open_close_mode", "set_open_close_times"):
             if not can_edit_open_close:
                 return _fail(
@@ -1594,6 +1607,7 @@ def cashier_settings(request):
                 for key, label in DAY_REPORT_SECTION_TOGGLES
             ],
             "pos_settings": pos,
+            "daily_sales_target": daily_sales_target(profile),
             "can_edit_open_close": can_edit_open_close,
             "working_hours_enabled": bool(
                 get_company_working_hours_settings().enabled

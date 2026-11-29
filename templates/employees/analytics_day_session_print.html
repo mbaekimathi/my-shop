@@ -647,6 +647,9 @@
         <p class="meta-cashier">Cashier <strong>{{ session.opened_by.user.get_full_name|default:session.opened_by.user.username|default:"—" }}</strong></p>
         <div class="meta-chips">
           <span class="meta-chip">{{ page.sales_count }} sale{{ page.sales_count|pluralize }}</span>
+          {% if page.sales_target %}
+          <span class="meta-chip">{{ page.sales_target.pct }} of day target</span>
+          {% endif %}
           <span class="meta-chip">
             {% if paper == "80" %}80 mm
             {% elif paper == "58" %}58 mm

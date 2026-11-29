@@ -12,6 +12,12 @@ lead, back/print/edit actions, alerts, metrics, primary_tables/detail_tables).
     {% if page.lead %}<p class="dr-lead">{{ page.lead }}</p>{% endif %}
   </div>
   <div class="dr-actions">
+    {% if page.sales_target %}
+    <div class="dr-target is-{{ page.sales_target.tone|default:'neutral' }}" title="{{ page.sales_target.hint }}">
+      <strong class="dr-target-pct">{{ page.sales_target.pct }}</strong>
+      <span class="dr-target-sub">of day target</span>
+    </div>
+    {% endif %}
     {% if page.back_href %}
     <a class="dr-btn dr-btn--ghost" href="{{ page.back_href }}">
       <i data-lucide="arrow-left" aria-hidden="true"></i>

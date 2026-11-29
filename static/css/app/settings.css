@@ -1032,6 +1032,30 @@
   margin-top: 0.65rem;
 }
 
+.daily-sales-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+}
+
+.daily-sales-target-input {
+  flex: 1 1 10rem;
+  max-width: 16rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid rgba(120, 130, 140, 0.28);
+  border-radius: 0.45rem;
+  font-size: 0.85rem;
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.daily-sales-target-input:focus {
+  outline: 2px solid rgba(59, 110, 160, 0.35);
+  outline-offset: 1px;
+}
+
 .pos-settings-copy p {
   margin: 0.2rem 0 0;
   color: var(--mist-soft);

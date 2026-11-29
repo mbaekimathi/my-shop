@@ -1,3 +1,4 @@
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
@@ -1902,6 +1903,49 @@ def set_cashier_day_report_section_pref(profile, key: str, enabled: bool):
         raise ValidationError("Unknown day report section.")
     prefs = dict(getattr(profile, "sidebar_prefs", None) or {})
     prefs[key] = bool(enabled)
+    profile.sidebar_prefs = prefs
+    profile.save(update_fields=["sidebar_prefs", "updated_at"])
+    return profile
+
+
+# Daily expected sales — the employee's sales target for one shop day,
+# edited on Cashier settings and featured on the day session report (the
+# session uses the target of whoever opened it). Stored per employee in
+# sidebar_prefs["daily_sales_target"] as a decimal string; missing or
+# non-positive = no target.
+DAILY_SALES_TARGET_PREF_KEY = "daily_sales_target"
+
+
+def daily_sales_target(profile):
+    """The employee's daily expected sales (Decimal) — None when unset."""
+    prefs = getattr(profile, "sidebar_prefs", None) or {}
+    try:
+        value = Decimal(str(prefs.get(DAILY_SALES_TARGET_PREF_KEY) or ""))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    if not value.is_finite() or value <= 0:
+        return None
+    return value
+
+
+def set_daily_sales_target(profile, raw):
+    """Save (or clear, when blank) the employee's daily expected sales."""
+    text = str(raw or "").strip().replace(",", "").replace(" ", "")
+    prefs = dict(getattr(profile, "sidebar_prefs", None) or {})
+    if not text:
+        prefs.pop(DAILY_SALES_TARGET_PREF_KEY, None)
+    else:
+        try:
+            value = Decimal(text)
+        except (InvalidOperation, ValueError, TypeError):
+            value = None
+        if value is None or not value.is_finite() or value < 0:
+            raise ValidationError("Enter a valid daily sales amount.")
+        if value > Decimal("999999999.99"):
+            raise ValidationError("The daily expected sales is too large.")
+        prefs[DAILY_SALES_TARGET_PREF_KEY] = str(
+            value.quantize(Decimal("0.01"))
+        )
     profile.sidebar_prefs = prefs
     profile.save(update_fields=["sidebar_prefs", "updated_at"])
     return profile

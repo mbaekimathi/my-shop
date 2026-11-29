@@ -132,6 +132,46 @@
   box-shadow: var(--focus-ring);
 }
 
+/* ---------- Day-target chip (header, top right) ---------- */
+
+.dr-target {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.4rem;
+  padding: 0.28rem 0.9rem;
+  border: 1px solid var(--info-border);
+  border-radius: 10px;
+  background: var(--info-bg);
+  line-height: 1.2;
+  text-align: center;
+}
+
+.dr-target-pct {
+  color: var(--info-text);
+  font-size: 1.02rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.dr-target-sub {
+  color: var(--mist-dim);
+  font-size: 0.58rem;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.dr-target.is-good {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}
+
+.dr-target.is-good .dr-target-pct {
+  color: var(--success-text);
+}
+
 /* ---------- Alerts ---------- */
 
 .dr-alerts {

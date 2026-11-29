@@ -10254,6 +10254,31 @@ def build_shop_day_report_pdf(
         else ""
     )
 
+    # The day's expected sales — the opener's Cashier-settings target; the
+    # header KPI and each employee's "% of target" share it as the base.
+    from employees.workspace import daily_sales_target
+
+    sales_target = daily_sales_target(session.opened_by)
+    day_sales_for_target = sum(
+        (
+            Decimal(row.get("amount") or 0)
+            for row in details.get("sellers") or []
+        ),
+        Decimal("0"),
+    )
+
+    def _pct(part, whole):
+        """part ÷ whole as '72%' / '72.4%' — '—' when there's no base."""
+        whole = Decimal(whole or 0)
+        if whole <= 0:
+            return "—"
+        pct = (Decimal(part or 0) / whole * Decimal("100")).quantize(
+            Decimal("0.1")
+        )
+        if pct == pct.to_integral_value():
+            pct = pct.quantize(Decimal("1"))
+        return f"{pct}%"
+
     ink = colors.HexColor("#0b1220")
     muted = colors.HexColor("#5b6b7c")
     line = colors.HexColor("#e2e8f0")
@@ -10523,7 +10548,21 @@ def build_shop_day_report_pdf(
                 Paragraph(f"KSh {_fmt(value)}", kpi_value),
             ]
         )
-    kpi_table = Table([kpi_cells], colWidths=[doc.width / 4.0] * 4)
+    if sales_target:
+        kpi_cells.append(
+            [
+                Paragraph("DAY TARGET", kpi_label),
+                Paragraph(
+                    _esc(_pct(day_sales_for_target, sales_target)),
+                    kpi_value,
+                ),
+                Paragraph(f"of KSh {_fmt(sales_target)}", kpi_label),
+            ]
+        )
+    kpi_table = Table(
+        [kpi_cells],
+        colWidths=[doc.width / len(kpi_cells)] * len(kpi_cells),
+    )
     kpi_table.setStyle(
         TableStyle(
             [
@@ -11717,30 +11756,44 @@ def build_shop_day_report_pdf(
     seller_amount_total = sum(
         (r["amount"] or Decimal("0")) for r in seller_rows
     )
+    def _seller_sub(row):
+        return (
+            f"{row['receipts']} sales · "
+            f"{_qty_label(row['qty'])} units · "
+            f"{_fmt(row['amount'])}"
+        )
+
     _detail_table(
         "Sales by employee",
-        ["Employee", "Sales", "Qty", "Amount"],
+        ["Employee", "% of sales", "% of target"],
         [
             [
-                _p(r["seller"], cell_sm),
-                _p(str(r["receipts"]), cell_sm_right),
-                _p(_qty_label(r["qty"]), cell_sm_right),
-                _p(_fmt(r["amount"]), cell_sm_right),
+                Paragraph(
+                    f"<b>{_esc(r['seller'])}</b>"
+                    f"<br/><font size='6.8' color='#5b6b7c'>"
+                    f"{_esc(_seller_sub(r))}</font>",
+                    cell_sm,
+                ),
+                _p(_pct(r["amount"], seller_amount_total), cell_sm_right),
+                _p(
+                    _pct(r["amount"], sales_target)
+                    if sales_target
+                    else "—",
+                    cell_sm_right,
+                ),
             ]
             for r in seller_rows
         ],
-        [
-            doc.width * 0.52,
-            doc.width * 0.13,
-            doc.width * 0.14,
-            doc.width * 0.21,
-        ],
-        aligns=["l", "r", "r", "r"],
+        [doc.width * 0.52, doc.width * 0.24, doc.width * 0.24],
+        aligns=["l", "r", "r"],
         footer=[
-            "Total",
-            str(seller_receipt_total),
-            _qty_label(seller_qty_total),
-            _fmt(seller_amount_total),
+            f"Total · {seller_receipt_total} sales · "
+            f"{_qty_label(seller_qty_total)} units · "
+            f"{_fmt(seller_amount_total)}",
+            _pct(seller_amount_total, seller_amount_total),
+            _pct(seller_amount_total, sales_target)
+            if sales_target
+            else "—",
         ],
         dense=True,
         empty_note="No sales recorded this day.",

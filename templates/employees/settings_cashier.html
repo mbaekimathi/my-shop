@@ -142,6 +142,45 @@
       </ul>
     </section>
 
+    <section class="pos-settings-group">
+      <div class="pos-settings-group-head">
+        <h3>Daily expected sales</h3>
+        <p>Your sales target for one shop day — the day session report shows the day's sales as a percentage of it.</p>
+      </div>
+      <ul class="pos-settings-list">
+        <li class="pos-settings-row pos-settings-row--times">
+          <form method="post" class="open-close-times-form">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="set_daily_sales_target">
+            <div class="pos-settings-copy">
+              <strong>Expected sales per day</strong>
+              <p>
+                Shown at the top of your day session report, and against each
+                employee's sales. Leave empty for no target.
+              </p>
+            </div>
+            <div class="daily-sales-target">
+              <input
+                type="number"
+                class="daily-sales-target-input"
+                name="daily_sales_target"
+                value="{{ daily_sales_target|default:'' }}"
+                min="0"
+                step="0.01"
+                inputmode="decimal"
+                placeholder="e.g. 50000"
+                aria-label="Daily expected sales"
+              >
+              <button type="submit" class="btn btn--primary">
+                <i data-lucide="save" aria-hidden="true"></i>
+                <span>Save</span>
+              </button>
+            </div>
+          </form>
+        </li>
+      </ul>
+    </section>
+
     {% if can_edit_open_close %}
     <section class="pos-settings-group">
       <div class="pos-settings-group-head">
