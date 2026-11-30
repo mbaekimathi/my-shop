@@ -3289,6 +3289,7 @@ def return_receipt_items(
         Decimal("0.00"),
     )
     tax_percent = _money(receipt.tax_percent)
+    prior_status = receipt.status
     prior_cash = _money(receipt.cash_amount)
     prior_mpesa = _money(receipt.mpesa_amount)
     prior_card = _money(getattr(receipt, "card_amount", 0) or 0)
@@ -3382,14 +3383,29 @@ def return_receipt_items(
         "last_returned_at",
         "last_returned_by_id",
     ]
-    if receipt.kind == "sale" and _append_return_payment_event(
-        receipt,
-        at=now,
-        cash=prior_cash - _money(cash_amount),
-        mpesa=prior_mpesa - _money(mpesa_amount),
-        card=prior_card - _money(card_amount),
-        till=prior_till - _money(till_amount),
-        by_id=employee_id,
+    # A till refund is money out — only a receipt whose payment had
+    # already been confirmed can refund. A still-pending receipt was never
+    # collected, so its return only shrinks expected tender.
+    receipt_was_paid = prior_status == STATUS_CONFIRMED or (
+        prior_status == STATUS_PARTIAL_RETURN
+        and (
+            receipt.confirmed_payment_at is not None
+            or receipt.settled_from_credit
+            or receipt.settled_from_trade
+        )
+    )
+    if (
+        receipt.kind == "sale"
+        and receipt_was_paid
+        and _append_return_payment_event(
+            receipt,
+            at=now,
+            cash=prior_cash - _money(cash_amount),
+            mpesa=prior_mpesa - _money(mpesa_amount),
+            card=prior_card - _money(card_amount),
+            till=prior_till - _money(till_amount),
+            by_id=employee_id,
+        )
     ):
         update_fields.append("return_payment_events")
     paid = _money(receipt.amount_paid)

@@ -574,11 +574,18 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `analytics_table_wrap.html`); `hydrate_table_zrows` hydrates the
   outer table AND every body so renderers unaware of tabs still show
   the active body through `table["rows"]`. `_apply_pos_visibility`
-  applies column drops/row filters to all bodies. The **Expected** body
-  adds unrealized movements on top of the realized flow — "Pending
-  sales awaiting payment" (per-channel tender from
-  `details["pending_sales"]["cash"/"mpesa"/"card"]`, gated by
-  `day_report_sec_flagged`) and "Unpaid expenses"/"Unpaid stock bought"
+  applies column drops/row filters to all bodies. After the channel
+  columns the table carries **Pending** and **Credit** money columns
+  (`_flow_row`'s `pending=`/`credit=` kwargs; a row's Total sums
+  channels + pending + credit): the Sales row itemizes the day's
+  still-owed amounts — `details["pending_sales"]["total"]` under
+  Pending (pending receipts are never till money) and
+  `sales_profit["credit_due"]` under Credit (credit-sale balance still
+  owed) — and the Expected tab's "Expected in till" puts the pending
+  total in its Pending cell (the tender split stays out of the
+  channels; same "settles to" number as before). The **Expected** body
+  adds unrealized outflows on top of the realized flow —
+  "Unpaid expenses"/"Unpaid stock bought"
   (`sales_profit["expenses_unpaid"]`/`["stock_unpaid"]`, gated by
   `day_report_sec_expenses`/stock toggles) — its "Expected in till"
   always carries every expected component, so it's what the day
@@ -586,7 +593,12 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   money-at-hand flow ending at Counted closing + Variance (closed
   days only). `page["sheet_tables"]` flattens tabbed tables into
   labelled sections ("Money flow — Expected/Actual") for the `?paper=`
-  sheet; the PDF keeps the realized flow only. Every flow row carries
+  sheet; the PDF keeps the realized flow only and adds the same
+  Pending/Credit columns (`_money_row`'s `pending_v`/`credit_v`). The
+  chatbot report mirrors them: `_all_shops_report` returns `pending` /
+  `credit_due` plus per-session bucket values, the all-shops reply
+  appends `| Pending | Credit` to the channel line, and the wa-card
+  stats show "Pending" / "Credit due". Every flow row carries
   all four channel splits incl. `till` (M-Pesa Till), so an activated
   till column shows real figures rather than "—", and the Expected /
   Counted closing / Variance check rows are flagged `total_row`
@@ -929,13 +941,30 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   The PDF subtitle shows "Pending sales only" / "Confirmed sales only" when
   filtered. The **money flow is not part of the pick** —
   `day_session_balance_summary` counts money at hand only: sale receipts in
-  `TILL_MONEY_STATUSES` (confirmed + partially returned) with every return
-  event subtracted; a pending receipt's tender lands in the session where
-  it clears (`confirmed_payment_at`), via the cleared-pending /
+  `TILL_MONEY_STATUSES` (confirmed + partially returned) **that were
+  actually paid** — `_receipt_paid_q()` (shops/services.py) requires
+  CONFIRMED, or a payment marker (`confirmed_payment_at`,
+  `settled_from_credit`/`settled_from_trade`), because a partial return on
+  a pending receipt flips it to PARTIAL_RETURN without any money moving.
+  Such never-paid partial returns stay "pending" everywhere: excluded from
+  till sales (their remaining tender lands where they clear), listed under
+  "Pending sales awaiting payment" in `day_session_report_details`
+  (`receipt_is_pending`), and barred from recording `return_payment_events`
+  — "Returns paid" counts till refunds on confirmed/paid receipts only
+  (gate at `return_shop_receipt_items` +
+  `items.services.return_receipt_serial`, filter in
+  `_collect_return_payment_events_for_shops`; the `chat` mirror repeats
+  the same rule in `chat/stock.py` + `chat/bot.py:_refund_events`). A
+  pending receipt's tender lands in the session where it clears
+  (`confirmed_payment_at`), via the cleared-pending /
   cleared-elsewhere mechanics, and `summary["sales_count"]` (receipts
   contributing to `sales_total`) drives the "Sales collected (N receipts)"
   label on the page and PDF. Tests: `shops/tests/test_day_sales_summary.py
-  ::DayReportCountedStatusesTests`.
+  ::DayReportCountedStatusesTests`,
+  `shops/tests/test_receipt_returns.py
+  ::test_pending_sale_return_records_no_till_refund`,
+  `shops/tests/test_cashier_day_report.py
+  ::test_pending_partial_return_moves_no_till_money`.
 - The "Day report sections" group is also **per-employee** —
   `DAY_REPORT_SECTION_TOGGLES` (employees/workspace.py) stores
   `sidebar_prefs["day_report_sec_<section>"]` keys (missing = on, except

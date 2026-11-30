@@ -568,6 +568,13 @@
   box-shadow: inset 1px 0 0 color-mix(in srgb, var(--line) 65%, transparent);
 }
 
+/* Owed-money columns (Pending / Credit on the money flow) — a hairline
+   fences them off from the till channels; they are not in-till money. */
+.dr-table th.is-owed,
+.dr-table td.is-owed {
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--line) 65%, transparent);
+}
+
 .dr-table
   tr:not(.ax-flow-row--expected):not(.ax-flow-row--variance)
   td.is-total {

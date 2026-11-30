@@ -335,6 +335,14 @@
         ["M-Pesa", rp.mpesa],
         ["Card", rp.card]
       ];
+      var dueShown = false;
+      if (rp.pending && rp.pending !== "KSh 0.00") {
+        rstats.push(["Pending", rp.pending]);
+      }
+      if (rp.credit_due && rp.credit_due !== "KSh 0.00") {
+        rstats.push(["Credit due", rp.credit_due]);
+        dueShown = true;
+      }
       if (rp.prepayments && rp.prepayments !== "KSh 0.00") {
         rstats.push(["Prepayments", rp.prepayments]);
       }
@@ -346,10 +354,10 @@
         return r[1] !== undefined && r[1] !== null;
       });
       if (rp.credit && rp.credit !== "KSh 0.00") {
-        rstats.push(
-          ["Credit issued", rp.credit],
-          ["Still due", rp.credit_due]
-        );
+        rstats.push(["Credit issued", rp.credit]);
+        if (!dueShown) {
+          rstats.push(["Still due", rp.credit_due]);
+        }
       }
       if (rp.gift && rp.gift !== "KSh 0.00") {
         rstats.push(["Gifts issued", rp.gift]);

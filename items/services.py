@@ -1322,6 +1322,7 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
         Decimal("0.00"),
     )
     tax_percent = Decimal(receipt.tax_percent or 0)
+    prior_status = receipt.status
     prior_cash = Decimal(receipt.cash_amount or 0)
     prior_mpesa = Decimal(receipt.mpesa_amount or 0)
     prior_card = Decimal(getattr(receipt, "card_amount", None) or 0)
@@ -1389,14 +1390,29 @@ def _release_serial_from_open_sale(serial: ItemSerial, *, profile) -> tuple[bool
         "last_returned_at",
         "last_returned_by",
     ]
-    if receipt.kind == ShopReceiptKind.SALE and _append_return_payment_event(
-        receipt,
-        at=now,
-        cash=prior_cash - Decimal(cash_amount or 0),
-        mpesa=prior_mpesa - Decimal(mpesa_amount or 0),
-        card=prior_card - Decimal(card_amount or 0),
-        till=prior_till - Decimal(till_amount or 0),
-        by_id=profile.pk if profile else None,
+    # Same paid gate as return_shop_receipt_items: only a receipt whose
+    # payment was confirmed can refund — a pending receipt's return just
+    # shrinks expected tender, nothing leaves the till.
+    receipt_was_paid = prior_status == ShopReceiptStatus.CONFIRMED or (
+        prior_status == ShopReceiptStatus.PARTIAL_RETURN
+        and (
+            receipt.confirmed_payment_at is not None
+            or receipt.settled_from_credit
+            or receipt.settled_from_trade
+        )
+    )
+    if (
+        receipt.kind == ShopReceiptKind.SALE
+        and receipt_was_paid
+        and _append_return_payment_event(
+            receipt,
+            at=now,
+            cash=prior_cash - Decimal(cash_amount or 0),
+            mpesa=prior_mpesa - Decimal(mpesa_amount or 0),
+            card=prior_card - Decimal(card_amount or 0),
+            till=prior_till - Decimal(till_amount or 0),
+            by_id=profile.pk if profile else None,
+        )
     ):
         return_update_fields.append("return_payment_events")
     paid = Decimal(receipt.amount_paid or 0)

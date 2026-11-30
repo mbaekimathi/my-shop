@@ -148,9 +148,17 @@ class ReceiptReturnScenarioTests(TestCase):
         )
         return receipt
 
+    def _confirm(self, receipt):
+        from django.utils import timezone
+
+        receipt.status = ShopReceiptStatus.CONFIRMED
+        receipt.confirmed_payment_at = timezone.now()
+        receipt.save(update_fields=["status", "confirmed_payment_at"])
+
     def test_cash_sale_partial_return_restock_and_refund(self):
-        """2 × 100 sale, return 1 → stock +1, total 100, till refund recorded."""
+        """2 × 100 confirmed sale, return 1 → stock +1, total 100, till refund recorded."""
         receipt = self._sale_receipt(qty=2)
+        self._confirm(receipt)
         line = receipt.lines.get()
 
         result = return_shop_receipt_items(
@@ -186,6 +194,39 @@ class ReceiptReturnScenarioTests(TestCase):
         self.assertIsNotNone(movement)
         self.assertIn("Customer changed mind", movement.notes)
         self.assertEqual(result["total"], "100.00")
+
+    def test_pending_sale_return_records_no_till_refund(self):
+        """Pending (unconfirmed) sale was never collected — its return only
+        shrinks expected tender; once confirmed, returns refund real money."""
+        from shops.services import confirm_shop_receipt
+
+        receipt = self._sale_receipt(qty=2)
+        line = receipt.lines.get()
+
+        return_shop_receipt_items(
+            shop=self.shop,
+            receipt_id=receipt.pk,
+            payload=self._return_payload([{"line_id": line.pk, "qty": 1}]),
+        )
+
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, ShopReceiptStatus.PARTIAL_RETURN)
+        self.assertIsNone(receipt.confirmed_payment_at)
+        self.assertEqual(receipt.return_payment_events, [])
+
+        confirm_shop_receipt(shop=self.shop, receipt_id=receipt.pk, actor=self.staff)
+        return_shop_receipt_items(
+            shop=self.shop,
+            receipt_id=receipt.pk,
+            payload=self._return_payload([{"line_id": line.pk, "qty": 1}]),
+        )
+
+        receipt.refresh_from_db()
+        self.assertEqual(len(receipt.return_payment_events), 1)
+        self.assertEqual(
+            Decimal(receipt.return_payment_events[0]["cash"]),
+            Decimal("100.00"),
+        )
 
     def test_return_requires_reason(self):
         receipt = self._sale_receipt(qty=1)

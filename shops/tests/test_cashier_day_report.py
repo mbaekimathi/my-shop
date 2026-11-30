@@ -364,7 +364,10 @@ class CashierDayReportScopeTests(TestCase):
             (c.get("label") if isinstance(c, dict) else c)
             for c in money["columns"]
         ]
-        self.assertEqual(labels, ["Flow", "Cash", "M-Pesa", "Total"])
+        self.assertEqual(
+            labels,
+            ["Flow", "Cash", "M-Pesa", "Pending", "Credit", "Total"],
+        )
 
     def test_money_flow_shows_disabled_channel_with_money(self):
         """A channel with actual figures stays visible even when off."""
@@ -467,27 +470,37 @@ class CashierDayReportScopeTests(TestCase):
         self.assertContains(response, 'data-ax-card-tab="actual"')
         self.assertContains(response, 'data-ax-card-panel="actual"')
 
-        # Expected-only rows: pending tender in, unpaid bill out.
-        pending_row = self._sp_row(
-            expected, "Pending sales awaiting payment (1)"
-        )
-        self.assertIsNotNone(pending_row)
-        self.assertIn("200", pending_row[-1]["label"])
+        # Pending tender sits in the Pending column — on the Sales row
+        # (both tabs) and inside Expected in till (Expected tab only);
+        # there is no dedicated pending row any more. cells = label +
+        # channels + Pending + Credit + Total, so Pending is [-3].
+        for body in (expected, actual):
+            sales_row = self._sp_row(
+                body, "Sales collected", prefix=True
+            )
+            self.assertIsNotNone(sales_row)
+            self.assertIn("200", sales_row[-3]["label"])
+            self.assertIn("1,200", sales_row[-1]["label"])
+            self.assertIsNone(
+                self._sp_row(body, "Pending sales awaiting payment (1)")
+            )
         unpaid_row = self._sp_row(expected, "Unpaid expenses")
         self.assertIsNotNone(unpaid_row)
         self.assertIn("70", unpaid_row[-1]["label"])
-        self.assertIsNone(
-            self._sp_row(actual, "Pending sales awaiting payment (1)")
-        )
         self.assertIsNone(self._sp_row(actual, "Unpaid expenses"))
 
         # Till totals: actual = 1000 open + 1000 confirmed (cash) →
-        # 2000 cash / 2500 total; expected adds 200 − 70.
+        # 2000 cash / 2500 total; expected cash drops the 70 unpaid
+        # expense and carries the 200 in the Pending column — the row
+        # Total still lands on 2630.
         exp_till = self._sp_row(expected, "Expected in till")
         act_till = self._sp_row(actual, "Expected in till")
-        self.assertIn("2,130", exp_till[1]["label"])
+        self.assertIn("1,930", exp_till[1]["label"])
+        self.assertIn("200", exp_till[-3]["label"])
+        self.assertEqual("—", exp_till[-2]["label"])
         self.assertIn("2,630", exp_till[-1]["label"])
         self.assertIn("2,000", act_till[1]["label"])
+        self.assertEqual("—", act_till[-3]["label"])
         self.assertIn("2,500", act_till[-1]["label"])
 
         # The print sheet expands the tabs into labelled sections.
@@ -496,6 +509,69 @@ class CashierDayReportScopeTests(TestCase):
         ]
         self.assertIn("Money flow — Expected", sheet_titles)
         self.assertIn("Money flow — Actual", sheet_titles)
+
+    def test_pending_partial_return_moves_no_till_money(self):
+        """A return on a still-pending receipt is not money out — no refund
+        is recorded, and the remaining tender stays 'awaiting payment'
+        instead of counting as collected."""
+        from shops.models import (
+            ShopReceiptLine,
+            ShopReceiptStatus,
+        )
+        from shops.services import return_shop_receipt_items
+
+        session = self._open_day(self.next)
+        self._sale("SALE-CONF-R1", status=ShopReceiptStatus.CONFIRMED,
+                   cash="1000", total="1000")
+        pending = self._sale("SALE-PEND-R1", status=ShopReceiptStatus.ACTIVE,
+                             cash="200", total="200")
+        line = ShopReceiptLine.objects.create(
+            receipt=pending,
+            item_name="Widget",
+            quantity=Decimal("2"),
+            unit_price=Decimal("100.00"),
+            line_total=Decimal("200.00"),
+        )
+        return_shop_receipt_items(
+            shop=self.shop,
+            receipt_id=pending.pk,
+            payload={
+                "login_code": self.next.employee_id,
+                "reason": "Customer changed mind",
+                "lines": [{"line_id": line.pk, "qty": 1}],
+            },
+        )
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, ShopReceiptStatus.PARTIAL_RETURN)
+        self.assertIsNone(pending.confirmed_payment_at)
+        self.assertEqual(pending.return_payment_events, [])
+
+        client = self._login(self.next)
+        response = client.get(self._report_url(session=session))
+        self.assertEqual(response.status_code, 200)
+        money = next(
+            t for t in response.context["page"]["tables"]
+            if t["title"] == "Money flow"
+        )
+        bodies = {b["key"]: b for b in money["bodies"]}
+        expected, actual = bodies["expected"], bodies["actual"]
+
+        # The remaining 100 is still owed — the Pending column carries
+        # it on the Sales row and inside Expected in till.
+        for body in (expected, actual):
+            sales_row = self._sp_row(
+                body, "Sales collected", prefix=True
+            )
+            self.assertIsNotNone(sales_row)
+            self.assertIn("100", sales_row[-3]["label"])
+        exp_till = self._sp_row(expected, "Expected in till")
+        self.assertIn("100", exp_till[-3]["label"])
+
+        # Actual till = opening 1000 + confirmed 1000 → 2000 cash / 2500
+        # total — no phantom refund and no phantom remaining tender.
+        act_till = self._sp_row(actual, "Expected in till")
+        self.assertIn("2,000", act_till[1]["label"])
+        self.assertIn("2,500", act_till[-1]["label"])
 
     def test_foreign_open_session_still_blocks(self):
         self._open_day(self.previous)
@@ -598,7 +674,7 @@ class CashierDayReportScopeTests(TestCase):
             created_by=self.next,
         )
 
-    def _sp_row(self, table, label):
+    def _sp_row(self, table, label, *, prefix=False):
         for row in table["rows"]:
             if isinstance(row, dict):
                 cells = row.get("cells")
@@ -608,7 +684,7 @@ class CashierDayReportScopeTests(TestCase):
                 cells = row
             first = cells[0]
             text = first.get("label") if isinstance(first, dict) else first
-            if text == label:
+            if text == label or (prefix and str(text).startswith(label)):
                 return cells
         return None
 
@@ -650,6 +726,9 @@ class CashierDayReportScopeTests(TestCase):
         )
         now = timezone.now()
         confirmed.last_returned_at = now
+        # Paid receipts only — returns paid counts money that actually
+        # left the till, so the refund source must look confirmed-paid.
+        confirmed.confirmed_payment_at = now
         confirmed.return_payment_events = [
             {
                 "at": now.isoformat(),
@@ -660,7 +739,11 @@ class CashierDayReportScopeTests(TestCase):
             }
         ]
         confirmed.save(
-            update_fields=["last_returned_at", "return_payment_events"]
+            update_fields=[
+                "last_returned_at",
+                "confirmed_payment_at",
+                "return_payment_events",
+            ]
         )
         # Pending receipt — still counted as sold in "all" mode, but its
         # tender is not money at hand until it clears.

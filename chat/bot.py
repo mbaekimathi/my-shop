@@ -1203,12 +1203,22 @@ def _employee_names(ids) -> dict:
 
 
 def _refund_events(shop_ids, start_dt, end_dt) -> list:
-    """(shop_id, at, amount) — till refunds paid inside the window."""
+    """(shop_id, at, amount) — till refunds paid inside the window.
+
+    Only receipts whose payment was confirmed can refund — a pending
+    receipt's return shrinks expected tender, it is not money out.
+    """
     from django.utils.dateparse import parse_datetime
 
     events = []
     for row in (
         ShopReceipt.objects.filter(shop_id__in=shop_ids)
+        .filter(
+            Q(confirmed_payment_at__isnull=False)
+            | Q(settled_from_credit=True)
+            | Q(settled_from_trade=True)
+            | Q(status="confirmed")
+        )
         .filter(return_payment_events__len__gt=0)
         .values("shop_id", "return_payment_events")
     ):
@@ -1254,6 +1264,9 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
     collections), plus customer prepayments and credit payments collected,
     each under its own day-report section. Paid out covers expenses,
     owner drawings, item+shelf supplier payments and till refunds.
+    `pending` / `credit_due` mirror the day report's Pending / Credit
+    columns — still-unconfirmed sale receipts and the outstanding
+    credit-sale balance — both per period and per session row.
 
     ``section_visible`` is an optional ``(section_key) -> bool`` predicate —
     the viewer's day-report section picks (``day_report_section_enabled``).
@@ -1382,13 +1395,34 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
         ).values("shop_id", "occurred_at", "amount")
     )
     refund_rows = _refund_events(shop_ids, start_dt, end_dt)
-    credit = ShopReceipt.objects.filter(
-        shop_id__in=shop_ids,
-        kind=CREDIT_KIND,
-        status__in=COUNTED_STATUSES,
-        created_at__gte=start_dt,
-        created_at__lt=end_dt,
-    ).aggregate(t=Sum("total"), paid=Sum("amount_paid"))
+    # Still-unconfirmed sale receipts — the Pending column's money.
+    pending_rows = list(
+        ShopReceipt.objects.filter(
+            shop_id__in=shop_ids,
+            kind=SALE_KIND,
+            created_at__gte=start_dt,
+            created_at__lt=end_dt,
+        )
+        .filter(
+            Q(status="active")
+            | Q(
+                status="partial_return",
+                confirmed_payment_at__isnull=True,
+                settled_from_credit=False,
+                settled_from_trade=False,
+            )
+        )
+        .values("shop_id", "created_at", "total")
+    )
+    credit_rows = list(
+        ShopReceipt.objects.filter(
+            shop_id__in=shop_ids,
+            kind=CREDIT_KIND,
+            status__in=COUNTED_STATUSES,
+            created_at__gte=start_dt,
+            created_at__lt=end_dt,
+        ).values("shop_id", "created_at", "total", "amount_paid")
+    )
     gift_total = _dec(
         _all_receipts(start, end, kinds=(GIFT_KIND,), receipt_status=status)
         .filter(shop_id__in=shop_ids)
@@ -1401,6 +1435,8 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
             "receipts": 0,
             "prepayments": Decimal("0"),
             "credit_paid": Decimal("0"),
+            "pending": Decimal("0"),
+            "credit_due": Decimal("0"),
             "expenses": Decimal("0"),
             "stock": Decimal("0"),
             "shelf": Decimal("0"),
@@ -1492,6 +1528,19 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
     for sid, when, amount in refund_rows:
         tot["refunds"] += amount
         _add(sid, when, amount, "refunds")
+    pending_total = Decimal("0")
+    for r in pending_rows:
+        amount = _dec(r["total"])
+        pending_total += amount
+        _add(r["shop_id"], r["created_at"], amount, "pending")
+    credit_total = Decimal("0")
+    credit_due_total = Decimal("0")
+    for r in credit_rows:
+        total = _dec(r["total"])
+        due = max(Decimal("0"), total - _dec(r["amount_paid"]))
+        credit_total += total
+        credit_due_total += due
+        _add(r["shop_id"], r["created_at"], due, "credit_due")
 
     names = _employee_names(
         [s.opened_by_id for s, _, _ in windows]
@@ -1526,6 +1575,8 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
                 "cashier": names.get(s.opened_by_id) or "—",
                 "sales": bucket["sales"],
                 "receipts": bucket["receipts"],
+                "pending": bucket["pending"],
+                "credit_due": bucket["credit_due"],
                 "in": _in_total(bucket),
                 "out": _out_total(bucket),
             }
@@ -1543,12 +1594,13 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
                 "cashier": "—",
                 "sales": bucket["sales"],
                 "receipts": bucket["receipts"],
+                "pending": bucket["pending"],
+                "credit_due": bucket["credit_due"],
                 "in": _in_total(bucket),
                 "out": _out_total(bucket),
             }
         )
 
-    credit_total = _dec(credit["t"])
     return {
         "sales": tot["sales"],
         "receipts": tot["receipts"],
@@ -1564,8 +1616,9 @@ def _all_shops_report(start, end, status, section_visible=None) -> dict:
         "drawings": tot["drawings"],
         "refunds": tot["refunds"],
         "paid_out": _out_total(tot),
+        "pending": pending_total,
         "credit": credit_total,
-        "credit_due": max(Decimal("0"), credit_total - _dec(credit["paid"])),
+        "credit_due": credit_due_total,
         "gift": gift_total,
         "rows": rows[:REPORT_ROW_CAP],
         "sessions_total": len(rows),
@@ -1879,7 +1932,9 @@ def reply_for_all(text: str, section_visible=None) -> str:
                 f"Sales: *{money(rep['sales'])}* across "
                 f"{rep['receipts']} receipts",
                 f"Cash {money(rep['cash'])}  |  M-Pesa {money(rep['mpesa'])}"
-                f"  |  Card {money(rep['card'])}  |  Till {money(rep['till'])}",
+                f"  |  Card {money(rep['card'])}  |  Till {money(rep['till'])}"
+                f"  |  Pending {money(rep['pending'])}"
+                f"  |  Credit {money(rep['credit_due'])}",
             ]
         if _sec("day_report_sec_prepayments") and rep["prepayments"]:
             lines.append(
@@ -1911,6 +1966,10 @@ def reply_for_all(text: str, section_visible=None) -> str:
                 row_bits = []
                 if in_on:
                     row_bits.append(f"in {money(r['in'])}")
+                    if money_flow_on and r["pending"]:
+                        row_bits.append(f"pending {money(r['pending'])}")
+                    if money_flow_on and r["credit_due"]:
+                        row_bits.append(f"credit {money(r['credit_due'])}")
                 if out_parts:
                     row_bits.append(f"out {money(r['out'])}")
                 tail = f" — {', '.join(row_bits)}" if row_bits else ""
@@ -2103,6 +2162,8 @@ def card_for_all(text: str, section_visible=None):
                     "mpesa": money(rep["mpesa"]),
                     "card": money(rep["card"]),
                     "till": money(rep["till"]),
+                    "pending": money(rep["pending"]),
+                    "credit_due": money(rep["credit_due"]),
                     "refunds": money(rep["refunds"]),
                 }
             )

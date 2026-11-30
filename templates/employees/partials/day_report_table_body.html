@@ -6,7 +6,7 @@
           {% for col in table.columns %}
           <th
             scope="col"
-            class="{% if forloop.first %}dr-th--lead{% endif %}{% if col.money or col.total %} is-num{% endif %}{% if col.total %} is-total{% endif %}"
+            class="{% if forloop.first %}dr-th--lead{% endif %}{% if col.money or col.total %} is-num{% endif %}{% if col.total %} is-total{% endif %}{% if col.owed %} is-owed{% endif %}"
             {% if col.title %}title="{{ col.title }}"{% endif %}
           >{% if col.label %}{{ col.label }}{% else %}{{ col }}{% endif %}</th>
           {% endfor %}
@@ -24,7 +24,7 @@
           {% for pair in entry.zipped %}
           {% with cell=pair.0 col=pair.1 %}
           <td
-            class="{% if forloop.first %}dr-cell--lead{% endif %}{% if col.money or col.total or cell.kind == "money" or cell.kind == "pct" %} is-num{% endif %}{% if col.total %} is-total{% endif %}"
+            class="{% if forloop.first %}dr-cell--lead{% endif %}{% if col.money or col.total or cell.kind == "money" or cell.kind == "pct" %} is-num{% endif %}{% if col.total %} is-total{% endif %}{% if col.owed %} is-owed{% endif %}"
             data-label="{% if col.label %}{{ col.label }}{% else %}{{ col }}{% endif %}"
           >
             {% if cell.href %}

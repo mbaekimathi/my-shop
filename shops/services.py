@@ -8168,6 +8168,24 @@ TILL_MONEY_STATUSES = frozenset(
 )
 
 
+def _receipt_paid_q():
+    """Receipts whose tender was actually collected.
+
+    A partial return on a still-pending receipt flips it to PARTIAL_RETURN
+    without any money changing hands, so status alone is not enough — the
+    receipt needs a payment marker (confirmed_payment_at, or a settled
+    credit/trade origin). Confirmed receipts count outright.
+    """
+    from django.db.models import Q
+
+    return (
+        Q(status=ShopReceiptStatus.CONFIRMED)
+        | Q(confirmed_payment_at__isnull=False)
+        | Q(settled_from_credit=True)
+        | Q(settled_from_trade=True)
+    )
+
+
 def _collect_return_payment_events(
     *, shop_id, start, end, counted_statuses=None
 ) -> list:
@@ -8185,6 +8203,10 @@ def _collect_return_payment_events_for_shops(
 
     Same result as calling _collect_return_payment_events per shop, but a
     single receipt scan — analytics pages iterate every active shop.
+
+    Only receipts whose payment was confirmed can refund: a pending
+    receipt's return shrinks expected tender, it is not money out — so
+    events recorded on never-paid receipts are skipped here too.
     """
     from .models import ShopReceipt
 
@@ -8195,7 +8217,7 @@ def _collect_return_payment_events_for_shops(
         shop_id__in=shop_ids,
         kind=ShopReceiptKind.SALE,
         last_returned_at__gte=start,
-    )
+    ).filter(_receipt_paid_q())
     if counted_statuses is not None:
         qs = qs.filter(status__in=counted_statuses)
     rows = qs.exclude(return_payment_events=[]).values(
@@ -8871,7 +8893,12 @@ def list_shop_day_sessions(shop: Shop, *, limit: int = 30, opened_by=None):
             status__in=TILL_MONEY_STATUSES,
             created_at__gte=min_opened,
             created_at__lt=max_closed,
-        ).values(
+        )
+        # A still-pending receipt that was partially returned sits in
+        # TILL_MONEY_STATUSES without ever collecting — it joins the till
+        # where it clears like any other pending receipt.
+        .filter(_receipt_paid_q())
+        .values(
             "created_at",
             "confirmed_payment_at",
             "cash_amount",
@@ -9023,7 +9050,7 @@ def day_session_balance_summary(
         status__in=TILL_MONEY_STATUSES,
         created_at__gte=window_start,
         created_at__lt=closed,
-    )
+    ).filter(_receipt_paid_q())
     sales = list(
         sales_qs.values(
             "created_at",
@@ -9433,7 +9460,16 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 f"{user.first_name or ''} {user.last_name or ''}".strip()
                 or user.username
             )
-        if receipt.status == ShopReceiptStatus.ACTIVE:
+        # A pending receipt keeps its "not yet collected" treatment after a
+        # partial return — PARTIAL_RETURN alone is no proof of payment; the
+        # receipt needs confirmed_payment_at or a settled credit/trade origin.
+        receipt_is_pending = receipt.status == ShopReceiptStatus.ACTIVE or (
+            receipt.status == ShopReceiptStatus.PARTIAL_RETURN
+            and receipt.confirmed_payment_at is None
+            and not receipt.settled_from_credit
+            and not receipt.settled_from_trade
+        )
+        if receipt_is_pending:
             # Pending (unconfirmed) receipts — never money in the till, so
             # they all add to expected sales. `counted` only notes the ones
             # the status pick also lists inside sales_count/items sold.
@@ -9481,14 +9517,14 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 agg["amount"] += amount
                 seller_agg["qty"] += qty
                 seller_agg["amount"] += amount
-        elif receipt.status == ShopReceiptStatus.ACTIVE:
+        elif receipt_is_pending:
             # Pending receipts excluded by the status pick still add their
             # value to expected sales — keep their goods cost in step.
             for line in receipt.lines.all():
                 qty = _qty(line.quantity) - _qty(line.returned_quantity)
                 if qty > 0:
                     issued_cogs += qty * Decimal(line.unit_cost or 0)
-        if receipt.status in flagged_statuses:
+        if receipt_is_pending or receipt.status in flagged_statuses:
             lines = list(receipt.lines.all())
             labels = [
                 f"{(line.item_name or '').strip() or 'Item'}"
@@ -10787,17 +10823,19 @@ def build_shop_day_report_pdf(
     channel_cols = day_report_channel_columns(
         summary=summary, channels=channels
     )
-    ncol = len(channel_cols) + 2
-    col_widths = [doc.width * 0.34] + [
-        doc.width * 0.66 / (ncol - 1)
+    ncol = len(channel_cols) + 4
+    col_widths = [doc.width * 0.28] + [
+        doc.width * 0.72 / (ncol - 1)
     ] * (ncol - 1)
 
     head = [Paragraph("Money flow", head_cell)]
     for _key, label in channel_cols:
         head.append(Paragraph(_esc(label), head_cell_right))
+    head.append(Paragraph("Pending", head_cell_right))
+    head.append(Paragraph("Credit", head_cell_right))
     head.append(Paragraph("Total", head_cell_right))
 
-    def _money_row(label, cash_v, mpesa_v, card_v, till_v, total_v, *, strong=False, minus=False, color=None):
+    def _money_row(label, cash_v, mpesa_v, card_v, till_v, total_v, *, pending_v=None, credit_v=None, strong=False, minus=False, color=None):
         style_r = cell_strong_right if strong else cell_right
         style_l = cell_strong if strong else cell
         values = {"cash": cash_v, "mpesa": mpesa_v, "card": card_v, "till": till_v}
@@ -10813,7 +10851,19 @@ def build_shop_day_report_pdf(
         row = [Paragraph(_ink(_esc(label)), style_l)]
         for key, _lbl in channel_cols:
             row.append(Paragraph(_cell(values.get(key)), style_r))
-        row.append(Paragraph(_cell(total_v), style_r))
+        row.append(Paragraph(_cell(pending_v), style_r))
+        row.append(Paragraph(_cell(credit_v), style_r))
+        # Total sums the whole row — channels plus the pending / credit
+        # (out-of-till) cells when a row carries them.
+        if pending_v is None and credit_v is None:
+            row_total = total_v
+        else:
+            row_total = (
+                Decimal(total_v or 0)
+                + Decimal(pending_v or 0)
+                + Decimal(credit_v or 0)
+            )
+        row.append(Paragraph(_cell(row_total), style_r))
         return row
 
     refunds_total = (
@@ -10848,6 +10898,12 @@ def build_shop_day_report_pdf(
     sec_stock = _sec("day_report_sec_item_stock") or _sec(
         "day_report_sec_shelf_stock"
     )
+    # Pending-receipt value still to collect and credit-sale balance
+    # still owed — the Sales row itemizes them in their own columns.
+    pending_sales_total = Decimal(
+        (details.get("pending_sales") or {}).get("total") or 0
+    )
+    credit_due_total = (details.get("credit_sales") or {}).get("due")
     rows = [
         _money_row(
             "Opening float",
@@ -10864,6 +10920,8 @@ def build_shop_day_report_pdf(
             summary.get("card_sales"),
             summary.get("till_sales"),
             summary.get("sales_total"),
+            pending_v=pending_sales_total,
+            credit_v=credit_due_total,
         ),
         *(
             [
@@ -15330,6 +15388,7 @@ def return_shop_receipt_items(
 
     # Preserve the original tax rate stored on the receipt.
     tax_percent = Decimal(receipt.tax_percent or 0)
+    prior_status = receipt.status
     prior_cash = Decimal(receipt.cash_amount or 0)
     prior_mpesa = Decimal(receipt.mpesa_amount or 0)
     prior_card = Decimal(getattr(receipt, "card_amount", None) or 0)
@@ -15395,14 +15454,32 @@ def return_shop_receipt_items(
         "last_returned_at",
         "last_returned_by",
     ]
-    if receipt.kind == ShopReceiptKind.SALE and _append_return_payment_event(
-        receipt,
-        at=now,
-        cash=prior_cash - Decimal(cash_amount or 0),
-        mpesa=prior_mpesa - Decimal(mpesa_amount or 0),
-        card=prior_card - Decimal(card_amount or 0),
-        till=prior_till - Decimal(till_amount or 0),
-        by_id=authorising.pk if authorising else None,
+    # A till refund is money out — only a receipt whose payment had already
+    # been confirmed can refund. A still-pending receipt was never collected,
+    # so its return only shrinks expected tender; nothing leaves the till.
+    # Partially returned receipts sit on both sides of that line (a pending
+    # receipt flips to PARTIAL_RETURN on return) — they count as paid only
+    # with a payment marker: confirmed_payment_at, or a settled credit/trade.
+    receipt_was_paid = prior_status == ShopReceiptStatus.CONFIRMED or (
+        prior_status == ShopReceiptStatus.PARTIAL_RETURN
+        and (
+            receipt.confirmed_payment_at is not None
+            or receipt.settled_from_credit
+            or receipt.settled_from_trade
+        )
+    )
+    if (
+        receipt.kind == ShopReceiptKind.SALE
+        and receipt_was_paid
+        and _append_return_payment_event(
+            receipt,
+            at=now,
+            cash=prior_cash - Decimal(cash_amount or 0),
+            mpesa=prior_mpesa - Decimal(mpesa_amount or 0),
+            card=prior_card - Decimal(card_amount or 0),
+            till=prior_till - Decimal(till_amount or 0),
+            by_id=authorising.pk if authorising else None,
+        )
     ):
         return_update_fields.append("return_payment_events")
     paid = Decimal(receipt.amount_paid or 0)

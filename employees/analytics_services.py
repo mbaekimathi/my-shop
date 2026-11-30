@@ -9898,7 +9898,7 @@ def _day_balance_data(filters) -> dict:
         # Settled credits/trades land via collection/settlement events on the
         # paid day, not the receipt's print day. Till money counts confirmed
         # receipts only — a pending receipt's tender is not money at hand.
-        from shops.services import TILL_MONEY_STATUSES
+        from shops.services import TILL_MONEY_STATUSES, _receipt_paid_q
 
         day_sales_qs = ShopReceipt.objects.filter(
             shop_id__in=shop_ids,
@@ -9908,7 +9908,7 @@ def _day_balance_data(filters) -> dict:
             status__in=TILL_MONEY_STATUSES,
             created_at__gte=min_opened,
             created_at__lt=max_closed,
-        )
+        ).filter(_receipt_paid_q())
         day_sales_qs = _apply_analytics_receipt_status(
             day_sales_qs, filters.get("receipt_status")
         )
@@ -12399,11 +12399,33 @@ def build_day_session_report_page(
             "till": summary.get(f"{prefix}_till"),
         }
 
-    def _flow_row(label, by_channel, total, *, minus=False, row_class="", total_row=False):
+    def _flow_row(
+        label,
+        by_channel,
+        total,
+        *,
+        pending=None,
+        credit=None,
+        minus=False,
+        row_class="",
+        total_row=False,
+    ):
         cells = [label]
         for key, _label in channel_cols:
             cells.append(_money_cell(by_channel.get(key), minus=minus))
-        cells.append(_money_cell(total, minus=minus))
+        cells.append(_money_cell(pending, minus=minus))
+        cells.append(_money_cell(credit, minus=minus))
+        # Total sums the whole row — channels plus any pending / credit
+        # cells (out-of-till money shown in its own columns).
+        if pending is None and credit is None:
+            row_total = total
+        else:
+            row_total = (
+                Decimal(total or 0)
+                + Decimal(pending or 0)
+                + Decimal(credit or 0)
+            )
+        cells.append(_money_cell(row_total, minus=minus))
         classes = ["ax-flow-row"]
         if minus:
             classes.append("ax-flow-row--out")
@@ -12417,6 +12439,24 @@ def build_day_session_report_page(
     flow_columns = [{"label": "Flow"}]
     flow_columns += [
         {"label": label, "money": True} for _key, label in channel_cols
+    ]
+    flow_columns += [
+        {
+            "label": "Pending",
+            "money": True,
+            # `owed` fences the out-of-till columns off from the till
+            # channels with a hairline (see .is-owed in day-report.css).
+            "owed": True,
+            "title": (
+                "Pending receipts — printed but still awaiting "
+                "payment; not till money yet"
+            ),
+        },
+        {
+            "label": "Credit",
+            "money": True,
+            "title": "Credit sales — balance still owed; not till money",
+        },
     ]
     flow_columns.append({"label": "Total", "money": True, "total": True})
     # Cross-session pending clears: each money-flow row names the cashier
@@ -12453,20 +12493,21 @@ def build_day_session_report_page(
         profile, "day_report_sec_drawings"
     )
     sec_stock = item_stock_sec or shelf_stock_sec
-    sec_flagged = day_report_section_enabled(
-        profile, "day_report_sec_flagged"
-    )
     pending = details.get("pending_sales") or {}
-    pending_count = int(pending.get("count") or 0)
+    pending_total = Decimal(pending.get("total") or 0)
+    credit_due_total = sales_profit["credit_due"]
     expenses_unpaid = sales_profit["expenses_unpaid"]
     stock_unpaid = sales_profit["stock_unpaid"]
 
     def _flow_rows(*, expected: bool):
         # Expected adds what is still owed to the till (pending sales'
-        # tender) and what is still owed out of it (unpaid expenses and
-        # stock) — the "if everything settles" projection. Actual is the
-        # realized flow: money at hand only, ending at the counted
-        # closing and variance once the day is closed.
+        # tender, carried in the Pending column) and what is still owed
+        # out of it (unpaid expenses and stock) — the "if everything
+        # settles" projection. Actual is the realized flow: money at
+        # hand only, ending at the counted closing and variance once
+        # the day is closed. The Sales row always itemizes the day's
+        # still-owed amounts: pending-receipt value and credit-sale
+        # balance sit in their own columns and count in its Total.
         rows = [
             _flow_row(
                 "Opening float",
@@ -12483,29 +12524,11 @@ def build_day_session_report_page(
                     "till": summary.get("till_sales"),
                 },
                 summary.get("sales_total"),
+                pending=pending_total,
+                credit=credit_due_total,
                 row_class="ax-flow-row--in",
             ),
         ]
-        if expected and sec_flagged and pending_count:
-            pending_tender_total = (
-                Decimal(pending.get("cash") or 0)
-                + Decimal(pending.get("mpesa") or 0)
-                + Decimal(pending.get("card") or 0)
-                + Decimal(pending.get("till") or 0)
-            )
-            rows.append(
-                _flow_row(
-                    f"Pending sales awaiting payment ({pending_count})",
-                    {
-                        "cash": pending.get("cash"),
-                        "mpesa": pending.get("mpesa"),
-                        "card": pending.get("card"),
-                        "till": pending.get("till"),
-                    },
-                    pending_tender_total,
-                    row_class="ax-flow-row--in",
-                )
-            )
         if sec_credit:
             rows.append(
                 _flow_row(
@@ -12646,7 +12669,9 @@ def build_day_session_report_page(
             )
         # The Expected tab's total always carries every expected
         # component — a hidden section row still counts, same rule as
-        # the paid rows in the actual flow.
+        # the paid rows in the actual flow. Pending tender no longer
+        # pads the channel cells: it sits in the Pending column and
+        # counts through the row's Total.
         expected_values = _channel_values("expected")
         expected_total = summary.get("expected_total")
         if expected:
@@ -12656,11 +12681,6 @@ def build_day_session_report_page(
                 "card": _zero(),
                 "till": _zero(),
             }
-            if pending_count:
-                delta["cash"] += Decimal(pending.get("cash") or 0)
-                delta["mpesa"] += Decimal(pending.get("mpesa") or 0)
-                delta["card"] += Decimal(pending.get("card") or 0)
-                delta["till"] += Decimal(pending.get("till") or 0)
             delta["cash"] -= expenses_unpaid + stock_unpaid
             expected_values = {
                 key: (
@@ -12676,6 +12696,7 @@ def build_day_session_report_page(
                 "Expected in till",
                 expected_values,
                 expected_total,
+                pending=pending_total if expected else None,
                 row_class="ax-flow-row--expected",
                 total_row=True,
             )
@@ -12724,6 +12745,8 @@ def build_day_session_report_page(
                         tone=_variance_tone(channel_variance),
                     )
                 )
+            variance_cells.append(_money_cell(None))
+            variance_cells.append(_money_cell(None))
             variance_cells.append(
                 _money_cell(
                     total_variance, tone=_variance_tone(total_variance)
@@ -12787,15 +12810,19 @@ def build_day_session_report_page(
         "Expected in till = opening + sales + credit and trade collections "
         "+ prepayments + pending cleared here − returns − expenses − "
         "stock bought − drawings − trade-in payouts − pending cleared in "
-        "later sessions. A pending receipt keeps its sale on the session "
+        "later sessions. The Pending column is pending-receipt money "
+        "still to collect and the Credit column is credit-sale balance "
+        "still owed — neither is till money, but each row's Total "
+        "includes them. A pending receipt keeps its sale on the session "
         "that printed it — the money counts in the session that collects "
         "it. Variance = counted − expected."
     )
     money_footnote_expected = (
         "Expected shows what the day should settle to: the same till "
-        "flows plus pending sales still awaiting payment (money on its "
-        "way in) and unpaid expenses and stock (money still to go out). "
-        "Credit and gift value never enters the till."
+        "flows plus the Pending column's awaiting-payment sales "
+        "(counted in Expected in till) and unpaid expenses and stock "
+        "(money still to go out). Credit value never enters the till — "
+        "the Credit column is money still owed outside it."
     )
     flow_table = _table(
         "Money flow",
