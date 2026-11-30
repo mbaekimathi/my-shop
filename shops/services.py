@@ -9944,6 +9944,114 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
             }
         )
 
+    # Receivables ledger for the money-flow Pending / Credit columns.
+    # Opening = what the session started still owed — pending receipts
+    # printed before the window and unpaid at its start (either still
+    # unpaid now, or paid at/after it), plus the unsettled balance of
+    # credit slips printed before it. Closing = what is still owed now
+    # on documents printed before the window closed. Collections inside
+    # the window are the money-flow rows that shrink the balances.
+    from django.db.models import Q, Sum
+
+    win_start = window["created_at__gte"]
+    win_end = window["created_at__lt"]
+    pending_unpaid_q = Q(status=ShopReceiptStatus.ACTIVE) | (
+        Q(status=ShopReceiptStatus.PARTIAL_RETURN)
+        & Q(confirmed_payment_at__isnull=True)
+        & Q(settled_from_credit=False)
+        & Q(settled_from_trade=False)
+    )
+    pending_base = ShopReceipt.objects.filter(
+        kind=ShopReceiptKind.SALE, shop_id=session.shop_id
+    )
+    opening_pending = (
+        pending_base.filter(created_at__lt=win_start)
+        .filter(
+            pending_unpaid_q | Q(confirmed_payment_at__gte=win_start)
+        )
+        .aggregate(t=Sum("total"))["t"]
+        or Decimal("0.00")
+    )
+    closing_pending = (
+        pending_base.filter(created_at__lt=win_end)
+        .filter(pending_unpaid_q)
+        .aggregate(t=Sum("total"))["t"]
+        or Decimal("0.00")
+    )
+
+    # A credit slip's live due is total − paid; slips created by
+    # settling a sale on credit (settled_from_credit) carry due too.
+    credit_doc_q = Q(kind=ShopReceiptKind.CREDIT) | Q(
+        kind=ShopReceiptKind.SALE, settled_from_credit=True
+    )
+
+    def _credit_due(before):
+        agg = (
+            ShopReceipt.objects.filter(credit_doc_q)
+            .filter(
+                shop_id=session.shop_id,
+                status__in=counted,
+                created_at__lt=before,
+            )
+            .aggregate(t=Sum("total"), p=Sum("amount_paid"))
+        )
+        due = (agg["t"] or Decimal("0.00")) - (agg["p"] or Decimal("0.00"))
+        return max(Decimal("0.00"), due)
+
+    # Payments at/after the window start on credit debt printed before
+    # it — this session's collections plus whatever later sessions
+    # settled — get added back to today's due so the opening balance is
+    # what the session actually opened still owed.
+    from .models import (
+        ClientCreditAccountEvent,
+        ClientCreditAccountEventKind,
+    )
+
+    old_credit_paid = (
+        ClientCreditAccountEvent.objects.filter(
+            Q(receipt__isnull=True)
+            | Q(receipt__created_at__lt=win_start),
+            shop_id=session.shop_id,
+            kind__in=(
+                ClientCreditAccountEventKind.PAYMENT_CASH,
+                ClientCreditAccountEventKind.PAYMENT_MPESA,
+                ClientCreditAccountEventKind.PAYMENT_CARD,
+                ClientCreditAccountEventKind.PAYMENT_TILL,
+            ),
+            occurred_at__gte=win_start,
+        ).aggregate(t=Sum("amount"))["t"]
+        or Decimal("0.00")
+    )
+    # Client-less credits carry no account events — their running paid
+    # total attributes to the session holding the latest payment stamp.
+    old_credit_paid += (
+        ShopReceipt.objects.filter(credit_doc_q)
+        .filter(
+            shop_id=session.shop_id,
+            client__isnull=True,
+            amount_paid__gt=0,
+            created_at__lt=win_start,
+            confirmed_payment_at__gte=win_start,
+        )
+        .aggregate(p=Sum("amount_paid"))["p"]
+        or Decimal("0.00")
+    )
+    opening_credit = _credit_due(win_start) + _money_or_zero(
+        old_credit_paid
+    )
+    closing_credit = _credit_due(win_end)
+    # This session's collections on debt printed before the window —
+    # the money-flow row's relief on the Credit balance. Collections on
+    # slips printed today already net inside the day's due figure.
+    credit_collected_old = sum(
+        (
+            row["amount"]
+            for row in credit_payment_rows
+            if row["printed_at"] is None or row["printed_at"] < win_start
+        ),
+        Decimal("0.00"),
+    )
+
     items_sold = sorted(
         (
             {"item": name, "qty": agg["qty"], "amount": agg["amount"]}
@@ -9997,6 +10105,13 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
         "credit_gift_receipts": credit_gift_receipts,
         "credit_sales": _kind_totals(ShopReceiptKind.CREDIT),
         "credit_payments": credit_payments,
+        "receivables": {
+            "opening_pending": opening_pending,
+            "closing_pending": closing_pending,
+            "opening_credit": opening_credit,
+            "closing_credit": closing_credit,
+            "credit_collected_old": credit_collected_old,
+        },
         "cleared_pending": cleared_pending_rows,
         "cleared_elsewhere": cleared_elsewhere_rows,
         "trade_payments": trade_payment_rows,
@@ -10848,13 +10963,24 @@ def build_shop_day_report_pdf(
                 return _ink(f"−{_fmt(value)}")
             return _ink(_fmt(value))
 
+        def _owed_cell(value):
+            # A negative cell is receivable relief — money collected for
+            # earlier sessions — rendered with the out-row minus.
+            if value is None:
+                return _ink(_fmt(None))
+            amount = Decimal(value)
+            text = _fmt(-amount if amount < 0 else amount)
+            if (minus or amount < 0) and amount != 0:
+                text = f"−{text}"
+            return _ink(text)
+
         row = [Paragraph(_ink(_esc(label)), style_l)]
         for key, _lbl in channel_cols:
             row.append(Paragraph(_cell(values.get(key)), style_r))
-        row.append(Paragraph(_cell(pending_v), style_r))
-        row.append(Paragraph(_cell(credit_v), style_r))
+        row.append(Paragraph(_owed_cell(pending_v), style_r))
+        row.append(Paragraph(_owed_cell(credit_v), style_r))
         # Total sums the whole row — channels plus the pending / credit
-        # (out-of-till) cells when a row carries them.
+        # cells (signed: a relief cell subtracts again).
         if pending_v is None and credit_v is None:
             row_total = total_v
         else:
@@ -10899,11 +11025,23 @@ def build_shop_day_report_pdf(
         "day_report_sec_shelf_stock"
     )
     # Pending-receipt value still to collect and credit-sale balance
-    # still owed — the Sales row itemizes them in their own columns.
+    # still owed — the Sales row itemizes the day's new ones. The
+    # columns run as a receivables ledger: the Opening float row carries
+    # the balances inherited at start, the collection rows subtract what
+    # this session gathered for earlier days, and the check rows show
+    # what is still owed now.
     pending_sales_total = Decimal(
         (details.get("pending_sales") or {}).get("total") or 0
     )
     credit_due_total = (details.get("credit_sales") or {}).get("due")
+    receivables = details.get("receivables") or {}
+    opening_pending = receivables.get("opening_pending")
+    opening_credit = receivables.get("opening_credit")
+    closing_pending = receivables.get("closing_pending")
+    closing_credit = receivables.get("closing_credit")
+    credit_collected_old = Decimal(
+        receivables.get("credit_collected_old") or 0
+    )
     rows = [
         _money_row(
             "Opening float",
@@ -10912,6 +11050,8 @@ def build_shop_day_report_pdf(
             summary.get("opening_card"),
             summary.get("opening_till"),
             summary.get("opening_total"),
+            pending_v=opening_pending,
+            credit_v=opening_credit,
         ),
         _money_row(
             f"Sales collected ({summary.get('sales_count') or 0} receipts)",
@@ -10933,6 +11073,10 @@ def build_shop_day_report_pdf(
                     summary.get("credit_collected_card"),
                     summary.get("credit_collected_till"),
                     summary.get("credit_collected_total"),
+                    # Paybacks relieve the Credit balance — only the
+                    # part collected for slips printed before this
+                    # session.
+                    credit_v=-credit_collected_old,
                 )
             ]
             if sec_credit
@@ -10983,6 +11127,11 @@ def build_shop_day_report_pdf(
                     summary.get("cleared_pending_card"),
                     summary.get("cleared_pending_till"),
                     summary.get("cleared_pending_total"),
+                    # These receipts were still owed at open — the
+                    # collection relieves the Pending balance.
+                    pending_v=-Decimal(
+                        summary.get("cleared_pending_total") or 0
+                    ),
                 )
             ]
             if sec_cleared and summary.get("cleared_pending_count")
@@ -11065,6 +11214,8 @@ def build_shop_day_report_pdf(
             summary.get("expected_card"),
             summary.get("expected_till"),
             summary.get("expected_total"),
+            pending_v=closing_pending,
+            credit_v=closing_credit,
             strong=True,
         ),
     ]
@@ -11110,6 +11261,8 @@ def build_shop_day_report_pdf(
                 summary.get("closing_card"),
                 summary.get("closing_till"),
                 summary.get("closing_total"),
+                pending_v=closing_pending,
+                credit_v=closing_credit,
                 strong=True,
             )
         )

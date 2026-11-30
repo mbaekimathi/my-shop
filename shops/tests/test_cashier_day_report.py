@@ -471,9 +471,9 @@ class CashierDayReportScopeTests(TestCase):
         self.assertContains(response, 'data-ax-card-panel="actual"')
 
         # Pending tender sits in the Pending column — on the Sales row
-        # (both tabs) and inside Expected in till (Expected tab only);
-        # there is no dedicated pending row any more. cells = label +
-        # channels + Pending + Credit + Total, so Pending is [-3].
+        # (both tabs); there is no dedicated pending row any more.
+        # cells = label + channels + Pending + Credit + Total, so
+        # Pending is [-3].
         for body in (expected, actual):
             sales_row = self._sp_row(
                 body, "Sales collected", prefix=True
@@ -491,17 +491,19 @@ class CashierDayReportScopeTests(TestCase):
 
         # Till totals: actual = 1000 open + 1000 confirmed (cash) →
         # 2000 cash / 2500 total; expected cash drops the 70 unpaid
-        # expense and carries the 200 in the Pending column — the row
-        # Total still lands on 2630.
+        # expense → 1,930 / 2,430. Expected in till's Pending / Credit
+        # cells carry the receivables still owed — the ledger's closing
+        # balance — so both tabs' row Totals add them: 2,630 expected,
+        # 2,700 actual.
         exp_till = self._sp_row(expected, "Expected in till")
         act_till = self._sp_row(actual, "Expected in till")
         self.assertIn("1,930", exp_till[1]["label"])
         self.assertIn("200", exp_till[-3]["label"])
-        self.assertEqual("—", exp_till[-2]["label"])
+        self.assertIn("0.00", exp_till[-2]["label"])
         self.assertIn("2,630", exp_till[-1]["label"])
         self.assertIn("2,000", act_till[1]["label"])
-        self.assertEqual("—", act_till[-3]["label"])
-        self.assertIn("2,500", act_till[-1]["label"])
+        self.assertIn("200", act_till[-3]["label"])
+        self.assertIn("2,700", act_till[-1]["label"])
 
         # The print sheet expands the tabs into labelled sections.
         sheet_titles = [
@@ -557,7 +559,8 @@ class CashierDayReportScopeTests(TestCase):
         expected, actual = bodies["expected"], bodies["actual"]
 
         # The remaining 100 is still owed — the Pending column carries
-        # it on the Sales row and inside Expected in till.
+        # it on the Sales row and inside Expected in till (the
+        # receivables closing balance).
         for body in (expected, actual):
             sales_row = self._sp_row(
                 body, "Sales collected", prefix=True
@@ -568,10 +571,127 @@ class CashierDayReportScopeTests(TestCase):
         self.assertIn("100", exp_till[-3]["label"])
 
         # Actual till = opening 1000 + confirmed 1000 → 2000 cash / 2500
-        # total — no phantom refund and no phantom remaining tender.
+        # total — no phantom refund; the row's Total adds the 100 still
+        # owed in the Pending column → 2,600.
         act_till = self._sp_row(actual, "Expected in till")
         self.assertIn("2,000", act_till[1]["label"])
-        self.assertIn("2,500", act_till[-1]["label"])
+        self.assertIn("100", act_till[-3]["label"])
+        self.assertIn("2,600", act_till[-1]["label"])
+
+    def test_money_flow_pending_credit_ledger(self):
+        """Pending/Credit columns open on the receivables inherited from
+        earlier days, shrink on this session's collections for them, and
+        close on what is still owed now."""
+        from shops.models import (
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptStatus,
+        )
+
+        # Before the day opens: a pending receipt, an unpaid credit
+        # slip, and an unpaid credit slip this session will settle.
+        old_pending = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="SALE-PEND-OLD",
+            kind=ShopReceiptKind.SALE,
+            status=ShopReceiptStatus.ACTIVE,
+            total=Decimal("250.00"),
+            amount_paid=Decimal("0.00"),
+            cash_amount=Decimal("250.00"),
+            created_by=self.next,
+        )
+        ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="CR-OLD-OPEN",
+            kind=ShopReceiptKind.CREDIT,
+            status=ShopReceiptStatus.ACTIVE,
+            total=Decimal("400.00"),
+            amount_paid=Decimal("0.00"),
+            created_by=self.next,
+        )
+        paid_old = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="CR-OLD-PAID",
+            kind=ShopReceiptKind.CREDIT,
+            status=ShopReceiptStatus.CONFIRMED,
+            total=Decimal("300.00"),
+            amount_paid=Decimal("300.00"),
+            cash_amount=Decimal("300.00"),
+            created_by=self.next,
+        )
+
+        session = self._open_day(self.next)
+        # Both older documents get collected inside this session's
+        # window — the pending receipt confirms, the client-less credit
+        # slip stamps its payment.
+        old_pending.status = ShopReceiptStatus.CONFIRMED
+        old_pending.confirmed_payment_at = timezone.now()
+        old_pending.save(
+            update_fields=["status", "confirmed_payment_at"]
+        )
+        paid_old.confirmed_payment_at = timezone.now()
+        paid_old.save(update_fields=["confirmed_payment_at"])
+
+        # The day's own new receivables: a pending receipt and an
+        # unpaid credit slip.
+        self._sale("SALE-PEND-L1", status=ShopReceiptStatus.ACTIVE,
+                   cash="150", total="150")
+        ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="CR-TODAY",
+            kind=ShopReceiptKind.CREDIT,
+            status=ShopReceiptStatus.ACTIVE,
+            total=Decimal("200.00"),
+            amount_paid=Decimal("0.00"),
+            created_by=self.next,
+        )
+
+        client = self._login(self.next)
+        response = client.get(self._report_url(session=session))
+        self.assertEqual(response.status_code, 200)
+        money = next(
+            t for t in response.context["page"]["tables"]
+            if t["title"] == "Money flow"
+        )
+        actual = next(
+            b for b in money["bodies"] if b["key"] == "actual"
+        )
+
+        # cells = label + channels + Pending(-3) + Credit(-2) + Total(-1).
+        opening = self._sp_row(actual, "Opening float")
+        # Inherited: 250 pending + (400 due + 300 the slip was owed when
+        # the session opened — this session collected it) = 700 credit.
+        self.assertIn("250.00", opening[-3]["label"])
+        self.assertIn("700.00", opening[-2]["label"])
+
+        sales = self._sp_row(actual, "Sales collected", prefix=True)
+        self.assertIn("150.00", sales[-3]["label"])
+        self.assertIn("200.00", sales[-2]["label"])
+
+        # Collections for earlier days relieve the balances — a minus
+        # cell beside the till money that came in.
+        cleared = self._sp_row(
+            actual, "Pending cleared here", prefix=True
+        )
+        self.assertIsNotNone(cleared)
+        self.assertIn("−", cleared[-3]["label"])
+        self.assertIn("250.00", cleared[-3]["label"])
+        self.assertIn("250.00", cleared[1]["label"])
+        # Till in 250, receivable −250 → the row's Total nets to 0.
+        self.assertIn("0.00", cleared[-1]["label"])
+
+        collected = self._sp_row(
+            actual, "Credit payments collected", prefix=True
+        )
+        self.assertIsNotNone(collected)
+        self.assertIn("−", collected[-2]["label"])
+        self.assertIn("300.00", collected[-2]["label"])
+
+        # Closing balances: only today's still-open receivables remain —
+        # pending 150; credit 400 unpaid slip + 200 today's = 600.
+        till = self._sp_row(actual, "Expected in till")
+        self.assertIn("150.00", till[-3]["label"])
+        self.assertIn("600.00", till[-2]["label"])
 
     def test_foreign_open_session_still_blocks(self):
         self._open_day(self.previous)
