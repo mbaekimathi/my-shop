@@ -577,13 +577,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   applies column drops/row filters to all bodies. After the channel
   columns the table carries **Pending** and **Credit** money columns
   (`_flow_row`'s `pending=`/`credit=` kwargs; a row's Total sums
-  channels + pending + credit): the Sales row itemizes the day's
-  still-owed amounts — `details["pending_sales"]["total"]` under
-  Pending (pending receipts are never till money) and
-  `sales_profit["credit_due"]` under Credit (credit-sale balance still
-  owed) — and the Expected tab's "Expected in till" puts the pending
-  total in its Pending cell (the tender split stays out of the
-  channels; same "settles to" number as before). The **Expected** body
+  channels + pending + credit, and a negative cell renders with the
+  out-row minus). The pair run as a **receivables ledger** fed by
+  `details["receivables"]` (`day_session_report_details`): Opening
+  float carries `opening_pending`/`opening_credit` — receipts printed
+  before the window and unpaid at its start, plus the still-unsettled
+  balance of older credit slips with paybacks at/after the window
+  start added back; the Sales row itemizes the day's new owed amounts
+  — `details["pending_sales"]["total"]` under Pending (pending
+  receipts are never till money) and `sales_profit["credit_due"]`
+  under Credit; "Pending cleared here" subtracts the collected total
+  from Pending and "Credit payments collected" subtracts
+  `credit_collected_old` (only the part gathered for slips printed
+  before the session — paybacks on the day's own slips already net
+  inside the Sales due); and the check rows ("Expected in till" on
+  both tabs, "Counted closing" when closed) carry
+  `closing_pending`/`closing_credit` — what is still owed now on
+  documents printed before the window closed. Receipts or slips
+  settled by later sessions drop out between the two balances (the
+  footnote says so). The **Expected** body
   adds unrealized outflows on top of the realized flow —
   "Unpaid expenses"/"Unpaid stock bought"
   (`sales_profit["expenses_unpaid"]`/`["stock_unpaid"]`, gated by
@@ -924,9 +936,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   the dashboard Sell modal's document types, payment channels, and price
   editing in place of the company/shop POS toggles (see "Sell" action below).
 - The "Day report" group is a **per-employee** one-of pick of which receipt
-  statuses count as sales in the day accounting report — `all` (pending +
-  confirmed + partially returned, the default), `pending`, or `confirmed`
-  (confirmed + partially returned). Stored as `sidebar_prefs
+  statuses count as sales in the day accounting report — `confirmed`
+  (confirmed + partially returned, the default), `pending`, or `all`
+  (pending + confirmed + partially returned). A pending receipt is an
+  expected sale, never a counted sale — `confirmed` is the built-in default
+  (`cashier_default_day_report_status` falls back to it when no company
+  default/employee pick is stored); `all`/`pending` stay opt-in for
+  reviewing what's still owed. Stored as `sidebar_prefs
   ["day_report_status"]` — `day_report_status_mode` /
   `day_report_counted_statuses` / `set_day_report_status_pref` in
   employees/workspace.py reuse the `CASHIER_SALES_STATUSES` buckets; the
@@ -936,8 +952,16 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   passes `day_report_counted_statuses(profile)` into
   `build_shop_day_report_pdf` → `day_session_report_details`
   (`counted_statuses` param, None = every sale
-  receipt): it filters items sold and the counted-sales figures; the
-  flagged pending/cancelled list is unaffected.
+  receipt): it filters items sold, sales by employee and the
+  `details["sales_count"]` figure; the flagged pending/cancelled list is
+  unaffected, and credit/gift slips are NOT part of the pick — they count
+  as expected value however the pick scopes sale receipts (only cancelled
+  documents drop out — `_kind_totals` excludes CANCELLED, and the
+  credit/gift COGS leg follows the same rule so expected profit tracks
+  expected sales). `day_session_sales_profit["sales_count"]` is the
+  till-money receipt count (`summary["sales_count"]`) so the counted-sales
+  doc count pairs with `counted_sales`; pending receipts stay in
+  `pending_sales` / the Pending column.
   The PDF subtitle shows "Pending sales only" / "Confirmed sales only" when
   filtered. The **money flow is not part of the pick** —
   `day_session_balance_summary` counts money at hand only: sale receipts in

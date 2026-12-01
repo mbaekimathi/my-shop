@@ -406,7 +406,7 @@ class CashierSettingsTests(TestCase):
         )
         enabled = [toggle for toggle in toggles if toggle["enabled"]]
         self.assertEqual(len(enabled), 1)
-        self.assertEqual(enabled[0]["field"], "day_report_status_all")
+        self.assertEqual(enabled[0]["field"], "day_report_status_confirmed")
 
     def test_day_report_status_pref_updates(self):
         from employees.workspace import day_report_counted_statuses

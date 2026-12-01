@@ -1793,7 +1793,8 @@ def sell_kinds_allowed(profile) -> list:
 # Day report sales filter — which receipt statuses the employee's day
 # accounting report counts as sales. Stored per employee in
 # sidebar_prefs["day_report_status"] using the same buckets as the
-# dashboard day-summary filter (CASHIER_SALES_STATUSES); "all" when missing.
+# dashboard day-summary filter (CASHIER_SALES_STATUSES); "confirmed" when
+# missing — a pending receipt is expected, never a counted sale.
 DAY_REPORT_STATUS_PREF_KEY = "day_report_status"
 DAY_REPORT_STATUS_FIELD_PREFIX = "day_report_status_"
 DAY_REPORT_STATUS_MODES = (
@@ -2017,9 +2018,9 @@ def set_cashier_default_pref(key: str, enabled: bool):
 def cashier_default_day_report_status() -> str:
     """The company day-report sales filter default — all|pending|confirmed."""
     mode = str(
-        cashier_default_pref(DAY_REPORT_STATUS_PREF_KEY) or "all"
+        cashier_default_pref(DAY_REPORT_STATUS_PREF_KEY) or "confirmed"
     ).strip().lower()
-    return mode if mode in CASHIER_SALES_STATUSES else "all"
+    return mode if mode in CASHIER_SALES_STATUSES else "confirmed"
 
 
 def set_cashier_default_day_report_status(mode: str):

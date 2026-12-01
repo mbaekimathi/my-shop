@@ -9565,7 +9565,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
                 or user.username
             )
         lines = list(receipt.lines.all())
-        if receipt.status in counted:
+        if receipt.status != ShopReceiptStatus.CANCELLED:
             for line in lines:
                 qty = _qty(line.quantity) - _qty(line.returned_quantity)
                 if qty > 0:
@@ -9986,13 +9986,16 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
     )
 
     def _credit_due(before):
+        # Owed receivables, not "sales" — the sale-status pick must not
+        # reach them: a still-pending credit slip stays owed and only a
+        # cancelled document drops out.
         agg = (
             ShopReceipt.objects.filter(credit_doc_q)
             .filter(
                 shop_id=session.shop_id,
-                status__in=counted,
                 created_at__lt=before,
             )
+            .exclude(status=ShopReceiptStatus.CANCELLED)
             .aggregate(t=Sum("total"), p=Sum("amount_paid"))
         )
         due = (agg["t"] or Decimal("0.00")) - (agg["p"] or Decimal("0.00"))
@@ -10070,9 +10073,12 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
     def _kind_totals(kind):
         from django.db.models import Count, Sum
 
+        # Credit/gift slips are expected value however the sales-status
+        # pick scopes sale receipts — a still-pending credit stays owed,
+        # only a cancelled document drops out.
         row = (
             ShopReceipt.objects.filter(kind=kind, **window)
-            .filter(status__in=counted)
+            .exclude(status=ShopReceiptStatus.CANCELLED)
             .aggregate(
                 count=Count("pk"),
                 total=Sum("total"),
@@ -10266,7 +10272,10 @@ def day_session_sales_profit(
         actual_sales - refunds_total - cogs - expenses_paid
     )
     return {
-        "sales_count": int(details.get("sales_count") or 0),
+        # The counted-sales doc count pairs with ``counted_sales`` — both
+        # are the confirmed receipts whose tender reached the till; a
+        # pending receipt is expected, never a counted sale.
+        "sales_count": int(summary.get("sales_count") or 0),
         "counted_sales": actual_sales,
         "pending_count": int(pending.get("count") or 0),
         "pending_counted": int(pending.get("counted") or 0),
@@ -10748,11 +10757,6 @@ def build_shop_day_report_pdf(
             else "all receipt statuses"
         )
         counted_sub = f"collected at the till · {sp_scope}"
-        if sp["pending_counted"]:
-            counted_sub += (
-                f" · includes {sp['pending_counted']} pending"
-                f"{'s' if sp['pending_counted'] != 1 else ''}"
-            )
         sp_rows = []
         sp_spans = []
         sp_strong = []

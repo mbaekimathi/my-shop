@@ -12330,7 +12330,8 @@ def build_day_session_report_page(
         + Decimal(summary.get("till_refunds") or 0)
     )
     # Money-flow receipts = the confirmed sales whose tender is in the
-    # till (the report's own sales_count follows the status pick).
+    # till; the counted-sales doc count in the Expected vs actual table
+    # is the same figure (a pending receipt is expected, never counted).
     sales_count = int(summary.get("sales_count") or 0)
     total_variance = summary.get("total_variance")
 

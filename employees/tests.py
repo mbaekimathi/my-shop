@@ -1818,11 +1818,11 @@ class AnalyticsDaySessionReportTests(TestCase):
             opening_credit=0,
         )
 
-    def _sale(self, number="SL-D1", total=250):
+    def _sale(self, number="SL-D1", total=250, status=ShopReceiptStatus.ACTIVE):
         return ShopReceipt.objects.create(
             shop=self.shop,
             kind=ShopReceiptKind.SALE,
-            status=ShopReceiptStatus.ACTIVE,
+            status=status,
             receipt_number=number,
             client_name="Walk-in",
             subtotal=total,
@@ -1899,7 +1899,7 @@ class AnalyticsDaySessionReportTests(TestCase):
         )
 
         session = self._session()
-        receipt = self._sale()
+        receipt = self._sale(status=ShopReceiptStatus.CONFIRMED)
         ShopReceiptLine.objects.create(
             receipt=receipt,
             item_name="Charger",
@@ -1951,9 +1951,11 @@ class AnalyticsDaySessionReportTests(TestCase):
         items = page["tables"][9]
         self.assertEqual(items["rows"][0][0], "Charger")
         sellers = page["tables"][10]
-        self.assertEqual(sellers["rows"][0][0], "870066")
-        self.assertEqual(sellers["rows"][0][1], "1")
-        self.assertEqual(sellers["rows"][0][3], "KSh 250.00")
+        seller_cells = sellers["rows"][0]
+        self.assertEqual(seller_cells[0]["label"], "870066")
+        self.assertIn("1 sale", seller_cells[0]["sub"])
+        self.assertIn("KSh 250.00", seller_cells[0]["sub"])
+        self.assertEqual(seller_cells[1]["label"], "100%")
         metric_labels = [m["label"] for m in page["metrics"]]
         self.assertIn("Cashier", metric_labels)
         self.assertIn("Status", metric_labels)
