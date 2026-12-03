@@ -4178,6 +4178,19 @@ def sidebar_for_analytics(role, *, active_view="overview", profile=None):
                     active=active_view == "item-report",
                 )
             )
+        # Period report lives under the Cashiers page (?mode=report).
+        if section["slug"] == "balances" and active_view in (
+            "balances",
+            "balances-report",
+        ):
+            section_links.append(
+                _link(
+                    "Period report",
+                    "clipboard-list",
+                    href=f"{analytics_section_url(role, 'balances')}?mode=report",
+                    active=active_view == "balances-report",
+                )
+            )
         if section["slug"] == "stock" and active_view in ("stock", "supply"):
             if profile is None or employee_may(profile, "analytics", "supply"):
                 if company_pos_analytics_section_visible("supply"):
@@ -4327,7 +4340,10 @@ def sidebar_for_analytics_section(
                     )
                 )
     else:
-        section_slug = "items" if active_view == "item-report" else section_slug
+        if active_view == "item-report":
+            section_slug = "items"
+        elif active_view == "balances-report":
+            section_slug = "balances"
         section = ANALYTICS_SECTION_BY_SLUG.get(section_slug)
         if section is not None and (
             profile is None or employee_may(profile, "analytics", section_slug)
@@ -4347,6 +4363,15 @@ def sidebar_for_analytics_section(
                         "clipboard-list",
                         href=analytics_item_report_url(role),
                         active=active_view == "item-report",
+                    )
+                )
+            if section_slug == "balances":
+                primary.append(
+                    _link(
+                        "Period report",
+                        "clipboard-list",
+                        href=f"{analytics_section_url(role, 'balances')}?mode=report",
+                        active=active_view == "balances-report",
                     )
                 )
             if section_slug == "receipts":

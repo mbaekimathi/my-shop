@@ -182,6 +182,70 @@ def _render_analytics(
     )
     if page_override is not None:
         context["page"] = page_override
+    balances_report_mode = section["slug"] == "balances" and (
+        (context.get("balances_mode") or "") == "report"
+    )
+    if balances_report_mode:
+        from .analytics_services import (
+            balances_report_pdf_response,
+            build_balances_report_document,
+        )
+
+        if (request.GET.get("estimate") or "").strip() == "1":
+            document = build_balances_report_document(
+                page=context.get("page") or {}, filters=context
+            )
+            return JsonResponse(
+                {
+                    "ok": True,
+                    "paper": "a4",
+                    "receipt_count": document["session_count"],
+                    "count_label": (
+                        "session"
+                        if document["session_count"] == 1
+                        else "sessions"
+                    ),
+                    "a4_page_estimate": document["a4_page_estimate"],
+                    "kind_label": "Cashiers report",
+                    "period_label": document["period_label"],
+                }
+            )
+        report_download = (request.GET.get("download") or "").strip().lower()
+        if report_download in ("1", "pdf", "csv", "download", "print"):
+            return balances_report_pdf_response(
+                page=context.get("page") or {},
+                filters=context,
+                inline=report_download == "print",
+            )
+        paper = (request.GET.get("paper") or "").strip().lower()
+        if paper == "50":
+            paper = "58"
+        if paper in ("a4", "80", "58"):
+            from django.utils import timezone as _tz
+
+            from shops.services import get_company_profile
+
+            company = get_company_profile()
+            document = build_balances_report_document(
+                page=context.get("page") or {}, filters=context
+            )
+            return render(
+                request,
+                "employees/analytics_balances_report_print.html",
+                {
+                    "document": document,
+                    "paper": paper,
+                    "error": "",
+                    "printed_at": _tz.localtime(),
+                    "company_name": (
+                        getattr(company, "name", None) or ""
+                    ).strip()
+                    or "MY-SHOP",
+                    "a4_page_estimate": document["a4_page_estimate"],
+                    "auto_print": (request.GET.get("auto") or "").strip()
+                    == "1",
+                },
+            )
     download_mode = (request.GET.get("download") or "").strip().lower()
     if download_mode in (
         "1",
@@ -328,7 +392,11 @@ def _render_analytics(
                 if section["slug"] == "overview"
                 else sidebar_for_analytics_section(
                     profile.role,
-                    active_view=section["slug"],
+                    active_view=(
+                        "balances-report"
+                        if balances_report_mode
+                        else section["slug"]
+                    ),
                     profile=profile,
                     settings_active=settings_mode,
                 )

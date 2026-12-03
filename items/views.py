@@ -4008,6 +4008,7 @@ def _build_movement_timeline(
         StockMovement,
         StockMovementLine,
         StockMovementType,
+        StockOutReason,
         StockRequestStatus,
     )
 
@@ -4037,12 +4038,20 @@ def _build_movement_timeline(
 
     # Which sources this filter needs from the database.
     need_stock_movements = filters_all or bool(
-        event_filters & {"in", "out", "return"}
+        event_filters & {"in", "out", "return", "trade_in", "trade_out"}
     )
-    need_fulfilled_transfers = filters_all or "transfer" in event_filters
+    need_fulfilled_transfers = filters_all or bool(
+        event_filters & {"transfer", "transfer_in", "transfer_out"}
+    )
     # Sale/return filters also need the companion type for receipt grouping.
-    need_receipt_sales = filters_all or bool(event_filters & {"sale", "return"})
-    need_legacy_returns = filters_all or bool(event_filters & {"sale", "return"})
+    # Trade-labelled receipt events are outbound sales ("Trade sale") or
+    # inbound returns, so each trade filter loads its own receipt source.
+    need_receipt_sales = filters_all or bool(
+        event_filters & {"sale", "return", "trade_out"}
+    )
+    need_legacy_returns = filters_all or bool(
+        event_filters & {"sale", "return", "trade_in"}
+    )
     need_pos_sales = filters_all or "sale" in event_filters
 
     line_qs = StockMovementLine.objects.select_related("item").order_by("id")
@@ -4073,6 +4082,26 @@ def _build_movement_timeline(
                     movement_type=StockMovementType.IN,
                     entry_source=StockEntrySource.CUSTOMER_RETURN,
                 )
+            if "trade_in" in event_filters or "trade_out" in event_filters:
+                # Superset of trade-tagged movements — the event-level filter
+                # decides direction afterwards.
+                type_q |= Q(
+                    entry_source__in=(
+                        StockEntrySource.TRADE_OUT,
+                        StockEntrySource.TRADE_IN,
+                        StockEntrySource.TRADE_EXCHANGE,
+                    )
+                ) | Q(
+                    lines__reason__in=(
+                        StockOutReason.TRADE_OUT,
+                        StockOutReason.TRADE_IN,
+                    )
+                )
+                if "trade_in" in event_filters:
+                    type_q |= Q(
+                        movement_type=StockMovementType.IN,
+                        entry_source=StockEntrySource.CUSTOMER_RETURN,
+                    )
             if type_q:
                 movement_filter &= type_q
         # filters_all: keep in/out/request submitted rows without narrowing
@@ -4690,18 +4719,53 @@ def _movement_parties_for_pos_sale(*, sale):
     }
 
 
-MOVEMENT_EVENT_FILTERS = frozenset({"all", "in", "out", "sale", "transfer", "return"})
-MOVEMENT_EVENT_TYPE_ORDER = ("in", "out", "sale", "transfer", "return")
+MOVEMENT_EVENT_FILTERS = frozenset(
+    {
+        "all",
+        "in",
+        "out",
+        "sale",
+        "transfer",
+        "transfer_in",
+        "transfer_out",
+        "return",
+        "trade_in",
+        "trade_out",
+    }
+)
+MOVEMENT_EVENT_TYPE_ORDER = (
+    "in",
+    "out",
+    "sale",
+    "transfer",
+    "transfer_in",
+    "transfer_out",
+    "return",
+    "trade_in",
+    "trade_out",
+)
 
 MOVEMENT_EVENT_FILTER_TYPES = {
     "in": frozenset({"in"}),
     "out": frozenset({"out"}),
     "sale": frozenset({"sale"}),
     "transfer": frozenset({"transfer_fulfilled"}),
+    "transfer_in": frozenset({"transfer_fulfilled"}),
+    "transfer_out": frozenset({"transfer_fulfilled"}),
     "return": frozenset({"return"}),
+    # Trade in/out split by direction — the allowed event types already pin it.
+    "trade_in": frozenset({"in", "return"}),
+    "trade_out": frozenset({"out", "sale"}),
     # Shelf-stock ledgers record a distinct "register" movement type.
     "register": frozenset({"register"}),
 }
+
+# Filter keys with extra conditions on top of the event types above.
+MOVEMENT_EVENT_TRANSFER_DIRECTIONS = {
+    "transfer_in": frozenset({"in", "both"}),
+    "transfer_out": frozenset({"out", "both"}),
+}
+MOVEMENT_EVENT_TRADE_FILTERS = frozenset({"trade_in", "trade_out"})
 
 MOVEMENT_EVENT_FILTER_LABELS = {
     "all": "All movements",
@@ -4709,7 +4773,11 @@ MOVEMENT_EVENT_FILTER_LABELS = {
     "out": "Stock out",
     "sale": "Sale",
     "transfer": "Transfer",
+    "transfer_in": "Transfer in",
+    "transfer_out": "Transfer out",
     "return": "Return",
+    "trade_in": "Trade in",
+    "trade_out": "Trade out",
     "register": "Registered",
 }
 
@@ -4771,6 +4839,34 @@ def _event_filters_query_value(event_filters, *, type_order=None):
     return ordered
 
 
+def _movement_event_matches_key(event, key):
+    """One event against one type-filter key.
+
+    Base keys match ``event_type`` alone. ``trade_in``/``trade_out`` also
+    require the trade overlay label — their allowed event types already pin
+    the stock direction (in/return vs out/sale) — and
+    ``transfer_in``/``transfer_out`` split fulfilled transfers by
+    ``transfer_direction``.
+    """
+    allowed = MOVEMENT_EVENT_FILTER_TYPES.get(key)
+    if not allowed or event.get("event_type") not in allowed:
+        return False
+    if key in MOVEMENT_EVENT_TRADE_FILTERS:
+        return bool((event.get("trade") or "").strip())
+    directions = MOVEMENT_EVENT_TRANSFER_DIRECTIONS.get(key)
+    if directions is not None:
+        return (event.get("transfer_direction") or "") in directions
+    return True
+
+
+def _movement_event_matches_filters(event, event_filters):
+    return any(
+        _movement_event_matches_key(event, key)
+        for key in event_filters
+        if key in MOVEMENT_EVENT_FILTER_TYPES
+    )
+
+
 def _filter_movement_events(events, event_filter):
     """Filter events by one type string or a set/list of type filters."""
     if isinstance(event_filter, (set, frozenset, list, tuple)):
@@ -4793,28 +4889,26 @@ def _filter_movement_events(events, event_filter):
     if _event_filters_are_all(event_filters):
         return events
 
-    allowed = frozenset()
-    for key in event_filters:
-        allowed |= MOVEMENT_EVENT_FILTER_TYPES.get(key, frozenset())
-    if not allowed:
-        return events
-
     want_companions = bool(event_filters & {"sale", "return"})
     if not want_companions:
-        return [event for event in events if event.get("event_type") in allowed]
+        return [
+            event
+            for event in events
+            if _movement_event_matches_filters(event, event_filters)
+        ]
 
     # Keep sale + return companions on the same receipt so they stay together.
     matching_receipts = {
         (event.get("receipt_number") or "").strip()
         for event in events
-        if event.get("event_type") in allowed
+        if _movement_event_matches_filters(event, event_filters)
         and (event.get("receipt_number") or "").strip()
     }
     companion_types = frozenset({"sale", "return"})
     filtered = []
     for event in events:
         event_type = event.get("event_type")
-        if event_type in allowed:
+        if _movement_event_matches_filters(event, event_filters):
             filtered.append(event)
             continue
         receipt = (event.get("receipt_number") or "").strip()
@@ -5800,7 +5894,11 @@ def _movement_summary_qty_label(event_filter, *, type_order=None):
         "out": "Stocked out",
         "sale": "Sold",
         "transfer": "Transferred",
+        "transfer_in": "Transferred in",
+        "transfer_out": "Transferred out",
         "return": "Returned",
+        "trade_in": "Traded in",
+        "trade_out": "Traded out",
         "register": "Registered",
     }.get(ordered[0], "Qty")
 
@@ -5812,10 +5910,7 @@ def _event_matches_summary_filter(event, event_filter):
         event_filters = _parse_movement_event_filters([event_filter])
     if _event_filters_are_all(event_filters):
         return True
-    allowed = frozenset()
-    for key in event_filters:
-        allowed |= MOVEMENT_EVENT_FILTER_TYPES.get(key, frozenset())
-    return event.get("event_type") in allowed
+    return _movement_event_matches_filters(event, event_filters)
 
 
 def _item_qty_summary_group_key(event):
@@ -11235,6 +11330,56 @@ def stock_management(request, profile, meta, module, page_sidebar):
             [selected_shop] if selected_shop else []
         )
 
+    low_stock_popup = None
+    if mode == "view":
+        # Low stock popup: same alerts as the Health columns — item alerts
+        # per in-scope tracked shop, shelf alerts per in-scope shelf shop.
+        from .services import list_shop_low_stock_alerts
+        from .shelf_stock_services import list_shelf_items
+
+        popup_item_rows = []
+        for alert_shop in display_shops:
+            for alert in list_shop_low_stock_alerts(alert_shop):
+                meta_bits = [alert_shop.name]
+                if alert["category"]:
+                    meta_bits.append(alert["category"])
+                popup_item_rows.append(
+                    {
+                        "name": alert["name"],
+                        "meta": " · ".join(meta_bits),
+                        "quantity": alert["quantity"],
+                        "threshold": alert["threshold"],
+                        "item_id": alert["item_id"],
+                        "category": alert["category"],
+                        "shop_id": alert_shop.pk,
+                        "mask_qty": True,
+                    }
+                )
+        popup_shelf_rows = []
+        if can_view_shelf_stock and shelf_scope_shops:
+            for shelf_row in list_shelf_items(shops=shelf_scope_shops):
+                if not shelf_row["is_low"]:
+                    continue
+                meta_bits = [shelf_row["shop_name"]]
+                if shelf_row["category"]:
+                    meta_bits.append(shelf_row["category"])
+                popup_shelf_rows.append(
+                    {
+                        "name": shelf_row["name"],
+                        "meta": " · ".join(meta_bits),
+                        "quantity": shelf_row["quantity_display"],
+                        "threshold": shelf_row["low_stock_threshold_display"],
+                    }
+                )
+        if popup_item_rows or popup_shelf_rows:
+            low_stock_popup = {
+                "kicker": "Stock management",
+                "item_rows": popup_item_rows,
+                "shelf_rows": popup_shelf_rows,
+                "count": len(popup_item_rows) + len(popup_shelf_rows),
+                "dismiss_key": f"stock-management:{profile.pk}",
+            }
+
     from employees.access import role_url_segment
     from employees.workspace import stock_management_url
 
@@ -11335,6 +11480,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
             "hide_stock_numbers": hide_stock_numbers,
             "stock_mode": mode,
             "is_read_only": mode == "view",
+            "low_stock_popup": low_stock_popup,
             "countries": COUNTRY_DIAL_CODES,
             "supplier_search_url": reverse("employees:supplier_search"),
             "serial_search_url": reverse("employees:serial_search"),

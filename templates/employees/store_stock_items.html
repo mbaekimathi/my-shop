@@ -194,6 +194,7 @@
 
 {% block workspace_overlays %}
 {{ block.super }}
+{% include "items/partials/stock_low_stock_modal.html" %}
 {% include "employees/partials/store_flow_modal.html" with flow="in" post_url=stock_in_url %}
 {% include "employees/partials/store_flow_modal.html" with flow="out" post_url=stock_out_url %}
 {% include "employees/partials/store_trade_modal.html" with post_url=stock_trade_url %}
@@ -201,6 +202,9 @@
 
 {% block extra_js %}
 {{ block.super }}
+{% if low_stock_popup %}
+<script defer src="{% static 'js/stock-low-stock-alert.js' %}?v=1"></script>
+{% endif %}
 <script defer src="{% static 'js/store-stock.js' %}?v=8"></script>
 {% include "employees/partials/movement_print_root.html" %}
 {% endblock %}

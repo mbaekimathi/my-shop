@@ -1,0 +1,52 @@
+<section class="ax-card ax-card--wide">
+  <header class="ax-card-head">
+    <div class="ax-card-head-main">
+      <h3>Generate report</h3>
+      {% if page.report_meta.period_label %}
+      <span class="ax-card-hint">{{ page.report_meta.period_label }}</span>
+      {% endif %}
+    </div>
+  </header>
+  <form
+    class="ax-filters"
+    method="get"
+    data-balances-report-filters
+    aria-label="Report period"
+  >
+    <input type="hidden" name="mode" value="report">
+    <input type="hidden" name="range" value="period">
+    <input
+      type="date"
+      name="date_from"
+      value="{{ page.report_form.date_from }}"
+      required
+      aria-label="Start date"
+      title="Start date"
+    >
+    <input
+      type="date"
+      name="date_to"
+      value="{{ page.report_form.date_to }}"
+      required
+      aria-label="End date"
+      title="End date"
+    >
+    <select name="shop_id" aria-label="Shop">
+      <option value=""{% if not selected_shop_ids %} selected{% endif %}>All shops</option>
+      {% for shop in filter_shops %}
+      <option value="{{ shop.pk }}"{% if shop.pk in selected_shop_ids %} selected{% endif %}>{{ shop.name }}</option>
+      {% endfor %}
+    </select>
+    {% if page.filter_employees %}
+    <select name="employee_id" aria-label="Cashier">
+      <option value=""{% if not page.selected_employee_id %} selected{% endif %}>All cashiers</option>
+      {% for employee in page.filter_employees %}
+      <option value="{{ employee.pk }}"{% if page.selected_employee_id == employee.pk %} selected{% endif %}>
+        {{ employee.user.get_full_name|default:employee.employee_id }} ({{ employee.employee_id }})
+      </option>
+      {% endfor %}
+    </select>
+    {% endif %}
+    <button type="submit" class="ax-apply">Generate report</button>
+  </form>
+</section>

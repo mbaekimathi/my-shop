@@ -998,3 +998,148 @@ class BalancesCashierSettingsTests(TestCase):
         ):
             response = self._post_toggle(field)
             self.assertEqual(response.status_code, 400, field)
+
+
+@override_settings(
+    ALLOWED_HOSTS=["testserver", "localhost"],
+    RATE_LIMITS={
+        "login": {"max": 10_000, "window": 60},
+        "check_employee_id": {"max": 10_000, "window": 60},
+        "register": {"max": 10_000, "window": 60},
+        "sync": {"max": 10_000, "window": 60},
+    },
+)
+class BalancesPeriodReportTests(TestCase):
+    """?mode=report on /…/analytics/balances/ — printable cashiers period
+    report (start date – end date) with the shared print popup, a standalone
+    print sheet (?paper=), an A4 estimate JSON (?estimate=1), and a PDF
+    download (?download=1)."""
+
+    PASSWORD = "balances-report-pass"
+    BALANCES_URL = "/it-support/analytics/balances/"
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="830200",
+            password=self.PASSWORD,
+            email="830200@test.local",
+            first_name="IT",
+            last_name="SUPPORT",
+            is_active=True,
+        )
+        self.staff = EmployeeProfile.objects.create(
+            user=self.user,
+            employee_id="830200",
+            phone_country_code="+254",
+            phone_number="700000200",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.IT_SUPPORT,
+        )
+        self.shop = Shop.objects.create(
+            name="REPORT SHOP",
+            location="NAIROBI",
+            email="report-shop@test.local",
+            phone_number="0700003200",
+            login_code="870320",
+            password_hash="x",
+            created_by=self.staff,
+        )
+        self.client = Client()
+        self.client.post(
+            reverse("employees:login"),
+            {"username": "830200", "password": self.PASSWORD},
+        )
+
+    def _session(self, *, close=True):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from shops.models import ShopDaySession
+
+        session = ShopDaySession.objects.create(
+            shop=self.shop,
+            opened_by=self.staff,
+            opening_cash=1000,
+            opening_mpesa=200,
+            opening_card=0,
+            opening_credit=0,
+        )
+        if close:
+            session.closing_cash = 1000
+            session.closing_mpesa = 200
+            session.closing_card = 0
+            session.closing_credit = 0
+            session.closed_by = self.staff
+            session.closed_at = timezone.now() + timedelta(seconds=1)
+            session.save()
+        return session
+
+    def test_cashiers_sidebar_links_to_period_report(self):
+        response = self.client.get(self.BALANCES_URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Period report")
+        self.assertContains(response, f"{self.BALANCES_URL}?mode=report")
+
+    def test_report_mode_renders_generator_form(self):
+        response = self.client.get(f"{self.BALANCES_URL}?mode=report")
+        self.assertEqual(response.status_code, 200)
+        page = response.context["page"]
+        self.assertTrue(page["balances_report_mode"])
+        self.assertEqual(page["back_label"], "Sessions")
+        self.assertIn(self.BALANCES_URL, page["back_href"])
+        self.assertTrue(page["receipts_print_modal"])
+        self.assertEqual(
+            page["receipts_print_filters"], "[data-balances-report-filters]"
+        )
+        self.assertTrue(page["report_form"]["date_from"])
+        self.assertTrue(page["report_form"]["date_to"])
+        titles = [table["title"] for table in page["tables"]]
+        self.assertEqual(titles, ["Totals by channel", "Sessions"])
+        self.assertContains(response, "Generate report")
+        self.assertContains(response, 'name="date_from"')
+        self.assertContains(response, 'name="date_to"')
+
+    def test_report_lists_period_sessions(self):
+        from django.utils import timezone
+
+        self._session()
+        today = timezone.localdate()
+        response = self.client.get(
+            f"{self.BALANCES_URL}?mode=report&range=period"
+            f"&date_from={today.isoformat()}&date_to={today.isoformat()}"
+        )
+        self.assertEqual(response.status_code, 200)
+        page = response.context["page"]
+        sessions = page["tables"][1]
+        self.assertEqual(sessions["title"], "Sessions")
+        self.assertEqual(len(sessions["rows"]), 2)  # session + total row
+        cashier = sessions["rows"][0]["cells"][1]
+        self.assertEqual(cashier["label"], "IT SUPPORT")
+        self.assertEqual(page["report_meta"]["session_count"], 1)
+
+    def test_report_estimate_json(self):
+        self._session()
+        response = self.client.get(f"{self.BALANCES_URL}?mode=report&estimate=1")
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.content)
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["receipt_count"], 1)
+        self.assertEqual(data["count_label"], "session")
+        self.assertGreaterEqual(data["a4_page_estimate"], 1)
+
+    def test_report_print_sheet(self):
+        self._session()
+        response = self.client.get(f"{self.BALANCES_URL}?mode=report&paper=a4")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Cashiers period report")
+        self.assertContains(response, "REPORT SHOP")
+        self.assertContains(response, "Totals by channel")
+
+    def test_report_pdf_download(self):
+        self._session()
+        response = self.client.get(f"{self.BALANCES_URL}?mode=report&download=1")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn("cashiers-report-", response["Content-Disposition"])
+        self.assertTrue(response.content.startswith(b"%PDF"))

@@ -1614,6 +1614,15 @@
   color: var(--mist-dim);
 }
 
+.shop-low-stock-section {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mist-dim);
+}
+
 @media (max-width: 900px) {
   .working-hours-group .working-hours-days {
     grid-template-columns: repeat(4, minmax(0, 1fr));

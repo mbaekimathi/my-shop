@@ -449,6 +449,7 @@ class ItemStockReportRowsTests(TestCase):
 
     def test_movement_event_filters_support_multi_select(self):
         from items.views import (
+            MOVEMENT_EVENT_TYPE_ORDER,
             _event_filters_query_value,
             _filter_movement_events,
             _movement_event_filter_label,
@@ -465,9 +466,7 @@ class ItemStockReportRowsTests(TestCase):
             frozenset({"out", "sale"}),
         )
         self.assertEqual(
-            _parse_movement_event_filters(
-                ["in", "out", "sale", "transfer", "return"]
-            ),
+            _parse_movement_event_filters(list(MOVEMENT_EVENT_TYPE_ORDER)),
             frozenset({"all"}),
         )
         events = [
@@ -1081,6 +1080,181 @@ class ItemStockReportRowsTests(TestCase):
         self.assertEqual(
             MOVEMENT_EVENT_FILTER_TYPES["transfer"],
             frozenset({"transfer_fulfilled"}),
+        )
+
+    def test_transfer_in_out_filters_split_by_direction(self):
+        from items.views import _filter_movement_events
+
+        events = [
+            {
+                "event_type": "transfer_fulfilled",
+                "quantity": 1,
+                "transfer_direction": "in",
+            },
+            {
+                "event_type": "transfer_fulfilled",
+                "quantity": 2,
+                "transfer_direction": "out",
+            },
+            {
+                "event_type": "transfer_fulfilled",
+                "quantity": 3,
+                "transfer_direction": "both",
+            },
+            {
+                "event_type": "request",
+                "quantity": 4,
+                "transfer_direction": "out",
+            },
+        ]
+        self.assertEqual(
+            [
+                event["quantity"]
+                for event in _filter_movement_events(events, "transfer_in")
+            ],
+            [1, 3],
+        )
+        self.assertEqual(
+            [
+                event["quantity"]
+                for event in _filter_movement_events(events, "transfer_out")
+            ],
+            [2, 3],
+        )
+
+    def test_trade_in_out_filters_match_trade_label_and_direction(self):
+        from items.views import _filter_movement_events
+
+        events = [
+            {"event_type": "out", "quantity": 1, "trade": "Trade out"},
+            {"event_type": "sale", "quantity": 2, "trade": "Trade sale"},
+            {"event_type": "in", "quantity": 3, "trade": "Trade in"},
+            {"event_type": "in", "quantity": 4, "trade": "Trade exchange"},
+            {"event_type": "return", "quantity": 5, "trade": "Trade return"},
+            {"event_type": "in", "quantity": 6, "trade": ""},
+            {"event_type": "out", "quantity": 7},
+        ]
+        self.assertEqual(
+            [
+                event["quantity"]
+                for event in _filter_movement_events(events, "trade_in")
+            ],
+            [3, 4, 5],
+        )
+        self.assertEqual(
+            [
+                event["quantity"]
+                for event in _filter_movement_events(events, "trade_out")
+            ],
+            [1, 2],
+        )
+
+    def test_trade_and_direction_filters_parse_with_labels(self):
+        from items.views import (
+            _movement_event_filter_label,
+            _parse_movement_event_filters,
+        )
+
+        filters = _parse_movement_event_filters(["trade_in", "transfer_out"])
+        self.assertEqual(filters, frozenset({"trade_in", "transfer_out"}))
+        self.assertEqual(
+            _movement_event_filter_label(filters),
+            "Transfer out + Trade in",
+        )
+
+    def test_trade_and_direction_filters_drive_timeline_sources(self):
+        from items.models import (
+            StockEntrySource,
+            StockMovement,
+            StockMovementLine,
+            StockMovementType,
+        )
+        from items.views import (
+            _build_movement_timeline,
+            _filter_movement_events,
+        )
+
+        self._fulfill_transfer(qty=2)
+        trade_out_movement = StockMovement.objects.create(
+            movement_type=StockMovementType.OUT,
+            entry_source=StockEntrySource.TRADE_OUT,
+            shop=self.shop_a,
+            created_by=self.profile,
+        )
+        StockMovementLine.objects.create(
+            movement=trade_out_movement, item=self.item, quantity=3
+        )
+        trade_in_movement = StockMovement.objects.create(
+            movement_type=StockMovementType.IN,
+            entry_source=StockEntrySource.TRADE_IN,
+            shop=self.shop_a,
+            created_by=self.profile,
+        )
+        StockMovementLine.objects.create(
+            movement=trade_in_movement, item=self.item, quantity=5
+        )
+        plain_in = StockMovement.objects.create(
+            movement_type=StockMovementType.IN,
+            shop=self.shop_a,
+            created_by=self.profile,
+        )
+        StockMovementLine.objects.create(
+            movement=plain_in, item=self.item, quantity=7
+        )
+
+        kwargs = dict(
+            day_start=self.day_start,
+            day_end=self.day_end,
+            item_mode="all",
+            selected_categories=[],
+            selected_item_ids=[],
+            report_items=[self.item],
+        )
+
+        # trade_in loads trade-tagged IN movements only.
+        events, *_ = _build_movement_timeline(
+            shop_ids=[self.shop_a.pk], event_filter="trade_in", **kwargs
+        )
+        kept = _filter_movement_events(events, "trade_in")
+        self.assertEqual(
+            [(event["event_type"], event["trade"]) for event in kept],
+            [("in", "Trade in")],
+        )
+
+        # trade_out loads trade-tagged OUT movements only.
+        events, *_ = _build_movement_timeline(
+            shop_ids=[self.shop_a.pk], event_filter="trade_out", **kwargs
+        )
+        kept = _filter_movement_events(events, "trade_out")
+        self.assertEqual(
+            [(event["event_type"], event["trade"]) for event in kept],
+            [("out", "Trade out")],
+        )
+
+        # transfer_in scoped to the receiver shop catches the fulfilled leg.
+        events, *_ = _build_movement_timeline(
+            shop_ids=[self.shop_b.pk], event_filter="transfer_in", **kwargs
+        )
+        kept = _filter_movement_events(events, "transfer_in")
+        self.assertEqual(
+            [
+                (event["event_type"], event["transfer_direction"])
+                for event in kept
+            ],
+            [("transfer_fulfilled", "in")],
+        )
+
+        # transfer_out scoped to the sender shop catches the same fulfilment.
+        events, *_ = _build_movement_timeline(
+            shop_ids=[self.shop_a.pk], event_filter="transfer_out", **kwargs
+        )
+        kept = _filter_movement_events(events, "transfer_out")
+        self.assertEqual(
+            [
+                (event["event_type"], event["transfer_direction"])
+                for event in kept
+            ],
+            [("transfer_fulfilled", "out")],
         )
 
     def test_timeline_display_keeps_transfer_out(self):

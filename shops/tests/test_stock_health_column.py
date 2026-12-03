@@ -87,6 +87,71 @@ class HealthColumnTests(TestCase):
         self.assertIn('low-stock-badge is-off', html)
         self.assertIn("Low at HEALTH SHOP", html)
 
+    def test_item_stock_low_stock_popup(self):
+        low_item = Item.objects.create(
+            category="PARTS",
+            name="LOW WIDGET",
+            minimum_selling_price=Decimal("10.00"),
+            shop_price=Decimal("12.00"),
+            stock=Decimal("5.000"),
+            low_stock_notify=True,
+        )
+        ShopStock.objects.create(
+            shop=self.shop,
+            item=low_item,
+            quantity=Decimal("2.000"),
+            low_stock_threshold=5,
+            low_stock_manual=True,
+        )
+        ok_item = Item.objects.create(
+            category="PARTS",
+            name="OK WIDGET",
+            minimum_selling_price=Decimal("10.00"),
+            shop_price=Decimal("12.00"),
+            stock=Decimal("50.000"),
+            low_stock_notify=True,
+        )
+        ShopStock.objects.create(
+            shop=self.shop,
+            item=ok_item,
+            quantity=Decimal("50.000"),
+            low_stock_threshold=5,
+            low_stock_manual=True,
+        )
+        self.client.login(username="830091", password=self.password)
+        page = self.client.get("/company-store-manager/item-stock/")
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode()
+        self.assertIn('data-stock-low-stock-modal', html)
+        self.assertIn('stock-low-stock-alert.js', html)
+        start = html.index('data-stock-low-stock-modal')
+        end = html.index('</ul>', start)
+        modal = html[start:end]
+        self.assertIn("LOW WIDGET", modal)
+        self.assertIn("HEALTH SHOP", modal)
+        self.assertNotIn("OK WIDGET", modal)
+
+    def test_item_stock_no_low_stock_popup_when_healthy(self):
+        ok_item = Item.objects.create(
+            category="PARTS",
+            name="OK WIDGET",
+            minimum_selling_price=Decimal("10.00"),
+            shop_price=Decimal("12.00"),
+            stock=Decimal("50.000"),
+            low_stock_notify=True,
+        )
+        ShopStock.objects.create(
+            shop=self.shop,
+            item=ok_item,
+            quantity=Decimal("50.000"),
+            low_stock_threshold=5,
+            low_stock_manual=True,
+        )
+        self.client.login(username="830091", password=self.password)
+        page = self.client.get("/company-store-manager/item-stock/")
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn('data-stock-low-stock-modal', page.content.decode())
+
     def test_shelf_stock_health_column(self):
         from shops.services import set_company_pos_setting
 
@@ -125,6 +190,59 @@ class HealthColumnTests(TestCase):
         self.assertIn('low-stock-badge is-low', html)
         self.assertIn('low-stock-badge is-ok', html)
         self.assertIn('low-stock-badge is-off', html)
+
+    def test_shelf_stock_low_stock_popup(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        ShelfItem.objects.create(
+            shop=self.shop,
+            name="KETTLE",
+            category="KIT",
+            unit="pcs",
+            quantity=Decimal("1.000"),
+            low_stock_threshold=Decimal("5"),
+        )
+        ShelfItem.objects.create(
+            shop=self.shop,
+            name="POT",
+            category="KIT",
+            unit="pcs",
+            quantity=Decimal("9.000"),
+            low_stock_threshold=Decimal("5"),
+        )
+        self.client.login(username="830091", password=self.password)
+        page = self.client.get(
+            f"/company-store-manager/shelf-stock/?shop={self.shop.pk}"
+        )
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode()
+        self.assertIn('data-stock-low-stock-modal', html)
+        start = html.index('data-stock-low-stock-modal')
+        end = html.index('</ul>', start)
+        modal = html[start:end]
+        self.assertIn("KETTLE", modal)
+        self.assertIn("HEALTH SHOP", modal)
+        self.assertNotIn("POT", modal)
+
+    def test_shelf_stock_no_low_stock_popup_when_healthy(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        ShelfItem.objects.create(
+            shop=self.shop,
+            name="POT",
+            category="KIT",
+            unit="pcs",
+            quantity=Decimal("9.000"),
+            low_stock_threshold=Decimal("5"),
+        )
+        self.client.login(username="830091", password=self.password)
+        page = self.client.get(
+            f"/company-store-manager/shelf-stock/?shop={self.shop.pk}"
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn('data-stock-low-stock-modal', page.content.decode())
 
 
 @override_settings(ALLOWED_HOSTS=["testserver", "localhost"])
@@ -364,3 +482,37 @@ class StockManagementHealthTests(TestCase):
         html = page.content.decode()
         self.assertIn("data-stock-catalog-root", html)
         self.assertNotIn("stock-shelf-panel", html)
+
+    def test_view_mode_low_stock_popup(self):
+        self._stock_modes(items=True, shelf=True)
+        self._make_items()
+        ShelfItem.objects.create(
+            shop=self.shop,
+            name="KETTLE",
+            category="KIT",
+            quantity=Decimal("1.000"),
+            low_stock_threshold=Decimal("5"),
+        )
+        page = self.client.get(
+            "/shop-store-manager/stock-management/",
+            {"mode": "view"},
+        )
+        self.assertEqual(page.status_code, 200)
+        html = page.content.decode()
+        self.assertIn('data-stock-low-stock-modal', html)
+        self.assertIn('stock-low-stock-alert.js', html)
+        start = html.index('shop-low-stock-modal-body')
+        end = html.index('workspace-modal-actions', start)
+        modal = html[start:end]
+        self.assertIn("LOW WIDGET", modal)
+        self.assertIn("KETTLE", modal)
+        self.assertNotIn("OK WIDGET", modal)
+
+    def test_view_mode_no_low_stock_popup_when_healthy(self):
+        self._stock_modes(items=True, shelf=False)
+        page = self.client.get(
+            "/shop-store-manager/stock-management/",
+            {"mode": "view", "shop_id": self.shop.pk},
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertNotIn('data-stock-low-stock-modal', page.content.decode())

@@ -11989,8 +11989,11 @@ def _build_balances(filters):
 
     role = filters.get("role")
     role_segment = role_url_segment(role) if role is not None else ""
-    if (filters.get("balances_mode") or "") == "settings":
+    balances_mode = (filters.get("balances_mode") or "").strip().lower()
+    if balances_mode == "settings":
         return _build_balances_settings(filters)
+    if balances_mode == "report":
+        return _build_balances_report(filters)
 
     shop_ids = filters["active_shop_ids"]
     shops = [shop for shop in filters["filter_shops"] if shop.pk in set(shop_ids)]
@@ -12213,6 +12216,489 @@ def _build_balances(filters):
         "cashier_settings_href": cashier_settings_href,
         "sessions_layout": True,
     }
+
+
+def _build_balances_report(filters):
+    """?mode=report — printable cashiers period report (start – end date).
+
+    The Generate form posts ``range=period`` + ``date_from``/``date_to`` so
+    the picked window lands in ``filters["start"]``/``filters["end"]`` and
+    ``_day_balance_data`` does the same session math as the feed. Print and
+    PDF paths flatten ``page["tables"]`` via
+    ``build_balances_report_document`` so all three outputs match.
+    """
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from .access import role_url_segment
+
+    role = filters.get("role")
+    role_segment = role_url_segment(role) if role is not None else ""
+
+    shop_ids = filters["active_shop_ids"]
+    shops = [shop for shop in filters["filter_shops"] if shop.pk in set(shop_ids)]
+    shops_by_id = {shop.pk: shop for shop in shops}
+
+    balances_url = ""
+    if role_segment:
+        balances_url = reverse(
+            "employees:analytics_section",
+            kwargs={"role_segment": role_segment, "section": "balances"},
+        )
+
+    day_balances = _day_balance_data(filters)
+    session_rows = [dict(row) for row in day_balances["session_rows"]]
+
+    selected_employee_id = int(filters.get("selected_employee_id") or 0)
+    filter_employees = list(
+        EmployeeProfile.objects.filter(status=EmployeeStatus.ACTIVE)
+        .select_related("user")
+        .only(
+            "id",
+            "employee_id",
+            "user_id",
+            "user__first_name",
+            "user__last_name",
+            "user__username",
+        )
+        .order_by("employee_id")[:300]
+    )
+    profiles = {profile.pk: profile for profile in filter_employees}
+    if selected_employee_id and selected_employee_id not in profiles:
+        selected_employee_id = 0
+    actor_ids = {
+        row.get("opened_by_id")
+        for row in session_rows
+        if row.get("opened_by_id")
+    } | {
+        row.get("closed_by_id")
+        for row in session_rows
+        if row.get("closed_by_id")
+    }
+    missing = actor_ids - set(profiles)
+    if missing:
+        profiles.update(
+            {
+                profile.pk: profile
+                for profile in EmployeeProfile.objects.filter(pk__in=missing)
+                .select_related("user")
+            }
+        )
+
+    def _cashier_name(profile_id):
+        profile = profiles.get(profile_id)
+        if profile is None:
+            return "—"
+        return profile.user.get_full_name() or profile.user.username or "—"
+
+    if selected_employee_id:
+        session_rows = [
+            row
+            for row in session_rows
+            if row.get("opened_by_id") == selected_employee_id
+        ]
+
+    def _signed_ksh(value) -> str:
+        amount = Decimal(value or 0)
+        if amount > 0:
+            return f"+{_money_ksh(amount)}"
+        if amount < 0:
+            return f"−{_money_ksh(abs(amount))}"
+        return _money_ksh(0)
+
+    rows = []
+    open_count = 0
+    totals = {
+        "opening": _zero(),
+        "expected": _zero(),
+        "counted": _zero(),
+        "variance": _zero(),
+    }
+    channel_totals = {
+        channel: {
+            "opening": _zero(),
+            "expected": _zero(),
+            "counted": _zero(),
+            "variance": _zero(),
+        }
+        for channel in ("cash", "mpesa", "card")
+    }
+    for row in sorted(
+        session_rows,
+        key=lambda item: item["opened_at"] or timezone.now(),
+    ):
+        shop = shops_by_id.get(row["shop_id"])
+        shop_name = shop.name if shop else f"Shop {row['shop_id']}"
+        opened_local = timezone.localtime(row["opened_at"])
+        is_open_row = bool(row.get("is_open")) or row["closed_at"] is None
+        if is_open_row:
+            hours = f"From {opened_local:%H:%M}"
+            status_label, status_tone = "Open", "warn"
+            open_count += 1
+        else:
+            closed_local = timezone.localtime(row["closed_at"])
+            hours = f"{opened_local:%H:%M} – {closed_local:%H:%M}"
+            status_label, status_tone = "Closed", "good"
+
+        opening_total = (
+            row["opening_cash"] + row["opening_mpesa"] + row["opening_card"]
+        )
+        expected_total = (
+            row["expected_cash"] + row["expected_mpesa"] + row["expected_card"]
+        )
+        counted_total = (
+            row["closing_cash"] + row["closing_mpesa"] + row["closing_card"]
+        )
+        variance_total = (
+            row["cash_variance"]
+            + row["mpesa_variance"]
+            + row["card_variance"]
+        )
+        totals["opening"] += opening_total
+        totals["expected"] += expected_total
+        totals["counted"] += counted_total
+        totals["variance"] += variance_total
+        for channel in ("cash", "mpesa", "card"):
+            channel_totals[channel]["opening"] += row[f"opening_{channel}"]
+            channel_totals[channel]["expected"] += row[f"expected_{channel}"]
+            channel_totals[channel]["counted"] += row[f"closing_{channel}"]
+            channel_totals[channel]["variance"] += row[f"{channel}_variance"]
+
+        profile = profiles.get(row.get("opened_by_id"))
+        cashier_code = getattr(profile, "employee_id", "") or ""
+        rows.append(
+            {
+                "cells": [
+                    opened_local.strftime("%a %d %b %Y"),
+                    {
+                        "label": _cashier_name(row.get("opened_by_id")),
+                        "sub": f"ID {cashier_code}" if cashier_code else "",
+                    },
+                    shop_name,
+                    hours,
+                    {"kind": "money", "label": _money_ksh(opening_total)},
+                    {"kind": "money", "label": _money_ksh(expected_total)},
+                    (
+                        {"kind": "empty"}
+                        if is_open_row
+                        else {
+                            "kind": "money",
+                            "label": _money_ksh(counted_total),
+                        }
+                    ),
+                    (
+                        {"kind": "empty"}
+                        if is_open_row
+                        else {
+                            "kind": "money",
+                            "label": _signed_ksh(variance_total),
+                            "tone": _variance_tone(variance_total),
+                        }
+                    ),
+                    {
+                        "kind": "status",
+                        "label": status_label,
+                        "tone": status_tone,
+                    },
+                ],
+            }
+        )
+
+    rows.append(
+        {
+            "total_row": True,
+            "cells": [
+                "Total",
+                "",
+                "",
+                "",
+                {"kind": "money", "label": _money_ksh(totals["opening"])},
+                {"kind": "money", "label": _money_ksh(totals["expected"])},
+                {"kind": "money", "label": _money_ksh(totals["counted"])},
+                {
+                    "kind": "money",
+                    "label": _signed_ksh(totals["variance"]),
+                    "tone": _variance_tone(totals["variance"]),
+                },
+                "",
+            ],
+        }
+    )
+
+    channel_rows = []
+    for metric_key, metric_label in (
+        ("opening", "Opening float"),
+        ("expected", "Expected close"),
+        ("counted", "Counted close"),
+        ("variance", "Till variance"),
+    ):
+        cells = [{"label": metric_label}]
+        for channel in ("cash", "mpesa", "card"):
+            amount = channel_totals[channel][metric_key]
+            cells.append(
+                {
+                    "kind": "money",
+                    "label": (
+                        _signed_ksh(amount)
+                        if metric_key == "variance"
+                        else _money_ksh(amount)
+                    ),
+                    "tone": (
+                        _variance_tone(amount)
+                        if metric_key == "variance"
+                        else "neutral"
+                    ),
+                }
+            )
+        amount = totals[metric_key]
+        cells.append(
+            {
+                "kind": "money",
+                "label": (
+                    _signed_ksh(amount)
+                    if metric_key == "variance"
+                    else _money_ksh(amount)
+                ),
+                "tone": (
+                    _variance_tone(amount)
+                    if metric_key == "variance"
+                    else "neutral"
+                ),
+            }
+        )
+        channel_rows.append({"cells": cells})
+
+    tables = [
+        {
+            "title": "Totals by channel",
+            "columns": [
+                "Metric",
+                {"label": "Cash"},
+                {"label": "M-Pesa"},
+                {"label": "Card"},
+                {"label": "Total"},
+            ],
+            "rows": channel_rows,
+            "wide": True,
+        },
+        {
+            "title": "Sessions",
+            "columns": [
+                "Day",
+                "Cashier",
+                "Shop",
+                "Hours",
+                {"label": "Opening"},
+                {"label": "Expected"},
+                {"label": "Counted"},
+                {"label": "Variance"},
+                "Status",
+            ],
+            "rows": rows,
+            "empty": "No shop day sessions in this period.",
+            "wide": True,
+            "footnote": (
+                "Expected / counted / variance columns are the cash + M-Pesa "
+                "+ card totals for each session. Open sessions show the live "
+                "expected till — counted and variance totals cover closed "
+                "sessions only."
+            ),
+        },
+    ]
+
+    start = filters.get("start")
+    end = filters.get("end")
+    today = timezone.localdate()
+    if start is not None:
+        date_from = timezone.localtime(start).date()
+    else:
+        date_from = today
+    if end is not None:
+        date_to = timezone.localtime(end - timedelta(days=1)).date()
+        if date_to < date_from:
+            date_to = date_from
+    else:
+        date_to = today
+
+    selected_shops = [
+        shop for shop in shops if shop.pk in set(filters.get("selected_shop_ids") or [])
+    ]
+    if selected_shops:
+        shop_label = ", ".join(shop.name for shop in selected_shops)
+    else:
+        shop_label = "All shops"
+    cashier_label = (
+        _cashier_name(selected_employee_id)
+        if selected_employee_id
+        else "All cashiers"
+    )
+    period_label = (
+        filters.get("report_period_label")
+        or f"{date_from:%d %b %Y} – {date_to:%d %b %Y}"
+    )
+
+    headline = "Cashiers period report"
+    if selected_employee_id:
+        headline = f"Cashiers period report — {_cashier_name(selected_employee_id)}"
+    metrics = [
+        {
+            "label": "Sessions",
+            "value": str(len(session_rows)),
+            "hint": f"{open_count} still open" if open_count else "All closed",
+        },
+        {
+            "label": "Opening float",
+            "value": _money_ksh(totals["opening"]),
+            "hint": "Cash + M-Pesa + card",
+        },
+        {
+            "label": "Expected close",
+            "value": _money_ksh(totals["expected"]),
+            "hint": "Live expected for open tills",
+        },
+        {
+            "label": "Counted close",
+            "value": _money_ksh(totals["counted"]),
+            "hint": "Closed sessions only",
+        },
+        {
+            "label": "Till variance",
+            "value": _signed_ksh(totals["variance"]),
+            "hint": "Counted − expected, closed sessions",
+            "tone": _variance_tone(totals["variance"]),
+        },
+    ]
+
+    return {
+        "headline": headline,
+        "lead": (
+            "Pick a start and end date, generate the report, then print it "
+            "or download it as a PDF. Rows are the same shop day sessions "
+            "listed on the Cashiers page."
+        ),
+        "alerts": [],
+        "insights": [],
+        "metrics": metrics,
+        "tables": tables,
+        "back_href": balances_url,
+        "back_label": "Sessions",
+        "hide_date_filters": True,
+        "balances_report_mode": True,
+        "report_form": {
+            "date_from": date_from.isoformat(),
+            "date_to": date_to.isoformat(),
+        },
+        "filter_employees": filter_employees,
+        "selected_employee_id": selected_employee_id,
+        "report_meta": {
+            "session_count": len(session_rows),
+            "open_count": open_count,
+            "shop_label": shop_label,
+            "cashier_label": cashier_label,
+            "period_label": period_label,
+            "date_from_label": f"{date_from:%d %b %Y}",
+            "date_to_label": f"{date_to:%d %b %Y}",
+        },
+        "receipts_print_modal": True,
+        "receipts_print_url": balances_url,
+        "receipts_print_title": "Print cashiers report",
+        "receipts_print_lead": (
+            "Uses the dates and filters on this page, then print or download."
+        ),
+        "receipts_print_filters": "[data-balances-report-filters]",
+    }
+
+
+def build_balances_report_document(*, page: dict, filters: dict) -> dict:
+    """Flatten the report page's tables for the print sheet / PDF / estimate."""
+    meta = page.get("report_meta") or {}
+    sections = []
+    for table in page.get("tables") or []:
+        headers, aligns, rows = _flatten_analytics_table(table)
+        sections.append(
+            {
+                "title": table.get("title") or "Table",
+                "headers": headers,
+                "aligns": aligns,
+                "rows": rows,
+                "empty": table.get("empty") or "No rows for this period.",
+                "footnote": table.get("footnote") or "",
+            }
+        )
+    row_total = sum(len(section["rows"]) for section in sections)
+    # Rough A4 estimate: header/KPIs ≈ a third page, each section title +
+    # footnote ≈ 3 rows, ~34 body rows per page.
+    a4_page_estimate = max(1, (row_total + len(sections) * 3 + 40) // 34)
+    return {
+        "title": "Cashiers period report",
+        "period_label": meta.get("period_label")
+        or filters.get("report_period_label")
+        or "",
+        "shop_label": meta.get("shop_label") or "All shops",
+        "cashier_label": meta.get("cashier_label") or "All cashiers",
+        "session_count": int(meta.get("session_count") or 0),
+        "open_count": int(meta.get("open_count") or 0),
+        "date_from_label": meta.get("date_from_label") or "",
+        "date_to_label": meta.get("date_to_label") or "",
+        "a4_page_estimate": a4_page_estimate,
+        "sections": sections,
+    }
+
+
+def balances_report_pdf_response(*, page: dict, filters: dict, inline: bool = False):
+    """PDF download/print for the cashiers period report."""
+    from django.http import HttpResponse
+
+    from shops.services import get_company_profile
+
+    company = get_company_profile()
+    company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
+    document = build_balances_report_document(page=page, filters=filters)
+    meta_lines = [
+        document["shop_label"],
+        document["period_label"],
+        document["cashier_label"],
+    ]
+    pdf_bytes = _analytics_report_pdf(
+        title="Cashiers period report",
+        subtitle=(
+            page.get("lead")
+            or "Sessions, opening floats, and till variances for the period."
+        ),
+        brand=company_name,
+        meta_lines=[line for line in meta_lines if line],
+        kpi_cards=[
+            (
+                metric.get("label") or "",
+                metric.get("value") or "—",
+                metric.get("hint") or "",
+            )
+            for metric in page.get("metrics") or []
+        ],
+        sections=[
+            {
+                "kicker": "CASHIERS REPORT",
+                "title": section["title"],
+                "headers": section["headers"],
+                "aligns": section["aligns"],
+                "rows": section["rows"],
+                "empty": section["empty"],
+                "footnote": section["footnote"],
+            }
+            for section in document["sections"]
+        ],
+        footer_note=(
+            f"{company_name} · Cashiers period report · "
+            f"{document['period_label']}"
+        ),
+    )
+    stamp = timezone.localtime().strftime("%Y%m%d-%H%M")
+    filename = f"cashiers-report-{stamp}.pdf"
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    disposition = "inline" if inline else "attachment"
+    response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
+    response["Content-Length"] = str(len(pdf_bytes))
+    return response
 
 
 def build_day_session_report_page(

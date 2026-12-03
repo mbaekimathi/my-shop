@@ -131,6 +131,21 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   emits only days with activity. The movements page's TYPE=All item
   summary is the exception — it still lists idle stock as a
   current-stock board (`extra_items` → `_group_movement_events_by_item`).
+- The movements **Type filter** (movements page + the shared shelf/store
+  ledger pages) offers Stock in/out, Sale, Transfer, **Transfer in /
+  Transfer out**, Return, and **Trade in / Trade out** (multi-select).
+  Keys live in `MOVEMENT_EVENT_TYPE_ORDER` / `MOVEMENT_EVENT_FILTER_TYPES`
+  / `MOVEMENT_EVENT_FILTER_LABELS` (`items/views.py`); matching goes
+  through `_movement_event_matches_key` — trade filters require the
+  event's `trade` overlay label ("Trade in/out/exchange/return/sale",
+  with the allowed `event_type` set pinning the direction) and the
+  transfer splits match fulfilled transfers on `transfer_direction`
+  ("both" counts as in AND out). `_build_movement_timeline` only loads
+  the sources the active filter needs (trade filters pull
+  `StockEntrySource.TRADE_*` / `reason=trade_*` movements plus the
+  trade-labelled receipt sale/return side). Shelf (`register/in/out`)
+  and central-store (`in/out/sale/return`) ledger `type_order`s carry
+  the two trade keys too; transfers don't exist on those ledgers.
 - The movements **period summary** (`view_by=item`, and the shared
   ledger pages built by `items/movement_page.py`) carries **Start** /
   **Close** columns: the true stock balance at the filtered period
@@ -252,6 +267,19 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
     (`low_stock_threshold > 0` is the alert toggle) — feeds both the view
     Shelf stock tab and `items/partials/stock_shelf_panel.html` (in/out
     editable panel), which both render a trailing Health column.
+- **Low stock popup** (`low_stock_popup` context →
+  `items/partials/stock_low_stock_modal.html` + `stock-low-stock-alert.js`):
+  the same alerts also pop up as a `.workspace-modal` (`data-modal=
+  "stock-low-stock"`) on page load, dismissed once per browser session via
+  sessionStorage (`data-dismiss-key` = `stock-low-stock-dismissed:<key>`).
+  Item rows come from `list_shop_low_stock_alerts` per in-scope shop (qty
+  masked through the `stock_qty` tag via `mask_qty`); shelf rows from
+  `list_shelf_items` `is_low` (raw `quantity_display`, like the shelf
+  matrix). Wired on: `stock_management` `mode="view"` (both item + shelf
+  rows over the selected/all in-scope shops), company
+  `/company-store-manager/item-stock/` (item rows across all active shops),
+  and `/company-store-manager/shelf-stock/` `mode=stock` (the selected
+  shop's shelf rows).
 
 ## Stock take score report
 - `?mode=stock-take&view=scores` on the stock-management page shows the item
@@ -464,6 +492,26 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
 - IT support and shop manager dashboards pin a "Cashiers" sidebar shortcut to
   it (`_dashboard_analytics_section_links` — their sidebars are kept in
   parity; `DashboardSidebarLinkTests` asserts they match).
+- `?mode=report` is the **printable period report** (`_build_balances_report`)
+  — a "Period report" sidebar link sits under Cashiers in
+  `sidebar_for_analytics_section` / `sidebar_for_analytics` (active via
+  `active_view="balances-report"`). The Generate card
+  (`employees/partials/analytics_balances_report.html`,
+  `data-balances-report-filters`) GETs `mode=report&range=period` +
+  `date_from`/`date_to` (+ shop/cashier filters), so the window lands in
+  `filters["start"]/["end"]` and `_day_balance_data` does the same session
+  math as the feed — sessions list chronologically (open sessions show the
+  live expected till; counted/variance totals cover closed sessions only)
+  next to a "Totals by channel" rollup (Cash/M-Pesa/Card columns auto-drop
+  via `_apply_pos_visibility`). Printing reuses the shared print popup
+  (`page.receipts_print_modal` → `receipts_print_url` = the balances URL +
+  `receipts_print_filters` pointing at the report form):
+  `?paper=a4|80|58` renders `employees/analytics_balances_report_print.html`,
+  `?estimate=1` returns the A4 page-count JSON, and `?download=1` streams
+  `balances_report_pdf_response` (landscape A4 via `_analytics_report_pdf`)
+  — all three flatten `page["tables"]` through
+  `build_balances_report_document` so outputs match. Tests:
+  `employees/tests_cashier_settings.py::BalancesPeriodReportTests`.
 - `_build_balances` is a slim sessions list rendered as a **day-grouped
   feed** (`page["session_days"]` + `employees/partials/
   analytics_sessions_list.html`, included for `sessions_layout` instead

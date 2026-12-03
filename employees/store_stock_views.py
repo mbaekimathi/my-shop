@@ -85,11 +85,45 @@ def store_stock_items(request):
     if denied is not None:
         return denied
     items = list_store_stock_items()
+    # Low stock popup: the same per-shop alerts the Health column rolls up.
+    from items.services import list_shop_low_stock_alerts
+    from shops.models import Shop
+
+    popup_item_rows = []
+    for alert_shop in Shop.objects.filter(
+        is_hidden=False, is_suspended=False
+    ).order_by("name"):
+        for alert in list_shop_low_stock_alerts(alert_shop):
+            meta_bits = [alert_shop.name]
+            if alert["category"]:
+                meta_bits.append(alert["category"])
+            popup_item_rows.append(
+                {
+                    "name": alert["name"],
+                    "meta": " · ".join(meta_bits),
+                    "quantity": alert["quantity"],
+                    "threshold": alert["threshold"],
+                    "item_id": alert["item_id"],
+                    "category": alert["category"],
+                    "shop_id": alert_shop.pk,
+                    "mask_qty": True,
+                }
+            )
+    low_stock_popup = None
+    if popup_item_rows:
+        low_stock_popup = {
+            "kicker": "Item stock",
+            "item_rows": popup_item_rows,
+            "shelf_rows": [],
+            "count": len(popup_item_rows),
+            "dismiss_key": f"store-stock-items:{profile.pk}",
+        }
     return render(
         request,
         "employees/store_stock_items.html",
         {
             "profile": profile,
+            "low_stock_popup": low_stock_popup,
             "meta": {
                 "title": "Item Stock",
                 "headline": "Item stock",
@@ -867,6 +901,32 @@ def store_shelf_stock(request):
                 )
             download_params.append(("download", "1"))
             shelf_report_download_url = f"?{urlencode(download_params)}"
+    low_stock_popup = None
+    if mode == "stock" and shop is not None:
+        # Low stock popup: the same shelf alerts the Health column shows.
+        popup_shelf_rows = []
+        for shelf_row in shelf_items:
+            if not shelf_row["is_low"]:
+                continue
+            meta_bits = [shelf_row["shop_name"]]
+            if shelf_row["category"]:
+                meta_bits.append(shelf_row["category"])
+            popup_shelf_rows.append(
+                {
+                    "name": shelf_row["name"],
+                    "meta": " · ".join(meta_bits),
+                    "quantity": shelf_row["quantity_display"],
+                    "threshold": shelf_row["low_stock_threshold_display"],
+                }
+            )
+        if popup_shelf_rows:
+            low_stock_popup = {
+                "kicker": "Shelf stock",
+                "item_rows": [],
+                "shelf_rows": popup_shelf_rows,
+                "count": len(popup_shelf_rows),
+                "dismiss_key": f"store-shelf-stock:{profile.pk}",
+            }
     return render(
         request,
         "employees/store_shelf_stock.html",
@@ -906,6 +966,7 @@ def store_shelf_stock(request):
             "shelf_categories": shelf_categories(),
             "shelf_portion_items": portion_item_options(),
             "shelf_portions_enabled": shelf_portions_enabled(),
+            "low_stock_popup": low_stock_popup,
             "page_sidebar": sidebar_for_store_stock(
                 EmployeeRole.COMPANY_STORE_MANAGER,
                 profile=profile,

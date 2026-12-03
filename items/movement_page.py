@@ -552,13 +552,20 @@ def _store_movement_events(
 
 _MOVEMENT_LEDGER_SOURCES = {
     "shelf": {
-        "type_order": ("register", "in", "out"),
+        "type_order": ("register", "in", "out", "trade_in", "trade_out"),
         "filename_prefix": "shelf-stock-movements",
         "badge": "Archived",
         "has_shops": True,
     },
     "store": {
-        "type_order": ("in", "out", "sale", "return"),
+        "type_order": (
+            "in",
+            "out",
+            "sale",
+            "return",
+            "trade_in",
+            "trade_out",
+        ),
         "filename_prefix": "store-stock-movements",
         "badge": "Suspended",
         "has_shops": False,
