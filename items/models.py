@@ -1317,3 +1317,101 @@ class ShelfStockMovement(models.Model):
 
     def __str__(self):
         return f"Shelf {self.movement_type} {self.quantity} of {self.shelf_item_id}"
+
+
+class ShelfRequisitionStatus(models.TextChoices):
+    SUBMITTED = "submitted", "Submitted"
+    ISSUED = "issued", "Issued"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+class ShelfRequisition(models.Model):
+    """A submitted shelf-stock requisition — the printed doc is the record.
+
+    Stock never moves; submitting makes the document visible to the store
+    managers and the company accountant on the Requisitions list.
+    """
+
+    number = models.CharField(max_length=20, unique=True, blank=True, default="")
+    shop = models.ForeignKey(
+        "shops.Shop",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shelf_requisitions",
+        help_text="Shop the requisition was raised for; null = all shelf shops.",
+    )
+    shop_label = models.CharField(max_length=200)
+    note = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(
+        max_length=12,
+        choices=ShelfRequisitionStatus.choices,
+        default=ShelfRequisitionStatus.SUBMITTED,
+        db_index=True,
+    )
+    item_count = models.PositiveIntegerField(default=0)
+    grand_total = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    requested_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shelf_requisitions",
+    )
+    requested_by_label = models.CharField(max_length=200, blank=True, default="")
+    actioned_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shelf_requisitions_actioned",
+    )
+    actioned_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"Requisition {self.number or self.pk} ({self.status})"
+
+
+class ShelfRequisitionLine(models.Model):
+    """One priced line on a submitted requisition."""
+
+    requisition = models.ForeignKey(
+        ShelfRequisition,
+        on_delete=models.CASCADE,
+        related_name="lines",
+    )
+    position = models.PositiveIntegerField(default=0)
+    shelf_item = models.ForeignKey(
+        ShelfItem,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="requisition_lines",
+    )
+    shop = models.ForeignKey(
+        "shops.Shop",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shelf_requisition_lines",
+    )
+    shop_name = models.CharField(max_length=160, blank=True, default="")
+    name = models.CharField(max_length=200)
+    category = models.CharField(max_length=120, blank=True, default="")
+    unit = models.CharField(max_length=40, blank=True, default="")
+    on_hand_display = models.CharField(max_length=60, blank=True, default="")
+    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
+    is_custom = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["position", "pk"]
+
+    def __str__(self):
+        return f"{self.name} × {self.quantity} on {self.requisition_id}"

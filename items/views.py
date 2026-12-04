@@ -9014,7 +9014,18 @@ def online_stock_take_page(request, profile, meta, module):
         save_online_stock_take_line,
     )
 
-    if _stock_kind_param(request) == "shelf":
+    stock_kind = _stock_kind_param(request)
+    if stock_kind == "shelf":
+        return shelf_online_stock_take_page(request, profile, meta, module)
+    from employees.models import EmployeeRole
+
+    if (
+        stock_kind != "item"
+        and profile.role == EmployeeRole.SHOP_STORE_MANAGER
+        and _shelf_mode_shops(profile)
+    ):
+        # Shop store managers count shelf stock — item stock takes are a
+        # company-side workflow. ?stock=item still opens the item sheet.
         return shelf_online_stock_take_page(request, profile, meta, module)
 
     page_sidebar = sidebar_for_stock_management(
@@ -9022,7 +9033,9 @@ def online_stock_take_page(request, profile, meta, module):
         active_mode="online-stock-take",
         profile=profile,
     )
-    list_url = stock_management_url(profile.role, "online-stock-take")
+    list_url = (
+        f"{stock_management_url(profile.role, 'online-stock-take')}&stock=item"
+    )
     shops = actionable_shops_for_profile(profile)
 
     try:
@@ -9205,6 +9218,12 @@ def online_stock_take_page(request, profile, meta, module):
                 selected_shop=selected_shop,
                 shops=shops,
             ),
+            "online_kind_tabs": _online_take_kind_tabs(
+                profile,
+                active="item",
+                selected_shop=selected_shop,
+                count_date_value=count_date_value,
+            ),
             "receipts_print_modal": bool(column_shops),
             "receipts_print_url": request.path,
             "receipts_print_title": "Print stock count",
@@ -9221,6 +9240,38 @@ def _stock_kind_param(request) -> str:
         request.GET.get("stock") or request.POST.get("stock") or ""
     ).strip().lower()
     return kind if kind in ("item", "shelf") else ""
+
+
+def _online_take_kind_tabs(
+    profile, *, active, selected_shop, count_date_value
+):
+    """Items / Shelf items switcher for the online stock take page.
+
+    Only offered when the profile has at least one shelf-mode shop in scope —
+    item-only profiles keep the plain single-kind sheet.
+    """
+    if not _shelf_mode_shops(profile):
+        return []
+    from employees.workspace import stock_management_url
+
+    base = stock_management_url(profile.role, "online-stock-take")
+    extra = f"&date={count_date_value}"
+    if selected_shop is not None:
+        extra += f"&shop_id={selected_shop.pk}"
+    return [
+        {
+            "label": "Items",
+            "icon": "package",
+            "url": f"{base}&stock=item{extra}",
+            "active": active == "item",
+        },
+        {
+            "label": "Shelf items",
+            "icon": "layers",
+            "url": f"{base}&stock=shelf{extra}",
+            "active": active == "shelf",
+        },
+    ]
 
 
 def _shelf_mode_shops(profile) -> list:
@@ -9636,6 +9687,12 @@ def shelf_online_stock_take_page(request, profile, meta, module):
                 stock_kind="shelf",
                 selected_shop=selected_shop,
                 shops=shops,
+            ),
+            "online_kind_tabs": _online_take_kind_tabs(
+                profile,
+                active="shelf",
+                selected_shop=selected_shop,
+                count_date_value=count_date_value,
             ),
             "receipts_print_modal": bool(column_shops),
             "receipts_print_url": request.path,
@@ -10695,8 +10752,11 @@ def _shelf_view_matrix(shops):
                 "unit": item.unit,
                 "image_url": "",
                 "cells": [None] * len(shops),
+                "item_ids": [],
                 "total": Decimal("0"),
             }
+        if item.pk not in entry["item_ids"]:
+            entry["item_ids"].append(item.pk)
         if not entry["image_url"]:
             entry["image_url"] = item.public_image_url() or ""
         if not entry["category"] and item.category:
@@ -10788,6 +10848,300 @@ def _shelf_view_matrix(shops):
     return result
 
 
+def _shelf_requisition_dispatch(
+    request,
+    profile,
+    meta,
+    module,
+    *,
+    mode,
+    shops,
+    selected_shop,
+    page_sidebar,
+    can_shelf_stock,
+):
+    """Shelf requisitions: the editor (GET) / submit (POST), the submitted
+    list, and the standalone printable doc with issue / cancel actions.
+
+    Scope is the shelf-mode shops the profile can see; ``selected_shop``
+    narrows it to one. Stock never moves — the printed sheet is the record.
+    """
+    import json as _json
+
+    from django.contrib import messages
+    from django.core.exceptions import ValidationError
+    from django.shortcuts import redirect, render
+
+    from shops.services import get_company_profile
+
+    from .models import ShelfRequisition
+    from .shelf_requisition import (
+        apply_requisition_action,
+        create_requisition,
+        document_from_requisition,
+        list_requisitions,
+        parse_requisition_lines,
+        requisition_in_scope,
+        shelf_requisition_context,
+    )
+    from .shelf_stock_services import SHELF_UNIT_CHOICES
+
+    scope = (
+        [selected_shop]
+        if selected_shop is not None and selected_shop in shops
+        else list(shops)
+    )
+    req_shop = scope[0] if len(scope) == 1 else None
+    shop_label = req_shop.name if req_shop else "All shelf shops"
+
+    def _edit_url():
+        url = f"{request.path}?mode=requisition&tab=shelf"
+        if req_shop is not None:
+            url += f"&shop_id={req_shop.pk}"
+        return url
+
+    def _doc_url(req):
+        return (
+            f"{request.path}?mode=requisition-doc&tab=shelf&req={req.pk}"
+        )
+
+    list_url = f"{request.path}?mode=requisitions&tab=shelf"
+    if req_shop is not None:
+        list_url += f"&shop_id={req_shop.pk}"
+
+    requested_by = ""
+    if profile is not None:
+        name = profile.user.get_full_name() or profile.user.username
+        requested_by = f"{profile.employee_id} — {name}"
+
+    # ── Submitted document: printable page + issue / cancel actions ──
+    if mode == "requisition-doc":
+        raw_req = (
+            request.POST.get("req") or request.GET.get("req") or ""
+        ).strip()
+        req = (
+            ShelfRequisition.objects.filter(pk=int(raw_req)).first()
+            if raw_req.isdigit()
+            else None
+        )
+        if req is None or not requisition_in_scope(req, shops, profile):
+            messages.error(request, "That requisition was not found.")
+            return redirect(list_url)
+        if request.method == "POST":
+            if not can_shelf_stock:
+                messages.error(
+                    request,
+                    "You do not have permission to action requisitions.",
+                )
+                return redirect(_doc_url(req))
+            try:
+                messages.success(
+                    request,
+                    apply_requisition_action(
+                        req,
+                        action=request.POST.get("req_action"),
+                        actor=profile,
+                    ),
+                )
+            except ValidationError as exc:
+                for message in exc.messages:
+                    messages.error(request, message)
+            return redirect(_doc_url(req))
+        document = document_from_requisition(req, get_company_profile())
+        return render(
+            request,
+            "items/shelf_requisition_print.html",
+            {
+                "document": document,
+                "company_name": document["company_name"],
+                "back_url": list_url,
+                "can_action": can_shelf_stock,
+                "action_url": _doc_url(req),
+            },
+        )
+
+    # ── Submitted list: the shared inbox ──
+    if mode == "requisitions":
+        if request.method == "POST":
+            return redirect(list_url)
+        return render(
+            request,
+            "items/stock_management.html",
+            {
+                "profile": profile,
+                "meta": {
+                    "title": "Shelf requisitions",
+                    "headline": "Shelf requisitions",
+                    "summary": (
+                        "Requisitions raised on the shelf stock pages — "
+                        "open one to print it or mark it issued."
+                    ),
+                    "icon": "files",
+                },
+                "module": module,
+                "page_sidebar": page_sidebar,
+                "stock_mode": "requisitions",
+                "stock_tab": "shelf",
+                "shops": shops,
+                "all_shops": shops,
+                "selected_shop": req_shop,
+                "requisition_rows": list_requisitions(
+                    shops=shops,
+                    profile=profile,
+                    only_shop=req_shop,
+                    url_for=_doc_url,
+                ),
+                "requisition_url": _edit_url(),
+            },
+        )
+
+    # ── Editor: POST submits the requisition ──
+    if request.method == "POST":
+        try:
+            lines = parse_requisition_lines(request.POST, scope)
+        except ValidationError as exc:
+            for message in exc.messages:
+                messages.error(request, message)
+            return redirect(_edit_url())
+        req = create_requisition(
+            lines=lines,
+            shop=req_shop,
+            shop_label=shop_label,
+            note=request.POST.get("req_note") or "",
+            requested_by=profile,
+            requested_by_label=requested_by,
+        )
+        messages.success(
+            request,
+            f"Requisition {req.number} submitted to the store "
+            "managers and accounts.",
+        )
+        return redirect(_doc_url(req))
+
+    ctx = shelf_requisition_context(
+        shops=scope,
+        selected_shop=None,
+        raw_items=request.GET.get("items"),
+    )
+    return render(
+        request,
+        "items/stock_management.html",
+        {
+            "profile": profile,
+            "meta": {
+                "title": "Shelf requisition",
+                "headline": "Shelf requisition",
+                "summary": (
+                    "Pick the shelf items to request, set quantities and "
+                    "prices, then generate a printable requisition."
+                ),
+                "icon": "clipboard-pen",
+            },
+            "module": module,
+            "page_sidebar": page_sidebar,
+            "stock_mode": "requisition",
+            "stock_tab": "shelf",
+            "shelf_action_tabs": _shelf_stock_action_tabs(
+                request,
+                profile,
+                mode="requisition",
+                selected_shop=(
+                    selected_shop if selected_shop in shops else None
+                ),
+            ),
+            "shops": shops,
+            "all_shops": shops,
+            "selected_shop": (
+                selected_shop if selected_shop in shops else None
+            ),
+            "shelf_unit_choices": SHELF_UNIT_CHOICES,
+            "req_lines": ctx["req_lines"],
+            "req_options": ctx["req_options"],
+            "req_options_json": _json.dumps(ctx["req_options"]),
+            "req_show_shop": len(scope) > 1,
+            "req_actor": requested_by,
+            "req_shop_label": shop_label,
+            "req_back_url": f"{request.path}?mode=view&tab=shelf",
+        },
+    )
+
+
+def _shelf_stock_action_tabs(
+    request,
+    profile,
+    *,
+    mode,
+    selected_shop=None,
+    selected_shop_ids=(),
+    requested_from_id="",
+):
+    """Tab bar for the Shelf stock tab pages.
+
+    The sidebar collapses the shelf in / out / transfer / trade links into one
+    "Shelf stock" entry — these tabs carry the switching between those pages,
+    keeping the current shop scope where it applies.
+    """
+    from employees.module_permissions import employee_may
+    from employees.workspace import stock_management_url
+
+    flow_key = (request.GET.get("flow") or "").strip().lower()
+    active_key = (
+        "trade"
+        if mode == "request" and flow_key in ("trade_out", "trade_in")
+        else mode
+    )
+    selected_shop_id = selected_shop.pk if selected_shop is not None else ""
+
+    def _tab_url(tab_mode, *, flow=""):
+        if tab_mode in ("in", "out"):
+            url = stock_management_url(
+                profile.role, tab_mode, shop_ids=selected_shop_ids
+            )
+        elif tab_mode == "request":
+            url = stock_management_url(
+                profile.role,
+                "request",
+                shop_id=selected_shop_id,
+                requested_from_shop_id=requested_from_id,
+            )
+        else:
+            url = stock_management_url(
+                profile.role, "view", shop_id=selected_shop_id
+            )
+        url += "&tab=shelf"
+        if flow:
+            url += f"&flow={flow}"
+        return url
+
+    tabs = []
+    for key, perm, label, icon in (
+        ("view", "", "On the shelf", "layers"),
+        ("in", "in", "Stock in", "package-plus"),
+        ("out", "out", "Stock out", "package-minus"),
+        ("request", "request", "Transfer", "clipboard-list"),
+        ("trade", "request", "Trade", "repeat"),
+    ):
+        if (
+            perm
+            and profile is not None
+            and not employee_may(profile, "stock-management", perm)
+        ):
+            continue
+        tabs.append(
+            {
+                "key": key,
+                "label": label,
+                "icon": icon,
+                "url": _tab_url(
+                    "request" if key == "trade" else key,
+                    flow="trade_out" if key == "trade" else "",
+                ),
+                "active": active_key == key,
+            }
+        )
+    return tabs
+
+
 @require_http_methods(["GET", "POST"])
 def stock_management(request, profile, meta, module, page_sidebar):
     from employees.models import FULL_STOCK_WORKFLOW_ROLES, EmployeeRole
@@ -10814,6 +11168,9 @@ def stock_management(request, profile, meta, module, page_sidebar):
         "request-audits",
         "activity-audits",
         "shop-analytics",
+        "requisition",
+        "requisitions",
+        "requisition-doc",
     ):
         mode = "view"
 
@@ -10975,8 +11332,39 @@ def stock_management(request, profile, meta, module, page_sidebar):
         shop_ids=selected_shop_ids,
         requested_from_shop_id=requested_from_id if mode == "request" else "",
         profile=profile,
-        shelf_tab=shelf_tab,
+        shelf_tab=(
+            shelf_tab
+            or mode in ("requisition", "requisitions", "requisition-doc")
+        ),
     )
+
+    if mode in ("requisition", "requisitions", "requisition-doc"):
+        if not can_view_shelf_stock:
+            messages.error(
+                request, "You do not have permission to view shelf stock."
+            )
+            return _stock_redirect(request.path, "view")
+        req_shops = [
+            shop
+            for shop in tab_scope_shops
+            if _shop_shelf_mode_enabled(shop)
+        ]
+        if not req_shops:
+            messages.info(
+                request, "No shop in your scope runs Shelf mode."
+            )
+            return _stock_redirect(request.path, "view")
+        return _shelf_requisition_dispatch(
+            request,
+            profile,
+            meta,
+            module,
+            mode=mode,
+            shops=req_shops,
+            selected_shop=selected_shop,
+            page_sidebar=page_sidebar,
+            can_shelf_stock=can_shelf_stock,
+        )
 
     if request.method == "POST":
         if (request.POST.get("shelf_action") or "").strip():
@@ -11497,6 +11885,16 @@ def stock_management(request, profile, meta, module, page_sidebar):
         and mode == "request"
         and (stock_tab == "shelf" or shelf_only)
     )
+    shelf_action_tabs = []
+    if stock_tab == "shelf" and mode in ("view", "in", "out", "request"):
+        shelf_action_tabs = _shelf_stock_action_tabs(
+            request,
+            profile,
+            mode=mode,
+            selected_shop=selected_shop,
+            selected_shop_ids=selected_shop_ids,
+            requested_from_id=requested_from_id,
+        )
     stock_tab_items_url = ""
     stock_tab_shelf_url = ""
     shelf_tabs_enabled = False
@@ -11849,6 +12247,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
             "shelf_only": shelf_only,
             "shelf_scope_pick": shelf_scope_pick,
             "shelf_tabs_enabled": shelf_tabs_enabled,
+            "shelf_action_tabs": shelf_action_tabs,
             "stock_tab": stock_tab,
             "stock_tab_items_url": stock_tab_items_url,
             "stock_tab_shelf_url": stock_tab_shelf_url,

@@ -49,6 +49,20 @@
     </div>
   </header>
 
+  {% if online_kind_tabs %}
+  <nav class="ax-tabs item-panel-tabs" role="tablist" aria-label="Stock kind">
+    {% for tab in online_kind_tabs %}
+    <a
+      class="ax-tab{% if tab.active %} is-active{% endif %}"
+      href="{{ tab.url }}"
+      role="tab"
+      aria-selected="{% if tab.active %}true{% else %}false{% endif %}"
+      {% if tab.active %}aria-current="page"{% endif %}
+    ><i data-lucide="{{ tab.icon }}" aria-hidden="true"></i><span>{{ tab.label }}</span></a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
   <div class="online-take-toolbar">
     <label class="online-take-shop-pick">
       <span>Day</span>

@@ -202,7 +202,14 @@ def normalize_submodule(module_slug: str, submodule_slug: str) -> str:
         "shop-analytics",
         "online-stock-take",
         "sale-tracking",
+        "requisition",
+        "requisitions",
+        "requisition-doc",
     }:
+        if slug in ("requisition", "requisitions", "requisition-doc"):
+            # Printable shelf requisition — read-only document, shares the
+            # Current Stock permission like the shelf tab itself.
+            return "view"
         if slug == "request-audits":
             return "request"
         if slug == "shop-analytics":

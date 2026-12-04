@@ -438,6 +438,7 @@ def profile_can_view_shelf_stock(profile):
 
 SHELF_PAGE_MODES = (
     "stock", "in", "out", "trade", "movements", "report", "audits", "suspended",
+    "requisition", "requisitions", "requisition-doc",
 )
 
 
@@ -582,6 +583,34 @@ def store_shelf_stock(request):
         return redirect(f"{reverse('employees:store_shelf_stock')}{query}")
 
     if request.method == "POST":
+        if mode == "requisition-doc":
+            # Issue / cancel a submitted requisition — no shop needed.
+            from items.models import ShelfRequisition
+            from items.shelf_requisition import apply_requisition_action
+
+            raw_req = (request.POST.get("req") or "").strip()
+            req = (
+                ShelfRequisition.objects.filter(pk=int(raw_req)).first()
+                if raw_req.isdigit()
+                else None
+            )
+            base = reverse("employees:store_shelf_stock")
+            if req is None:
+                messages.error(request, "That requisition was not found.")
+                return redirect(f"{base}?mode=requisitions")
+            try:
+                messages.success(
+                    request,
+                    apply_requisition_action(
+                        req,
+                        action=request.POST.get("req_action"),
+                        actor=profile,
+                    ),
+                )
+            except ValidationError as exc:
+                for message in exc.messages:
+                    messages.error(request, message)
+            return redirect(f"{base}?mode=requisition-doc&req={req.pk}")
         if shop is None:
             messages.error(
                 request,
@@ -725,6 +754,35 @@ def store_shelf_stock(request):
                     ),
                 )
             return _back(keep_mode=False, print_ids=movement_ids)
+        if mode == "requisition":
+            from items.shelf_requisition import (
+                create_requisition,
+                parse_requisition_lines,
+            )
+
+            try:
+                lines = parse_requisition_lines(request.POST, [shop])
+            except ValidationError as exc:
+                for message in exc.messages:
+                    messages.error(request, message)
+                return _back()
+            req = create_requisition(
+                lines=lines,
+                shop=shop,
+                shop_label=shop.name,
+                note=request.POST.get("req_note") or "",
+                requested_by=profile,
+                requested_by_label=_actor_label(profile),
+            )
+            messages.success(
+                request,
+                f"Requisition {req.number} submitted to the store "
+                "managers and accounts.",
+            )
+            return redirect(
+                f"{reverse('employees:store_shelf_stock')}"
+                f"?mode=requisition-doc&req={req.pk}"
+            )
         try:
             result = apply_shelf_action(
                 shop=shop,
@@ -743,6 +801,101 @@ def store_shelf_stock(request):
         return _back(
             print_ids=movement_ids,
             print_to=getattr(result, "print_to", "") or "",
+        )
+
+    if mode == "requisition-doc":
+        # Standalone printable document — no workspace chrome.
+        from items.models import ShelfRequisition
+        from items.shelf_requisition import document_from_requisition
+        from shops.services import get_company_profile
+
+        raw_req = (request.GET.get("req") or "").strip()
+        req = (
+            ShelfRequisition.objects.filter(pk=int(raw_req)).first()
+            if raw_req.isdigit()
+            else None
+        )
+        base = reverse("employees:store_shelf_stock")
+        if req is None:
+            messages.error(request, "That requisition was not found.")
+            return redirect(f"{base}?mode=requisitions")
+        document = document_from_requisition(req, get_company_profile())
+        return render(
+            request,
+            "items/shelf_requisition_print.html",
+            {
+                "document": document,
+                "company_name": document["company_name"],
+                "back_url": f"{base}?mode=requisitions",
+                "can_action": True,
+                "action_url": f"{base}?mode=requisition-doc&req={req.pk}",
+            },
+        )
+
+    if mode == "requisitions":
+        from items.shelf_requisition import list_requisitions
+
+        base = reverse("employees:store_shelf_stock")
+        return render(
+            request,
+            "employees/store_shelf_stock.html",
+            {
+                "profile": profile,
+                "meta": {
+                    "title": "Shelf requisitions",
+                    "headline": "Shelf requisitions",
+                    "summary": (
+                        "Requisitions submitted from the shelf stock pages — "
+                        "open one to print it, or mark it issued once the "
+                        "goods move."
+                    ),
+                    "icon": "files",
+                },
+                "shelf_mode": mode,
+                "shops": shops,
+                "shop": shop,
+                "shelf_items": [],
+                "suspended_items": [],
+                "suspended_item_count": 0,
+                "shelf_manage": False,
+                "shelf_item_count": 0,
+                "shelf_low_count": 0,
+                "shelf_total_display": "0",
+                "shelf_audits": False,
+                "shelf_audit_movements": [],
+                "shelf_audit_count": 0,
+                "shelf_report": None,
+                "shelf_report_download_url": "",
+                "report_range_label": "",
+                "item_stock_tracking": False,
+                "stock_req": _stock_requirements(),
+                "stock_out_reasons": _stock_out_reasons(),
+                "shelf_needs_staff_id": False,
+                "shelf_shop_field": True,
+                "shelf_unit_choices": SHELF_UNIT_CHOICES,
+                "shelf_categories": shelf_categories(),
+                "shelf_portion_items": portion_item_options(),
+                "shelf_portions_enabled": shelf_portions_enabled(),
+                "low_stock_popup": None,
+                "requisition_rows": list_requisitions(
+                    shops=shops,
+                    profile=profile,
+                    url_for=lambda row: (
+                        f"{base}?mode=requisition-doc&req={row.pk}"
+                    ),
+                ),
+                "requisition_url": (
+                    f"{base}?mode=requisition"
+                    f"&shop={(shop or shops[0]).pk}"
+                    if shops
+                    else ""
+                ),
+                "page_sidebar": sidebar_for_store_stock(
+                    EmployeeRole.COMPANY_STORE_MANAGER,
+                    profile=profile,
+                    active="shelf-requisitions",
+                ),
+            },
         )
 
     if mode == "movements" and shops:
@@ -853,6 +1006,16 @@ def store_shelf_stock(request):
             ),
             "icon": "clipboard-list",
         }
+    elif mode == "requisition":
+        meta = {
+            "title": "Shelf requisition",
+            "headline": "Shelf requisition",
+            "summary": (
+                "Pick the shelf items to request, set quantities and "
+                "prices, then generate a printable requisition."
+            ),
+            "icon": "clipboard-pen",
+        }
     audit_filter = {}
     audit_range = "day"
     shelf_audit_movements = []
@@ -927,6 +1090,30 @@ def store_shelf_stock(request):
                 "count": len(popup_shelf_rows),
                 "dismiss_key": f"store-shelf-stock:{profile.pk}",
             }
+    requisition_ctx = {}
+    if mode == "requisition" and shop is not None:
+        import json as _json
+
+        from items.shelf_requisition import shelf_requisition_context
+
+        requisition_ctx = shelf_requisition_context(
+            shops=[shop],
+            selected_shop=shop,
+            raw_items=request.GET.get("items"),
+        )
+        requisition_ctx.update(
+            {
+                "req_options_json": _json.dumps(
+                    requisition_ctx["req_options"]
+                ),
+                "req_actor": _actor_label(profile),
+                "req_shop_label": shop.name,
+                "req_back_url": (
+                    f"{reverse('employees:store_shelf_stock')}"
+                    f"?shop={shop.pk}"
+                ),
+            }
+        )
     return render(
         request,
         "employees/store_shelf_stock.html",
@@ -967,11 +1154,18 @@ def store_shelf_stock(request):
             "shelf_portion_items": portion_item_options(),
             "shelf_portions_enabled": shelf_portions_enabled(),
             "low_stock_popup": low_stock_popup,
+            "requisition_url": (
+                f"{reverse('employees:store_shelf_stock')}"
+                f"?mode=requisition&shop={shop.pk}"
+                if shop is not None
+                else ""
+            ),
             "page_sidebar": sidebar_for_store_stock(
                 EmployeeRole.COMPANY_STORE_MANAGER,
                 profile=profile,
                 active=f"shelf-{mode}",
             ),
+            **requisition_ctx,
         },
     )
 

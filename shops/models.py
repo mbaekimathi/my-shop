@@ -846,6 +846,123 @@ class ShopDaySession(models.Model):
         return self.closed_at is None
 
 
+class StoreTillSession(models.Model):
+    """Open/close till for a store workspace (stock money, not POS sales).
+
+    ``shop=None`` scopes the session to the central store till (Company
+    Store Manager); a shop row scopes it to that shop's store till (Shop
+    Store Manager). Like day sessions, activity attaches by time window —
+    the balance summary replays store/shop/shelf stock movements and store
+    till drawings stamped inside ``[activity_start, closed_at)``.
+    """
+
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name="store_till_sessions",
+        null=True,
+        blank=True,
+        help_text="Shop store till; blank means the central store till.",
+    )
+    opened_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    closed_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    opening_cash = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    opening_mpesa = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    opening_card = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    opening_till = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    closing_cash = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    closing_mpesa = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    closing_card = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    closing_till = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    opened_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.PROTECT,
+        related_name="store_tills_opened",
+    )
+    closed_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="store_tills_closed",
+    )
+
+    class Meta:
+        ordering = ["-opened_at"]
+        indexes = [
+            # get_open_store_till / get_last_closed_store_till per scope.
+            models.Index(
+                fields=["shop", "closed_at"], name="storetill_shop_closed_idx"
+            ),
+        ]
+
+    def __str__(self):
+        scope = self.shop.name if self.shop_id else "Central store"
+        state = "open" if self.is_open else "closed"
+        return f"{scope} store till ({state})"
+
+    @property
+    def is_open(self) -> bool:
+        return self.closed_at is None
+
+
+class StoreTillDrawing(models.Model):
+    """Money drawn from a store till, scoped like :class:`StoreTillSession`.
+
+    ``shop=None`` rows belong to the central store till. Drawn/released by
+    follow the owner-drawings audit shape: two distinct employees — the
+    person taking the money and the employee releasing it.
+    """
+
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name="store_till_drawings",
+        null=True,
+        blank=True,
+        help_text="Shop store till; blank means the central store till.",
+    )
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    cash_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    mpesa_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    card_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    till_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    drawn_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.PROTECT,
+        related_name="store_till_drawings_taken",
+        help_text="Person taking the money (drawer code).",
+    )
+    released_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.PROTECT,
+        related_name="store_till_drawings_released",
+        help_text="Employee releasing the money (authorising code).",
+    )
+    note = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["shop", "created_at"], name="storetill_draw_scope_idx"
+            ),
+        ]
+
+    def __str__(self):
+        scope = self.shop.name if self.shop_id else "Central store"
+        return f"{scope} store till drawing {self.amount}"
+
+
 class CompanyProfile(models.Model):
     """Company-wide identity details (singleton row)."""
 

@@ -16,7 +16,7 @@
       <h2>{{ meta.headline }}</h2>
       <p class="store-stock-lead">{{ meta.summary }}</p>
     </div>
-    {% if shop %}
+    {% if shop and shelf_mode != "requisitions" %}
     <dl class="store-stock-stats">
       <div class="store-stock-stat">
         <dt>Shelf items</dt>
@@ -30,6 +30,7 @@
     {% endif %}
   </header>
 
+  {% if shop or shelf_mode == "requisitions" %}
   {% if shop %}
   <section class="store-stock-panel" aria-labelledby="shelf-shop-title">
     <div class="store-stock-panel-head">
@@ -64,6 +65,7 @@
       </label>
     </form>
   </section>
+  {% endif %}
 
   {% if shelf_mode == "in" or shelf_mode == "out" %}
   <form
@@ -633,10 +635,19 @@
     </div>
     {% endif %}
   </section>
+  {% elif shelf_mode == "requisition" %}
+  <form class="store-stock-form" method="post" data-req-form>
+    {% csrf_token %}
+    <input type="hidden" name="shop" value="{{ shop.pk }}">
+    <input type="hidden" name="mode" value="requisition">
+    {% include "items/partials/shelf_requisition.html" %}
+  </form>
   {% elif shelf_mode == "audits" %}
   {% include "shops/partials/shelf_stock_audits.html" %}
+  {% elif shelf_mode == "requisitions" %}
+  {% include "items/partials/shelf_requisitions_list.html" %}
   {% else %}
-  {% include "shops/partials/shelf_stock_body.html" with shelf_readonly=True shelf_health=True %}
+  {% include "shops/partials/shelf_stock_body.html" with shelf_readonly=True shelf_health=True shelf_requisition=True %}
   {% endif %}
 
   {% else %}
@@ -669,5 +680,6 @@
 {% endif %}
 <script defer src="{% static 'js/stock-shelf.js' %}?v=15"></script>
 <script defer src="{% static 'js/store-stock.js' %}?v=8"></script>
+<script defer src="{% static 'js/shelf-requisition.js' %}?v=1"></script>
 {% include "employees/partials/movement_print_root.html" %}
 {% endblock %}

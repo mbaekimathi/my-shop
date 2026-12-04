@@ -286,6 +286,7 @@ DOC_NUMBER_PREFIX = {
     "goods_received": "G",
     "expense": "E",
     "shelf_movement": "ST",
+    "shelf_requisition": "REQ",
     "store_movement": "R",
     "prepayment": "A",
 }

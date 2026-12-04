@@ -2419,6 +2419,44 @@
   background: color-mix(in srgb, var(--teal) 8%, var(--surface));
 }
 
+/* Requisition pick column — sticky to the left, ahead of the item column. */
+.stock-matrix--list .stock-matrix-pick-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 2.4rem;
+  min-width: 2.4rem;
+  padding-right: 0;
+  text-align: center;
+  background: var(--surface);
+  box-shadow: 1px 0 0 var(--line);
+}
+
+.stock-matrix--list thead .stock-matrix-pick-col {
+  z-index: 3;
+  background: color-mix(in srgb, var(--teal) 6%, var(--surface));
+}
+
+.stock-matrix--list tbody tr:nth-child(even) .stock-matrix-pick-col {
+  background: color-mix(in srgb, var(--line) 35%, var(--surface));
+}
+
+.stock-matrix--list tbody tr:hover .stock-matrix-pick-col {
+  background: color-mix(in srgb, var(--teal) 8%, var(--surface));
+}
+
+.stock-matrix--list .stock-matrix-pick-col ~ .stock-matrix-item-col {
+  left: 2.4rem;
+}
+
+.stock-matrix-pick-col input[type="checkbox"] {
+  width: 0.95rem;
+  height: 0.95rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .stock-matrix--list tbody tr:last-child th,
 .stock-matrix--list tbody tr:last-child td {
   border-bottom: 0;

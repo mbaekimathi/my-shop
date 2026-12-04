@@ -26,6 +26,17 @@
         <p>Type a quantity, then press <strong>Add</strong> or <strong>Remove</strong>.</p>
         {% endif %}
       </div>
+      {% if shelf_requisition %}
+      <button
+        type="button"
+        class="store-stock-btn store-stock-btn--ghost"
+        data-req-open
+        data-req-url="{{ requisition_url }}"
+        title="Tick shelf items below, then generate a requisition"
+      >
+        <i data-lucide="clipboard-pen" aria-hidden="true"></i> Requisition
+      </button>
+      {% endif %}
       <label class="store-stock-filter">
         <i data-lucide="search" aria-hidden="true"></i>
         <input
@@ -43,6 +54,11 @@
       <table class="store-stock-table">
         <thead>
           <tr>
+            {% if shelf_requisition %}
+            <th scope="col" class="shelf-req-col" title="Pick for requisition">
+              <input type="checkbox" data-req-pick-all aria-label="Pick all shelf items">
+            </th>
+            {% endif %}
             <th scope="col">Shelf item</th>
             <th scope="col" class="store-stock-col-qty">Last buy price</th>
             <th scope="col" class="store-stock-col-qty">On shelf</th>
@@ -54,13 +70,18 @@
         <tbody>
           {% for row in shelf_items %}
           {% ifchanged row.category %}
-          {% with change_col=shelf_readonly|yesno:"0,1" manage_col=shelf_manage|yesno:"1,0" health_col=shelf_health|yesno:"1,0" %}
+          {% with change_col=shelf_readonly|yesno:"0,1" manage_col=shelf_manage|yesno:"1,0" health_col=shelf_health|yesno:"1,0" req_col=shelf_requisition|yesno:"1,0" %}
           <tr class="store-stock-cat-row" data-store-cat-row>
-            <td colspan="{{ 3|add:change_col|add:manage_col|add:health_col }}">{{ row.category|default:"Uncategorised" }}</td>
+            <td colspan="{{ 3|add:change_col|add:manage_col|add:health_col|add:req_col }}">{{ row.category|default:"Uncategorised" }}</td>
           </tr>
           {% endwith %}
           {% endifchanged %}
           <tr class="store-stock-row" data-shelf-row="{{ row.id }}" data-store-items-row data-search="{{ row.search_text }}">
+            {% if shelf_requisition %}
+            <td class="shelf-req-col" data-label="Pick">
+              <input type="checkbox" data-req-pick value="{{ row.id }}" aria-label="Pick {{ row.name }} for the requisition">
+            </td>
+            {% endif %}
             <td data-label="Item">
               <div class="store-stock-item-cell">
                 <span class="store-stock-item-head">

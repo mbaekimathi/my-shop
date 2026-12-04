@@ -8,6 +8,7 @@ from . import (  # noqa: F401 — registers role_segment converter
     converters,
     hr_views,
     store_stock_views,
+    store_till_views,
     views,
 )
 from communications import views as communications_views
@@ -362,6 +363,21 @@ urlpatterns = [
         "company-store-manager/store-stock/api/employees/",
         store_stock_views.store_stock_employee_search,
         name="store_stock_employee_search",
+    ),
+    path(
+        "company-store-manager/till/",
+        store_till_views.company_store_till,
+        name="store_till",
+    ),
+    path(
+        "<role_segment:role_segment>/store-till/",
+        store_till_views.role_store_till,
+        name="role_store_till",
+    ),
+    path(
+        "<role_segment:role_segment>/store-till/<int:shop_id>/",
+        store_till_views.role_store_till_shop,
+        name="role_store_till_shop",
     ),
     path(
         "stock-movement-receipt/",

@@ -213,6 +213,8 @@
   }
 
   if (mode === "view") return;
+  // Requisition lines post natively — no bulk in/out/request machinery.
+  if (mode === "requisition" || mode === "requisitions") return;
 
   const serialCheckUrl =
     form.getAttribute("data-serial-check-url") ||

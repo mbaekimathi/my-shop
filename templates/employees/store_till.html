@@ -1,0 +1,871 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}{{ meta.title }} — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section
+  class="item-panel item-panel--dense item-panel--shop-day shop-day-page till-page"
+  data-animate="rise"
+>
+  <div class="shop-day-shell">
+    <header class="item-panel-head shop-day-head">
+      <div class="item-panel-head-top">
+        <div class="shop-day-head-copy">
+          <p class="stock-kicker">
+            <i data-lucide="landmark" aria-hidden="true"></i>
+            {{ scope_label }}
+          </p>
+          <h2>
+            {% if stale_open %}
+            Close yesterday’s till
+            {% else %}
+            Store till
+            {% endif %}
+          </h2>
+          <p>
+            {% if stale_open %}
+            Close with counted balances, then open a fresh till.
+            {% elif is_open %}
+            Record drawings as they happen, then close when done.
+            {% else %}
+            Enter opening balances to start the store till.
+            {% endif %}
+          </p>
+        </div>
+        <p class="shop-day-badge{% if is_open and not stale_open %} is-open{% else %} is-closed{% endif %}">
+          <i data-lucide="{% if is_open and not stale_open %}radio{% elif stale_open %}alert-triangle{% else %}moon{% endif %}" aria-hidden="true"></i>
+          {% if stale_open %}
+          Left open
+          {% elif is_open %}
+          Open
+          {% else %}
+          Closed
+          {% endif %}
+        </p>
+      </div>
+    </header>
+
+    {% if report_session and not report_session.is_open %}
+    <div class="till-banner" role="note">
+      <i data-lucide="history" aria-hidden="true"></i>
+      <p>
+        Viewing a <strong>closed till</strong> — opened
+        {{ report_session.opened_at|date:"d M · H:i" }}{% if report_session.closed_at %}
+        · closed {{ report_session.closed_at|date:"d M · H:i" }}{% endif %}.
+      </p>
+      {% if is_open %}
+      <a href="{{ request.path }}">Back to live till</a>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    {% if report_session and summary %}
+    <div class="till-live-grid">
+      <section class="shop-day-live" aria-label="Store till money">
+        <div class="shop-day-live-hero">
+          <div class="shop-day-live-icon" aria-hidden="true">
+            <i data-lucide="wallet"></i>
+          </div>
+          <div class="shop-day-live-copy">
+            <p class="shop-day-live-label">
+              {% if report_session.is_open %}In till now{% else %}Counted at close{% endif %}
+            </p>
+            <strong class="shop-day-live-total">
+              <span>KSh</span><em>{% if report_session.is_open %}{{ summary.expected_total|floatformat:0 }}{% else %}{{ summary.closing_total|default:0|floatformat:0 }}{% endif %}</em>
+            </strong>
+          </div>
+          <ul class="shop-day-live-split">
+            {% if balance_channels.cash %}
+            <li class="is-cash">
+              <i data-lucide="banknote" aria-hidden="true"></i>
+              <span>Cash</span>
+              <em>{% if report_session.is_open %}{{ summary.expected_cash|floatformat:0 }}{% else %}{{ summary.closing_cash|default:0|floatformat:0 }}{% endif %}</em>
+            </li>
+            {% endif %}
+            {% if balance_channels.mpesa %}
+            <li class="is-mpesa">
+              <i data-lucide="smartphone" aria-hidden="true"></i>
+              <span>M-Pesa</span>
+              <em>{% if report_session.is_open %}{{ summary.expected_mpesa|floatformat:0 }}{% else %}{{ summary.closing_mpesa|default:0|floatformat:0 }}{% endif %}</em>
+            </li>
+            {% endif %}
+            {% if balance_channels.card %}
+            <li class="is-card">
+              <i data-lucide="credit-card" aria-hidden="true"></i>
+              <span>Card</span>
+              <em>{% if report_session.is_open %}{{ summary.expected_card|floatformat:0 }}{% else %}{{ summary.closing_card|default:0|floatformat:0 }}{% endif %}</em>
+            </li>
+            {% endif %}
+            {% if balance_channels.till %}
+            <li class="is-till">
+              <i data-lucide="store" aria-hidden="true"></i>
+              <span>M-Pesa Till</span>
+              <em>{% if report_session.is_open %}{{ summary.expected_till|floatformat:0 }}{% else %}{{ summary.closing_till|default:0|floatformat:0 }}{% endif %}</em>
+            </li>
+            {% endif %}
+          </ul>
+        </div>
+        <details class="shop-day-live-detail">
+          <summary>
+            <i data-lucide="list-tree" aria-hidden="true"></i>
+            <span>Breakdown</span>
+          </summary>
+          <ul>
+            <li><span>Opened with</span><em>{{ summary.opening_total|floatformat:0 }}</em></li>
+            <li><span>Stock in value</span><em>{{ summary.stock_in_value|floatformat:0 }}</em></li>
+            <li><span>Stock out value</span><em>{{ summary.stock_out_value|floatformat:0 }}</em></li>
+            <li><span>Trade out value</span><em>{{ summary.trade_out_value|floatformat:0 }}</em></li>
+            <li><span>Trade in value</span><em>{{ summary.trade_in_value|floatformat:0 }}</em></li>
+            <li><span>Stock bought (paid)</span><em>−{{ summary.stock_bought|floatformat:0 }}</em></li>
+            <li><span>Stock-out refunds</span><em>+{{ summary.stock_refunds|floatformat:0 }}</em></li>
+            {% if balance_channels.multi %}
+            {% if balance_channels.cash %}
+            <li><span>Drawings (cash)</span><em>−{{ summary.drawings_cash|floatformat:0 }}</em></li>
+            {% endif %}
+            {% if balance_channels.mpesa %}
+            <li><span>Drawings (M-Pesa)</span><em>−{{ summary.drawings_mpesa|floatformat:0 }}</em></li>
+            {% endif %}
+            {% if balance_channels.card %}
+            <li><span>Drawings (card)</span><em>−{{ summary.drawings_card|floatformat:0 }}</em></li>
+            {% endif %}
+            {% if balance_channels.till %}
+            <li><span>Drawings (M-Pesa Till)</span><em>−{{ summary.drawings_till|floatformat:0 }}</em></li>
+            {% endif %}
+            {% else %}
+            <li><span>Drawings</span><em>−{{ summary.drawings_paid|floatformat:0 }}</em></li>
+            {% endif %}
+            <li><span>Expected in till</span><em>{{ summary.expected_total|floatformat:0 }}</em></li>
+            {% if not report_session.is_open and summary.variance_total != None %}
+            <li><span>Closing variance</span><em>{{ summary.variance_total|floatformat:0 }}</em></li>
+            {% endif %}
+          </ul>
+          <p class="shop-day-live-meta">
+            <i data-lucide="clock-3" aria-hidden="true"></i>
+            Opened {{ report_session.opened_at|date:"d M · H:i" }}
+            by {{ report_session.opened_by.user.get_full_name|default:report_session.opened_by.user.username }}
+            {% if not report_session.is_open and report_session.closed_at %}
+            · closed {{ report_session.closed_at|date:"d M · H:i" }}
+            {% if report_session.closed_by %}by {{ report_session.closed_by.user.get_full_name|default:report_session.closed_by.user.username }}{% endif %}
+            {% endif %}
+          </p>
+        </details>
+      </section>
+
+      <section class="till-kpis" aria-label="Window totals">
+        <p class="till-kpis-title">
+          Window totals · {{ summary.window_start|date:"d M · H:i" }} →
+          {% if report_session.is_open %}now{% else %}{{ summary.window_end|date:"d M · H:i" }}{% endif %}
+        </p>
+        <div class="home-money-stats">
+          <div class="home-stat">
+            <span class="home-stat-icon" aria-hidden="true"><i data-lucide="package-plus"></i></span>
+            <span class="home-stat-text">
+              <span class="home-stat-label">Stock in value</span>
+              <strong class="home-stat-value">KSh {{ summary.stock_in_value|floatformat:0 }}</strong>
+              <small>{{ report.stock_in_rows|length }} line{{ report.stock_in_rows|length|pluralize }}</small>
+            </span>
+          </div>
+          <div class="home-stat">
+            <span class="home-stat-icon" aria-hidden="true"><i data-lucide="package-minus"></i></span>
+            <span class="home-stat-text">
+              <span class="home-stat-label">Stock out value</span>
+              <strong class="home-stat-value">KSh {{ summary.stock_out_value|floatformat:0 }}</strong>
+              <small>{{ report.stock_out_rows|length }} line{{ report.stock_out_rows|length|pluralize }}</small>
+            </span>
+          </div>
+          <div class="home-stat">
+            <span class="home-stat-icon" aria-hidden="true"><i data-lucide="repeat"></i></span>
+            <span class="home-stat-text">
+              <span class="home-stat-label">Trade out value</span>
+              <strong class="home-stat-value">KSh {{ summary.trade_out_value|floatformat:0 }}</strong>
+              <small>in {{ summary.trade_in_value|floatformat:0 }}</small>
+            </span>
+          </div>
+          <div class="home-stat">
+            <span class="home-stat-icon" aria-hidden="true"><i data-lucide="truck"></i></span>
+            <span class="home-stat-text">
+              <span class="home-stat-label">Stock bought</span>
+              <strong class="home-stat-value">KSh {{ summary.stock_bought|floatformat:0 }}</strong>
+              <small>paid from till</small>
+            </span>
+          </div>
+          <div class="home-stat">
+            <span class="home-stat-icon" aria-hidden="true"><i data-lucide="rotate-ccw"></i></span>
+            <span class="home-stat-text">
+              <span class="home-stat-label">Refunds received</span>
+              <strong class="home-stat-value">KSh {{ summary.stock_refunds|floatformat:0 }}</strong>
+              <small>stock-out refunds</small>
+            </span>
+          </div>
+          <div class="home-stat">
+            <span class="home-stat-icon" aria-hidden="true"><i data-lucide="hand-coins"></i></span>
+            <span class="home-stat-text">
+              <span class="home-stat-label">Drawings</span>
+              <strong class="home-stat-value">KSh {{ summary.drawings_paid|floatformat:0 }}</strong>
+              <small>{{ summary.drawings_count }} recorded</small>
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+    {% elif not is_open %}
+    <div class="shop-day-status">
+      <div class="shop-day-status-icon" aria-hidden="true">
+        <i data-lucide="door-closed"></i>
+      </div>
+      <div>
+        <strong>Till is closed</strong>
+        <p>No store till recorded yet.</p>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if report_session and summary %}
+    <section class="till-ledger" data-till-ledger>
+      <header class="till-ledger-head">
+        <h3>
+          <i data-lucide="list" aria-hidden="true"></i>
+          Till window activity
+        </h3>
+        <p>
+          {{ summary.window_start|date:"d M · H:i" }} →
+          {% if report_session.is_open %}now{% else %}{{ summary.window_end|date:"d M · H:i" }}{% endif %}
+        </p>
+      </header>
+
+      <nav class="dr-tabs" role="tablist" aria-label="Till activity" data-till-tabs>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "in" %} is-active{% endif %}"
+          data-till-tab="in"
+          aria-selected="{% if active_tab == "in" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="package-plus" aria-hidden="true"></i>
+          Stock in
+          <span class="till-tab-count">{{ report.stock_in_rows|length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "out" %} is-active{% endif %}"
+          data-till-tab="out"
+          aria-selected="{% if active_tab == "out" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="package-minus" aria-hidden="true"></i>
+          Stock out
+          <span class="till-tab-count">{{ report.stock_out_rows|length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "trades" %} is-active{% endif %}"
+          data-till-tab="trades"
+          aria-selected="{% if active_tab == "trades" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="repeat" aria-hidden="true"></i>
+          Trades
+          <span class="till-tab-count">{{ report.trade_rows|length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "transfers" %} is-active{% endif %}"
+          data-till-tab="transfers"
+          aria-selected="{% if active_tab == "transfers" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="arrow-left-right" aria-hidden="true"></i>
+          Transfers
+          <span class="till-tab-count">{{ report.transfer_rows|length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "drawings" %} is-active{% endif %}"
+          data-till-tab="drawings"
+          aria-selected="{% if active_tab == "drawings" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="hand-coins" aria-hidden="true"></i>
+          Drawings
+          <span class="till-tab-count">{{ report.drawing_rows|length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "requisitions" %} is-active{% endif %}"
+          data-till-tab="requisitions"
+          aria-selected="{% if active_tab == "requisitions" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="clipboard-list" aria-hidden="true"></i>
+          Requisitions
+          <span class="till-tab-count">{{ report.requisition_rows|length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="dr-tab{% if active_tab == "sessions" %} is-active{% endif %}"
+          data-till-tab="sessions"
+          aria-selected="{% if active_tab == "sessions" %}true{% else %}false{% endif %}"
+        >
+          <i data-lucide="history" aria-hidden="true"></i>
+          Sessions
+          <span class="till-tab-count">{{ history|length }}</span>
+        </button>
+      </nav>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="in"
+        {% if active_tab != "in" %}hidden{% endif %}
+      >
+        {% if report.stock_in_rows %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Item</th>
+                <th scope="col" class="store-stock-col-qty">Qty</th>
+                <th scope="col">Unit</th>
+                <th scope="col">Value</th>
+                <th scope="col">Payment</th>
+                <th scope="col">Supplier</th>
+                <th scope="col">By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report.stock_in_rows|slice:":50" %}
+              <tr class="store-stock-row">
+                <td data-label="When">{{ row.at|date:"d M · H:i" }}</td>
+                <td data-label="Item">
+                  {{ row.item }}
+                  {% if row.reason_label %}<span class="store-stock-item-cat-mobile">{{ row.reason_label }}</span>{% endif %}
+                  {% if row.source_label %}<span class="store-stock-item-cat-mobile">{{ row.source_label }}</span>{% endif %}
+                  {% if row.note %}<span class="store-stock-item-cat-mobile">{{ row.note }}</span>{% endif %}
+                </td>
+                <td class="store-stock-col-qty" data-label="Qty">+{{ row.qty|floatformat:"-3" }}</td>
+                <td data-label="Unit">{{ row.unit_value|floatformat:0 }}</td>
+                <td data-label="Value">{{ row.value|floatformat:0 }}</td>
+                <td data-label="Payment">
+                  {{ row.payment_label|default:"—" }}
+                  {% if row.money_out %}<span class="store-stock-item-cat-mobile">−{{ row.money_out|floatformat:0 }}</span>{% endif %}
+                </td>
+                <td data-label="Supplier">{{ row.supplier|default:"—" }}</td>
+                <td data-label="By">{{ row.by }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="package-plus" aria-hidden="true"></i>
+          <p>
+            <strong>No stock in</strong>
+            Nothing was stocked into this scope during the window.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="out"
+        {% if active_tab != "out" %}hidden{% endif %}
+      >
+        {% if report.stock_out_rows %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Item</th>
+                <th scope="col" class="store-stock-col-qty">Qty</th>
+                <th scope="col">Unit</th>
+                <th scope="col">Value</th>
+                <th scope="col">Reason</th>
+                <th scope="col">Refund</th>
+                <th scope="col">By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report.stock_out_rows|slice:":50" %}
+              <tr class="store-stock-row">
+                <td data-label="When">{{ row.at|date:"d M · H:i" }}</td>
+                <td data-label="Item">
+                  {{ row.item }}
+                  {% if row.source_label %}<span class="store-stock-item-cat-mobile">{{ row.source_label }}</span>{% endif %}
+                  {% if row.note %}<span class="store-stock-item-cat-mobile">{{ row.note }}</span>{% endif %}
+                </td>
+                <td class="store-stock-col-qty" data-label="Qty">−{{ row.qty|floatformat:"-3" }}</td>
+                <td data-label="Unit">{{ row.unit_value|floatformat:0 }}</td>
+                <td data-label="Value">{{ row.value|floatformat:0 }}</td>
+                <td data-label="Reason">{{ row.reason_label|default:"—" }}</td>
+                <td data-label="Refund">{% if row.money_in %}+{{ row.money_in|floatformat:0 }}{% else %}—{% endif %}</td>
+                <td data-label="By">{{ row.by }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="package-minus" aria-hidden="true"></i>
+          <p>
+            <strong>No stock out</strong>
+            Nothing moved out during this till window.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="trades"
+        {% if active_tab != "trades" %}hidden{% endif %}
+      >
+        {% if report.trade_rows %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Dir</th>
+                <th scope="col">Item</th>
+                <th scope="col" class="store-stock-col-qty">Qty</th>
+                <th scope="col">Unit</th>
+                <th scope="col">Value</th>
+                <th scope="col">Reason</th>
+                <th scope="col">By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report.trade_rows|slice:":50" %}
+              <tr class="store-stock-row">
+                <td data-label="When">{{ row.at|date:"d M · H:i" }}</td>
+                <td data-label="Dir">
+                  <span class="till-dir till-dir--{{ row.direction }}">
+                    {% if row.direction == "in" %}In{% else %}Out{% endif %}
+                  </span>
+                </td>
+                <td data-label="Item">
+                  {{ row.item }}
+                  {% if row.source_label %}<span class="store-stock-item-cat-mobile">{{ row.source_label }}</span>{% endif %}
+                  {% if row.note %}<span class="store-stock-item-cat-mobile">{{ row.note }}</span>{% endif %}
+                </td>
+                <td class="store-stock-col-qty" data-label="Qty">{% if row.direction == "in" %}+{% else %}−{% endif %}{{ row.qty|floatformat:"-3" }}</td>
+                <td data-label="Unit">{{ row.unit_value|floatformat:0 }}</td>
+                <td data-label="Value">{{ row.value|floatformat:0 }}</td>
+                <td data-label="Reason">{{ row.reason_label|default:"—" }}</td>
+                <td data-label="By">{{ row.by }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="repeat" aria-hidden="true"></i>
+          <p>
+            <strong>No trades</strong>
+            No trade-outs or trade-ins in this till window.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="transfers"
+        {% if active_tab != "transfers" %}hidden{% endif %}
+      >
+        {% if report.transfer_rows %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Dir</th>
+                <th scope="col">Item</th>
+                <th scope="col" class="store-stock-col-qty">Qty</th>
+                <th scope="col">Value</th>
+                <th scope="col">Details</th>
+                <th scope="col">By</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report.transfer_rows|slice:":50" %}
+              <tr class="store-stock-row">
+                <td data-label="When">{{ row.at|date:"d M · H:i" }}</td>
+                <td data-label="Dir">
+                  <span class="till-dir till-dir--{{ row.direction }}">
+                    {% if row.direction == "in" %}In{% else %}Out{% endif %}
+                  </span>
+                </td>
+                <td data-label="Item">{{ row.item }}</td>
+                <td class="store-stock-col-qty" data-label="Qty">{% if row.direction == "in" %}+{% else %}−{% endif %}{{ row.qty|floatformat:"-3" }}</td>
+                <td data-label="Value">{{ row.value|floatformat:0 }}</td>
+                <td data-label="Details">{{ row.detail|default:"—" }}</td>
+                <td data-label="By">{{ row.by }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="arrow-left-right" aria-hidden="true"></i>
+          <p>
+            <strong>No transfers</strong>
+            No stock transfers in this till window.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="drawings"
+        {% if active_tab != "drawings" %}hidden{% endif %}
+      >
+        {% if report.drawing_rows %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Drawer</th>
+                <th scope="col">Released by</th>
+                {% if balance_channels.cash %}<th scope="col">Cash</th>{% endif %}
+                {% if balance_channels.mpesa %}<th scope="col">M-Pesa</th>{% endif %}
+                {% if balance_channels.card %}<th scope="col">Card</th>{% endif %}
+                {% if balance_channels.till %}<th scope="col">M-Pesa Till</th>{% endif %}
+                <th scope="col">Total</th>
+                <th scope="col">Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report.drawing_rows %}
+              <tr class="store-stock-row">
+                <td data-label="When">{{ row.at|date:"d M · H:i" }}</td>
+                <td data-label="Drawer">{{ row.drawer }}</td>
+                <td data-label="Released by">{{ row.released_by }}</td>
+                {% if balance_channels.cash %}<td data-label="Cash">{{ row.cash|floatformat:0 }}</td>{% endif %}
+                {% if balance_channels.mpesa %}<td data-label="M-Pesa">{{ row.mpesa|floatformat:0 }}</td>{% endif %}
+                {% if balance_channels.card %}<td data-label="Card">{{ row.card|floatformat:0 }}</td>{% endif %}
+                {% if balance_channels.till %}<td data-label="M-Pesa Till">{{ row.till|floatformat:0 }}</td>{% endif %}
+                <td data-label="Total"><strong>{{ row.amount|floatformat:0 }}</strong></td>
+                <td data-label="Note">{{ row.note|default:"—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="hand-coins" aria-hidden="true"></i>
+          <p>
+            <strong>No drawings</strong>
+            No till drawings recorded in this window.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="requisitions"
+        {% if active_tab != "requisitions" %}hidden{% endif %}
+      >
+        {% if report.requisition_rows %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Requisition</th>
+                <th scope="col">Shop</th>
+                <th scope="col" class="store-stock-col-qty">Items</th>
+                <th scope="col">Total</th>
+                <th scope="col">Status</th>
+                <th scope="col">Requested by</th>
+                <th scope="col">Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in report.requisition_rows %}
+              <tr class="store-stock-row">
+                <td data-label="When">{{ row.at|date:"d M · H:i" }}</td>
+                <td data-label="Requisition">{{ row.number }}</td>
+                <td data-label="Shop">{{ row.shop_label }}</td>
+                <td class="store-stock-col-qty" data-label="Items">{{ row.item_count }}</td>
+                <td data-label="Total">{{ row.grand_total|floatformat:0 }}</td>
+                <td data-label="Status"><span class="till-pill">{{ row.status_label }}</span></td>
+                <td data-label="Requested by">{{ row.requested_by }}</td>
+                <td data-label="Note">{{ row.note|default:"—" }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="clipboard-list" aria-hidden="true"></i>
+          <p>
+            <strong>No requisitions</strong>
+            No shelf requisitions in this till window.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <div
+        class="dr-tabpanel till-panel"
+        role="tabpanel"
+        data-till-panel="sessions"
+        {% if active_tab != "sessions" %}hidden{% endif %}
+      >
+        {% if history %}
+        <div class="store-stock-table-wrap">
+          <table class="store-stock-table">
+            <thead>
+              <tr>
+                <th scope="col">Opened</th>
+                <th scope="col">Opened by</th>
+                <th scope="col">Closed</th>
+                <th scope="col">Closed by</th>
+                <th scope="col">Opened with</th>
+                <th scope="col">Closed with</th>
+                <th scope="col"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for session in history %}
+              <tr class="store-stock-row{% if session.is_viewing %} is-viewing{% endif %}">
+                <td data-label="Opened">{{ session.opened_at|date:"d M · H:i" }}</td>
+                <td data-label="Opened by">{{ session.opened_by.user.get_full_name|default:session.opened_by.user.username }}</td>
+                <td data-label="Closed">{% if session.closed_at %}{{ session.closed_at|date:"d M · H:i" }}{% else %}<em>open</em>{% endif %}</td>
+                <td data-label="Closed by">{% if session.closed_by %}{{ session.closed_by.user.get_full_name|default:session.closed_by.user.username }}{% else %}—{% endif %}</td>
+                <td data-label="Opened with">{{ session.opening_total|floatformat:0 }}</td>
+                <td data-label="Closed with">{% if session.closing_total != None %}{{ session.closing_total|floatformat:0 }}{% else %}—{% endif %}</td>
+                <td data-label="">
+                  {% if session.is_viewing %}
+                  <span class="btn btn--ghost" aria-current="page"><i data-lucide="eye" aria-hidden="true"></i> Viewing</span>
+                  {% else %}
+                  <a class="btn btn--ghost" href="?session={{ session.pk }}"><i data-lucide="eye" aria-hidden="true"></i> View</a>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="till-empty">
+          <i data-lucide="history" aria-hidden="true"></i>
+          <p>
+            <strong>No sessions</strong>
+            No store till sessions recorded yet.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+
+{% block workspace_overlays %}
+{{ block.super }}
+{% if can_record_drawing %}
+<div
+  class="workspace-modal"
+  data-modal="store-till-drawing"
+  {% if not drawing_errors %}hidden aria-hidden="true"{% endif %}
+>
+  <div class="workspace-modal-backdrop" data-modal-close="store-till-drawing"></div>
+  <div
+    class="workspace-modal-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="store-till-drawing-title"
+  >
+    <div class="workspace-modal-head">
+      <div>
+        <h2 id="store-till-drawing-title">Record a drawing</h2>
+        <p>Money drawn from the store till — needs the releasing employee ID and the drawer's ID.</p>
+      </div>
+      <button
+        class="workspace-icon-btn"
+        type="button"
+        aria-label="Close"
+        data-modal-close="store-till-drawing"
+      >
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+    {% if is_open %}
+    <form method="post" class="shop-day-form" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="drawing">
+      {% if drawing_errors %}
+      <div class="form-alert" role="alert">
+        {% for error in drawing_errors %}<p>{{ error }}</p>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="shop-day-form-body">
+        <div class="shop-day-balances">
+          {% if balance_channels.cash %}
+          <label class="shop-cart-input is-cash">
+            <span><i data-lucide="banknote" aria-hidden="true"></i> Cash</span>
+            <input type="text" name="cash_amount" inputmode="decimal" value="{{ drawing_data.cash_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+          {% if balance_channels.mpesa %}
+          <label class="shop-cart-input is-mpesa">
+            <span><i data-lucide="smartphone" aria-hidden="true"></i> M-Pesa</span>
+            <input type="text" name="mpesa_amount" inputmode="decimal" value="{{ drawing_data.mpesa_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+          {% if balance_channels.card %}
+          <label class="shop-cart-input is-card">
+            <span><i data-lucide="credit-card" aria-hidden="true"></i> Card</span>
+            <input type="text" name="card_amount" inputmode="decimal" value="{{ drawing_data.card_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+          {% if balance_channels.till %}
+          <label class="shop-cart-input is-till">
+            <span><i data-lucide="store" aria-hidden="true"></i> M-Pesa Till</span>
+            <input type="text" name="till_amount" inputmode="decimal" value="{{ drawing_data.till_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+        </div>
+        <label class="shop-cart-input">
+          <span><i data-lucide="pencil" aria-hidden="true"></i> Note <em>optional</em></span>
+          <input type="text" name="note" maxlength="255" value="{{ drawing_data.note }}" placeholder="What is the drawing for?">
+        </label>
+        <div class="shop-day-balances">
+          <label class="shop-cart-input">
+            <span><i data-lucide="key-round" aria-hidden="true"></i> Employee ID (releasing)</span>
+            <input type="text" name="login_code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 digits" value="{{ drawing_data.login_code }}" required>
+          </label>
+          <label class="shop-cart-input">
+            <span><i data-lucide="key-round" aria-hidden="true"></i> Person drawing ID</span>
+            <input type="text" name="drawer_login_code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 digits" value="{{ drawing_data.drawer_login_code }}" required>
+          </label>
+        </div>
+        <div class="shop-day-actions">
+          <button type="submit" class="btn btn--primary">
+            <i data-lucide="hand-coins" aria-hidden="true"></i>
+            Record drawing
+          </button>
+        </div>
+      </div>
+    </form>
+    {% else %}
+    <p class="store-till-modal-note">Open the store till before recording a drawing.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div
+  class="workspace-modal"
+  data-modal="store-till-balance"
+  {% if not form_errors %}hidden aria-hidden="true"{% endif %}
+>
+  <div class="workspace-modal-backdrop" data-modal-close="store-till-balance"></div>
+  <div
+    class="workspace-modal-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="store-till-balance-title"
+  >
+    <div class="workspace-modal-head">
+      <div>
+        <h2 id="store-till-balance-title">{% if is_open %}Close store till{% else %}Open store till{% endif %}</h2>
+        <p>
+          {% if is_open %}
+          Count {{ balance_channels.count_copy }}, enter staff ID.
+          {% else %}
+          Enter {{ balance_channels.count_copy }} to start.
+          {% endif %}
+        </p>
+      </div>
+      <button
+        class="workspace-icon-btn"
+        type="button"
+        aria-label="Close"
+        data-modal-close="store-till-balance"
+      >
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+    <form method="post" class="shop-day-form shop-day-form--primary" novalidate>
+      {% csrf_token %}
+      {% if form_errors %}
+      <div class="form-alert" role="alert">
+        {% for error in form_errors %}<p>{{ error }}</p>{% endfor %}
+      </div>
+      {% endif %}
+      <div class="shop-day-form-body">
+        <div class="shop-day-balances">
+          {% if balance_channels.cash %}
+          <label class="shop-cart-input is-cash">
+            <span><i data-lucide="banknote" aria-hidden="true"></i> Cash</span>
+            <input type="text" name="cash_amount" inputmode="decimal" required value="{{ form_data.cash_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+          {% if balance_channels.mpesa %}
+          <label class="shop-cart-input is-mpesa">
+            <span><i data-lucide="smartphone" aria-hidden="true"></i> M-Pesa</span>
+            <input type="text" name="mpesa_amount" inputmode="decimal" required value="{{ form_data.mpesa_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+          {% if balance_channels.card %}
+          <label class="shop-cart-input is-card">
+            <span><i data-lucide="credit-card" aria-hidden="true"></i> Card</span>
+            <input type="text" name="card_amount" inputmode="decimal" required value="{{ form_data.card_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+          {% if balance_channels.till %}
+          <label class="shop-cart-input is-till">
+            <span><i data-lucide="store" aria-hidden="true"></i> M-Pesa Till</span>
+            <input type="text" name="till_amount" inputmode="decimal" required value="{{ form_data.till_amount }}" placeholder="0">
+          </label>
+          {% endif %}
+        </div>
+        <label class="shop-cart-input">
+          <span><i data-lucide="key-round" aria-hidden="true"></i> Staff ID</span>
+          <input type="text" name="login_code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6 digits" value="{{ form_data.login_code }}" required>
+        </label>
+        <div class="shop-day-actions">
+          {% if back_url %}
+          <a class="btn btn--ghost" href="{{ back_url }}">
+            <i data-lucide="arrow-left" aria-hidden="true"></i>
+            Back
+          </a>
+          {% endif %}
+          <button type="submit" class="btn btn--primary">
+            <i data-lucide="{% if is_open %}lock{% else %}unlock{% endif %}" aria-hidden="true"></i>
+            {% if is_open %}Close till{% else %}Open till{% endif %}
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script defer src="{% static 'js/store-till.js' %}?v=1"></script>
+{% endblock %}

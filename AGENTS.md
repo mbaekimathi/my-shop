@@ -334,6 +334,20 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (Task Scheduler / cron) if takes must close with zero site traffic.
 
 ## Online stock take saved counts (`?mode=online-stock-take`)
+- The URL serves two sheet kinds — `&stock=item` (sellable catalog) and
+  `&stock=shelf` (shelf items) via `online_stock_take_page` /
+  `shelf_online_stock_take_page` (`items/views.py`). For roles that aren't
+  item-only (everything except IT_SUPPORT/COMPANY_ACCOUNTANT), the bare
+  URL **defaults to the shelf sheet** when any in-scope shop runs shelf
+  mode (`online_stock_take_defaults_shelf`, driven by
+  `shop_stock_mode_flags`); `&stock=item` reaches the item sheet
+  explicitly. IT support / company accountant still land on items (their
+  split sidebar links carry `&stock=` explicitly). Both pages render an
+  `ax-tabs`/`item-panel-tabs` **Items | Shelf items** bar
+  (`online_take_tabs`, preserving shop/date filters) when the profile has
+  shelf-mode shops in scope, and the page's
+  `data-online-stock-take-url` carries the kind so JS POSTs, sync polls
+  and download/print links stay on the right handler.
 - The counted-items cart footer has **Save count / Download / Print**. Save
   count flushes the debounced autosave lines then freezes the day's filled
   lines into `OnlineStockTakeSavedCount` (`stock_kind` `item`/`shelf`, JSON
@@ -1529,6 +1543,77 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `extra_roles` CSV `store_manager` → `company_store_manager` (widens the
   MySQL ENUM first, then shrinks to the final set).
 
+## Store till (store managers)
+- `StoreTillSession` + `StoreTillDrawing` (`shops/models.py`, migration
+  `0136_*`) give the two store-manager roles an open/close till for stock
+  money — a sibling of `ShopDaySession` scoped by a nullable `shop`:
+  `shop=None` is the **central store till** (Company Store Manager,
+  `/company-store-manager/till/` → `employees:store_till`), a shop row is
+  that shop's **store till** (Shop Store Manager,
+  `/<role>/store-till/` → `employees:role_store_till`, picker for
+  multi-shop allocations → `role_store_till_shop`). Both dashboards'
+  sidebars and the central-stock sidebar carry a "Store till" link via
+  `_store_till_link` (`employees/workspace.py`), gated `my-shop/open_close`.
+- Logic lives in `shops/store_till_services.py`; views in
+  `employees/store_till_views.py`; pages `employees/store_till.html` +
+  `store_till_shops.html`.
+- Sessions replay activity by the same window rule as day sessions —
+  `store_till_activity_start` is the previous session's `closed_at` (or
+  `opened_at` for the first), so work stamped between close and the next
+  open lands on the next session. `?session=<pk>` on the till page views
+  a past session's report; the "Till sessions" footer table lists every
+  session for the scope (including the one being viewed — it renders as
+  the plain "Viewing" label instead of an Open link).
+- The till page's sidebar is the slim `sidebar_for_store_till`
+  (`employees/workspace.py`): a Dashboard link plus workspace-modal
+  actions — "Record drawing" (`store-till-drawing`) and "Open till" /
+  "Close till" (`store-till-balance`, both registered in
+  `workspace_base.html`'s modal-name map alongside the `store-stock-*`
+  names). The shop variant shows just those; the central variant appends
+  them after the usual store-stock nav + `store-stock-in/out/trade`
+  actions. Both forms post to the same till URL (`action=drawing` /
+  `action=balance`).
+- `store_till_report(session)` returns the money summary + line rows:
+  **Expected in till** = opening + stock-out refunds − paid stock-ins −
+  drawings, per channel. Stock money carries no channel anywhere in the
+  system so (like the day till's expenses/supplier payments) it counts
+  against **cash**; `StoreTillDrawing` records its own cash/M-Pesa/card/
+  till split via the Record-drawing form (two distinct employee codes —
+  releasing `login_code` + `drawer_login_code`, `register_expense` perm).
+- Goods **values** (displayed, not till money): Stock in / Stock out /
+  Trade out / Trade in value. Central scope replays every
+  `StoreStockMovement` in the window — in value = `qty × buying_price`,
+  out value = `qty × (buying_price or last recorded buy price at the
+  time — `_last_buy` correlated subquery — or list price)`, POS-mirrored
+  rows (`source='pos'`) count toward values but never carry
+  payment_status so they never move till money; a paid/partial stock-in
+  counts `qty × buying_price` as money out (partial = full recorded
+  value, `partial_paid_flagged`). Shop scope replays `StockMovement`
+  IN/OUT lines (IN `qty × buying_price`, OUT `qty × unit_cost`,
+  `amount_paid` money out — stamped once per movement row — and
+  `refund_amount` money in) plus the shop's `ShelfStockMovement`s (same
+  fields; REGISTER counts as in). Trade values key off `reason` /
+  `entry_source` trade keys.
+- The report page renders row tables per activity type (each hidden when
+  empty): **Requisitions** (`report.requisition_rows` — windowed
+  `ShelfRequisition`s, shop sessions scoped `Q(shop=session.shop) |
+  Q(shop__isnull=True)`), **Stock in**, **Stock out**, **Trades**
+  (`report.trade_rows` — the `is_trade` in/out rows re-flattened with a
+  `direction` field), **Transfers** (`report.transfer_rows`), and
+  **Drawings** (`report.drawing_rows`). Transfers: shop scope reads
+  `movement_type=REQUEST` movements where the shop is either side
+  (`Q(shop=shop) | Q(requested_from_shop=shop)` — shop=sender →
+  `direction="out"`, receiver → `"in"`, detail = other shop + request
+  status + notes) plus shelf/item in-out legs flagged `is_transfer`
+  (`reason=StockOutReason.TRANSFER`); central scope has no REQUEST
+  movements, so its transfer_rows are just the reason=TRANSFER
+  StoreStockMovement legs. `summary.transfers_count` /
+  `summary.requisitions_count` carry the table counts.
+- Open/close reuse `_parse_balance_fields` + `shop_day_balance_channels`
+  (shop=None → company POS methods decide the channel set) and the
+  verify-active-code + `ensure_employee_may(open_close)` flow.
+- Tests: `shops/tests/test_store_till.py`.
+
 ## Company accountant role
 - `company_accountant` (**Company Accountant**, home `/company-accountant/`)
   is a read-only oversight role: company-wide (`COMPANY_WIDE_SHOP_ROLES`,
@@ -2059,11 +2144,20 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `supplier_phone` via `keep_person`) is the *receiver*, not the
   supplier; items with no stock-in supplier land in "Supplier not
   recorded". Rows render with a "(shelf)" tag (`row.is_shelf`).
+- The stock-management shelf tab (`tab=shelf`) collapses the sidebar to a
+  single "Shelf stock" link — the in / out / transfer / trade flows switch
+  via the page's own tab bar (`shelf_action_tabs` context, built by
+  `_shelf_stock_action_tabs` in `items/views.py`: On the shelf / Stock in /
+  Stock out / Transfer / Trade, each gated by its `stock-management`
+  permission and carrying the current shop scope). Trade is
+  `?mode=request&tab=shelf&flow=trade_out`; `stock-shelf.js` pre-checks the
+  `?flow=` radio, and the view passes `active_mode="shelf-trade"` so the
+  Trade tab highlights instead of Transfer (the single sidebar link stays
+  active on every shelf workspace page). The non-tab shelf scope
+  (`shelf_scope` without `tab=shelf`) keeps separate sidebar links.
 - The stock-management shelf sidebar links "Shelf stock trade" →
-  `?mode=request&tab=shelf&flow=trade_out` (`shelf_scope` only, gated by
-  the `request` permission); `stock-shelf.js` pre-checks the `?flow=`
-  radio, and the view passes `active_mode="shelf-trade"` so the trade
-  link highlights instead of "Shelf stock transfer".
+  `?mode=request&tab=shelf&flow=trade_out` (non-tab `shelf_scope` only,
+  gated by the `request` permission).
 - The shelf flow panel shows a **Cost** column — `cell.unit_cost` /
   `unit_cost_display` from `_shelf_view_matrix`, computed FIFO by
   `_fifo_unit_cost` (oldest surviving batch's price; a price-less in

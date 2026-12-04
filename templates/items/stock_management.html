@@ -63,6 +63,10 @@
             {% if stock_tab == 'shelf' %}Shelf stock out{% else %}Stock out{% endif %} · {{ shop_filter_label }}
             {% elif stock_mode == 'request' %}
             {% if stock_tab == 'shelf' %}Shelf stock transfer{% else %}Transfer stock{% endif %} · {{ shop_filter_label }}
+            {% elif stock_mode == 'requisition' %}
+            Shelf requisition · {% if selected_shop %}{{ selected_shop.name }}{% else %}All shelf shops{% endif %}
+            {% elif stock_mode == 'requisitions' %}
+            Shelf requisitions · {% if selected_shop %}{{ selected_shop.name }}{% else %}All shelf shops{% endif %}
             {% elif stock_mode == 'in' %}
             {% if stock_tab == 'shelf' %}Shelf stock in{% else %}Stock in{% endif %} · {{ shop_filter_label }}
             {% else %}
@@ -74,6 +78,10 @@
             {% if stock_tab == 'shelf' %}Shelf stock out{% else %}Remove stock{% endif %}
             {% elif stock_mode == 'request' %}
             {% if stock_tab == 'shelf' %}Shelf stock transfer{% else %}Transfer stock{% endif %}
+            {% elif stock_mode == 'requisition' %}
+            Shelf requisition
+            {% elif stock_mode == 'requisitions' %}
+            Shelf requisitions
             {% elif stock_mode == 'in' %}
             {% if stock_tab == 'shelf' %}Shelf stock in{% else %}Add stock{% endif %}
             {% else %}
@@ -85,6 +93,10 @@
             {% if stock_tab == 'shelf' %}Enter a quantity, then Remove shelf stock from this shop.{% else %}Enter quantity{% if shop_filter_active %} for {{ shop_filter_label }}{% else %} per shop{% endif %}. Serial items open a popup. Set reason and refund in the submit panel.{% endif %}
             {% elif stock_mode == 'request' %}
             {% if stock_tab == 'shelf' %}Enter a quantity, then pick the flow in the submit panel — Transfer sends to another shelf shop, Trade out / Trade in records a trade with a person.{% else %}Choose the sending shop and the receiving shop. Enter quantities under the sending shop. Serial items open a picker — quantity follows the serials you select.{% endif %}
+            {% elif stock_mode == 'requisition' %}
+            Checked shelf items land here — add more shelf items or type your own lines, then set qty, unit and unit price before generating.
+            {% elif stock_mode == 'requisitions' %}
+            Requisitions raised on this page — open one to print it, or mark it issued once the goods move.
             {% elif stock_mode == 'in' %}
             {% if stock_tab == 'shelf' %}Enter quantity and buying price, then Add to the shelf.{% else %}Enter quantity and buying price{% if shop_filter_active %} for {{ shop_filter_label }}{% else %} per shop{% endif %}. Serial items open a popup. Set supplier details in the submit panel.{% endif %}
             {% else %}
@@ -191,6 +203,7 @@
             {% endfor %}
           </select>
         </label>
+        {% if stock_mode != 'requisition' and stock_mode != 'requisitions' %}
         <label class="item-search-field stock-view-search">
           <i data-lucide="search" aria-hidden="true"></i>
           <input
@@ -201,6 +214,7 @@
             aria-label="Search items"
           >
         </label>
+        {% endif %}
         {% if can_print_stock != False and not shelf_only and stock_tab != 'shelf' %}
         <button
           type="button"
@@ -371,7 +385,25 @@
     </nav>
     {% endif %}
 
-    {% if stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %}
+    {% if shelf_action_tabs %}
+    <nav class="ax-tabs item-panel-tabs" role="tablist" aria-label="Shelf stock pages">
+      {% for tab in shelf_action_tabs %}
+      <a
+        class="ax-tab{% if tab.active %} is-active{% endif %}"
+        href="{{ tab.url }}"
+        role="tab"
+        aria-selected="{% if tab.active %}true{% else %}false{% endif %}"
+        {% if tab.active %}aria-current="page"{% endif %}
+      ><i data-lucide="{{ tab.icon }}" aria-hidden="true"></i><span>{{ tab.label }}</span></a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+
+    {% if stock_mode == 'requisition' %}
+    {% include "items/partials/shelf_requisition.html" %}
+    {% elif stock_mode == 'requisitions' %}
+    {% include "items/partials/shelf_requisitions_list.html" %}
+    {% elif stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %}
     {% if not shops %}
     <div class="dashboard-placeholder">
       <i data-lucide="store" aria-hidden="true"></i>
@@ -455,6 +487,16 @@
           <h3>Shelf stock by category</h3>
           <p><strong>{{ shelf_matrix_item_count|intcomma }}</strong> shelf item{{ shelf_matrix_item_count|pluralize }} across {{ shelf_matrix_shops|length }} shop{{ shelf_matrix_shops|length|pluralize }}</p>
         </div>
+        <button
+          type="button"
+          class="stock-print-trigger"
+          data-req-open
+          data-req-url="{{ request.path }}?mode=requisition&tab=shelf{% if selected_shop %}&shop_id={{ selected_shop.pk }}{% endif %}"
+          title="Tick shelf items below, then generate a requisition"
+        >
+          <i data-lucide="clipboard-pen" aria-hidden="true"></i>
+          <span>Requisition</span>
+        </button>
         {% if shelf_matrix_shops|length > 1 or shelf_matrix_has_low %}
         <div class="stock-band-legend stock-band-legend--inline" aria-label="Column groups">
           {% if shelf_matrix_shops|length > 1 %}
@@ -482,6 +524,9 @@
             <table class="stock-matrix stock-matrix--view stock-matrix--list">
               <thead>
                 <tr>
+                  <th scope="col" class="stock-matrix-pick-col" title="Pick for requisition">
+                    <input type="checkbox" data-req-pick-all aria-label="Pick all shelf items">
+                  </th>
                   <th scope="col" class="stock-matrix-item-col">Item</th>
                   {% for shop in shelf_matrix_shops %}
                   <th scope="col" class="stock-matrix-shop-col stock-th--pair stock-th--band-flow{% if forloop.first %} stock-th--band-start{% endif %}" title="{{ shop.name }}">
@@ -509,6 +554,14 @@
                   data-item-row
                   data-search-text="{{ row.search_text }}"
                 >
+                  <td class="stock-matrix-pick-col">
+                    <input
+                      type="checkbox"
+                      data-req-pick
+                      value="{{ row.item_ids|join:',' }}"
+                      aria-label="Pick {{ row.name }} for the requisition"
+                    >
+                  </td>
                   <th scope="row" class="stock-matrix-item-col">
                     <div class="stock-matrix-item">
                       {% if row.image_url %}<img class="item-thumb" src="{{ row.image_url }}" alt="" width="32" height="32" loading="lazy">{% endif %}
@@ -542,6 +595,7 @@
               {% if shelf_matrix_shops|length > 1 %}
               <tfoot>
                 <tr class="stock-matrix-row stock-matrix-row--subtotal">
+                  <td class="stock-matrix-pick-col"></td>
                   <th scope="row" class="stock-matrix-item-col">Category total</th>
                   {% for total in group.shop_total_displays %}
                   <td class="stock-matrix-shop-col">
@@ -1912,5 +1966,6 @@
 <script defer src="{% static 'js/stock-low-stock-alert.js' %}?v=1"></script>
 {% endif %}
 <script defer src="{% static 'js/stock-shelf.js' %}?v=15"></script>
+<script defer src="{% static 'js/shelf-requisition.js' %}?v=1"></script>
 {% include "employees/partials/movement_print_root.html" %}
 {% endblock %}

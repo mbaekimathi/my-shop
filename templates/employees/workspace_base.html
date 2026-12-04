@@ -23,6 +23,7 @@
 <link rel="stylesheet" href="{% static 'css/app/overrides.css' %}?v=20261121-clock-page">
 <link rel="stylesheet" href="{% static 'css/web-push.css' %}?v=20261112-webpush-fab">
 <link rel="stylesheet" href="{% static 'css/app/store-stock.css' %}?v=20261122-shelf-modal-scroll">
+<link rel="stylesheet" href="{% static 'css/app/store-till.css' %}?v=20261210-till-ledger">
 {% endblock %}
 
 {% block body %}
@@ -384,8 +385,10 @@
       "shelf-stock-in": "[data-stock-flow-filter]",
       "shelf-stock-out": "[data-stock-flow-filter]",
       "shelf-stock-trade": "[data-stock-flow-filter]",
+      "store-till-drawing": "input[name='cash_amount']",
+      "store-till-balance": "input[name='cash_amount']",
     };
-    ["sell", "buy-stock", "register-expense", "prepayment", "print-stock", "shelf-stock", "store-stock-in", "store-stock-out", "store-stock-trade", "shelf-stock-in", "shelf-stock-out", "shelf-stock-trade"].forEach((name) => {
+    ["sell", "buy-stock", "register-expense", "prepayment", "print-stock", "shelf-stock", "store-stock-in", "store-stock-out", "store-stock-trade", "shelf-stock-in", "shelf-stock-out", "shelf-stock-trade", "store-till-drawing", "store-till-balance"].forEach((name) => {
       document.querySelectorAll(`[data-modal-open="${name}"]`).forEach((trigger) => {
         trigger.addEventListener("click", (event) => {
           if (name === "print-stock") {

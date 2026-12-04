@@ -1,0 +1,379 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ document.title }} {{ document.number }} — {{ company_name }}</title>
+  <link rel="stylesheet" href="{% static 'css/fonts.css' %}?v=20261019-assets">
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #101828;
+      --muted: #475467;
+      --line: #101828;
+      --line-soft: #d0d5dd;
+      --head-fill: #f2f4f7;
+      --accent: #0f766e;
+      --accent-soft: #e6f5f3;
+      --amber: #b54708;
+      --amber-soft: #fef0e6;
+      --red: #b42318;
+      --red-soft: #fef3f2;
+      --page-bg: #e8eef0;
+      --sheet-bg: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 1.5rem 1rem 3rem;
+      background: var(--page-bg);
+      color: var(--ink);
+      font-family: "Manrope", system-ui, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .sheet {
+      position: relative;
+      overflow: hidden;
+      max-width: 860px;
+      margin: 0 auto;
+      background: var(--sheet-bg);
+      border: 1px solid var(--line-soft);
+      border-top: 4px solid var(--accent);
+      border-radius: 12px;
+      padding: 1.75rem 1.75rem 2rem;
+      box-shadow: 0 8px 30px rgba(16, 24, 40, 0.08);
+    }
+    .sheet-watermark {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      font-size: 5.5rem;
+      font-weight: 900;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      transform: rotate(-24deg);
+      opacity: 0.07;
+    }
+    .sheet-watermark.is-cancelled { color: var(--red); }
+    .sheet-watermark.is-issued { color: var(--accent); }
+    .print-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+      max-width: 860px;
+      margin: 0 auto 1rem;
+    }
+    .print-toolbar form { display: inline-flex; margin: 0; }
+    .print-toolbar button,
+    .print-toolbar a {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      min-height: 2.3rem;
+      padding: 0.35rem 0.95rem;
+      border: 1px solid var(--line-soft);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 650;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .print-toolbar button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+    }
+    .print-toolbar button.is-danger {
+      border-color: var(--red-soft);
+      color: var(--red);
+    }
+    .print-toolbar button.is-danger:hover { background: var(--red-soft); }
+    .print-toolbar .toolbar-spacer { flex: 1; }
+
+    .doc-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      margin-top: 0.35rem;
+      padding: 0.18rem 0.6rem;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.07em;
+      text-transform: uppercase;
+    }
+    .doc-status::before {
+      content: "";
+      width: 0.42rem;
+      height: 0.42rem;
+      border-radius: 999px;
+      background: currentColor;
+    }
+    .doc-status--submitted { background: var(--amber-soft); color: var(--amber); }
+    .doc-status--issued { background: var(--accent-soft); color: var(--accent); }
+    .doc-status--cancelled { background: var(--red-soft); color: var(--red); }
+
+    .sheet-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      padding-bottom: 0.9rem;
+      border-bottom: 2px solid var(--line);
+    }
+    .sheet-brand { display: flex; gap: 0.75rem; align-items: center; min-width: 0; }
+    .sheet-logo {
+      width: 52px;
+      height: 52px;
+      border-radius: 10px;
+      object-fit: contain;
+      border: 1px solid var(--line-soft);
+      background: #fff;
+    }
+    .sheet-company { margin: 0; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; }
+    .sheet-contacts { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.78rem; }
+    .doc-meta { text-align: right; flex-shrink: 0; }
+    .doc-kicker {
+      margin: 0 0 0.1rem;
+      color: var(--accent);
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+    .doc-meta h1 { margin: 0; font-size: 1.05rem; font-weight: 800; }
+    .doc-number { margin: 0.2rem 0 0; font-size: 0.95rem; font-weight: 800; }
+    .doc-date { margin: 0.1rem 0 0; color: var(--muted); font-size: 0.78rem; }
+
+    .doc-facts {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.6rem;
+      margin: 0.9rem 0;
+    }
+    .doc-fact {
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      padding: 0.5rem 0.7rem;
+      background: var(--head-fill);
+    }
+    .doc-fact span { display: block; font-size: 0.62rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+    .doc-fact strong { display: block; margin-top: 0.15rem; font-size: 0.9rem; }
+
+    table.req-grid {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--line);
+      margin: 0.4rem 0 0.6rem;
+    }
+    .req-grid th, .req-grid td {
+      border: 1px solid var(--line);
+      padding: 0.4rem 0.55rem;
+      font-size: 0.82rem;
+      text-align: left;
+      vertical-align: middle;
+    }
+    .req-grid thead th {
+      background: var(--head-fill);
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .req-grid .num { text-align: right; white-space: nowrap; }
+    .req-grid .ctr { text-align: center; }
+    .req-grid tbody tr:nth-child(even) td { background: #f9fafb; }
+    .req-grid tfoot td { font-weight: 800; background: var(--head-fill); }
+    .req-item { display: flex; flex-direction: column; }
+    .req-item small { color: var(--muted); font-size: 0.72rem; }
+
+    .doc-note {
+      margin: 0.6rem 0 0;
+      padding: 0.55rem 0.75rem;
+      border: 1px dashed var(--line-soft);
+      border-radius: 8px;
+      font-size: 0.8rem;
+      color: var(--ink);
+    }
+    .doc-note span { font-weight: 800; }
+
+    .sig-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.8rem;
+      margin-top: 2.2rem;
+    }
+    .sig { font-size: 0.72rem; color: var(--muted); }
+    .sig .sig-line {
+      border-bottom: 1px solid var(--line);
+      height: 2.2rem;
+      display: flex;
+      align-items: flex-end;
+      padding-bottom: 0.2rem;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 0.8rem;
+    }
+    .sig .sig-role { margin-top: 0.3rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.62rem; color: var(--ink); }
+    .sig .sig-hint { font-size: 0.62rem; }
+
+    .sheet-foot {
+      margin-top: 1.6rem;
+      padding-top: 0.6rem;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      color: var(--muted);
+      font-size: 0.68rem;
+    }
+
+    @media print {
+      body { padding: 0; background: #fff; }
+      .print-toolbar { display: none; }
+      .sheet { border: 0; border-radius: 0; box-shadow: none; max-width: none; padding: 0; }
+      .req-grid { font-size: 0.78rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-toolbar">
+    <button type="button" class="primary" onclick="window.print()">Print requisition</button>
+    {% if back_url %}<a href="{{ back_url }}">Back</a>{% endif %}
+    {% if edit_url %}<a href="{{ edit_url }}">Edit this requisition</a>{% endif %}
+    {% if can_action and document.status == "submitted" and action_url %}
+    <span class="toolbar-spacer"></span>
+    <form method="post" action="{{ action_url }}" onsubmit="return confirm('Mark requisition {{ document.number }} as issued?');">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="requisition-doc">
+      <input type="hidden" name="req" value="{{ document.pk }}">
+      <input type="hidden" name="req_action" value="issue">
+      <button type="submit">Mark as issued</button>
+    </form>
+    <form method="post" action="{{ action_url }}" onsubmit="return confirm('Cancel requisition {{ document.number }}?');">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="requisition-doc">
+      <input type="hidden" name="req" value="{{ document.pk }}">
+      <input type="hidden" name="req_action" value="cancel">
+      <button type="submit" class="is-danger">Cancel requisition</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <div class="sheet">
+    {% if document.status == "cancelled" %}
+    <div class="sheet-watermark is-cancelled" aria-hidden="true">Cancelled</div>
+    {% elif document.status == "issued" %}
+    <div class="sheet-watermark is-issued" aria-hidden="true">Issued</div>
+    {% endif %}
+    <header class="sheet-head">
+      <div class="sheet-brand">
+        {% if document.logo_url %}<img class="sheet-logo" src="{{ document.logo_url }}" alt="">{% endif %}
+        <div>
+          <p class="sheet-company">{{ document.company_name }}</p>
+          <p class="sheet-contacts">
+            {% if document.company_location %}{{ document.company_location }}{% endif %}
+            {% if document.company_phone %}{% if document.company_location %} · {% endif %}{{ document.company_phone }}{% endif %}
+            {% if document.company_email %}{% if document.company_location or document.company_phone %} · {% endif %}{{ document.company_email }}{% endif %}
+          </p>
+        </div>
+      </div>
+      <div class="doc-meta">
+        <p class="doc-kicker">Stock document</p>
+        <h1>Shelf stock requisition</h1>
+        {% if document.status %}
+        <p><span class="doc-status doc-status--{{ document.status }}">{{ document.status_label }}</span></p>
+        {% endif %}
+        <p class="doc-date">{{ document.generated_display }}</p>
+      </div>
+    </header>
+
+    <div class="doc-facts">
+      <div class="doc-fact">
+        <span>Shop / section</span>
+        <strong>{{ document.shop_label|default:"—" }}</strong>
+      </div>
+      <div class="doc-fact">
+        <span>Requested by</span>
+        <strong>{{ document.requested_by|default:"—" }}</strong>
+      </div>
+      <div class="doc-fact">
+        <span>Items</span>
+        <strong>{{ document.item_count }}</strong>
+      </div>
+      <div class="doc-fact">
+        <span>Total value</span>
+        <strong>{{ document.grand_total_display }}</strong>
+      </div>
+    </div>
+
+    <table class="req-grid">
+      <thead>
+        <tr>
+          <th scope="col" class="ctr" style="width:2.2rem">#</th>
+          <th scope="col">Item</th>
+          {% if document.show_shop %}<th scope="col">Shop</th>{% endif %}
+          <th scope="col">Unit</th>
+          <th scope="col" class="num">On shelf</th>
+          <th scope="col" class="num">Qty req.</th>
+          <th scope="col" class="num">Unit price</th>
+          <th scope="col" class="num">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in document.rows %}
+        <tr>
+          <td class="ctr">{{ row.no }}</td>
+          <td>
+            <span class="req-item">
+              <strong>{{ row.name }}</strong>
+              {% if row.category %}<small>{{ row.category }}</small>{% endif %}
+            </span>
+          </td>
+          {% if document.show_shop %}<td>{{ row.shop_name|default:"—" }}</td>{% endif %}
+          <td>{{ row.unit|default:"—" }}</td>
+          <td class="num">{{ row.on_hand_display|default:"—" }}</td>
+          <td class="num">{{ row.qty_display }}</td>
+          <td class="num">{{ row.unit_price_display }}</td>
+          <td class="num">{{ row.total_display }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="{% if document.show_shop %}5{% else %}4{% endif %}">Grand total</td>
+          <td class="num" colspan="3">{{ document.grand_total_display }}</td>
+        </tr>
+      </tfoot>
+    </table>
+
+    {% if document.note %}
+    <p class="doc-note"><span>Note:</span> {{ document.note }}</p>
+    {% endif %}
+
+    <div class="sig-grid">
+      {% for role, name in document.signatures %}
+      <div class="sig">
+        <div class="sig-line">{{ name }}</div>
+        <div class="sig-role">{{ role }}</div>
+        <div class="sig-hint">Name / signature / date</div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <footer class="sheet-foot">
+      <span>{{ document.company_name }} — generated {{ document.generated_display }}</span>
+      <span>{{ document.shop_label|default:"Shelf stock" }}</span>
+    </footer>
+  </div>
+</body>
+</html>

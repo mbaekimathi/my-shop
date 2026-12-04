@@ -1,0 +1,262 @@
+/* ============================== Store till ============================== */
+/* Ledger page for the store-manager tills (/shop-store-manager/store-till/
+   and /company-store-manager/till/). Reuses shop-day-live (hero), dr-tabs
+   (segmented control) and store-stock-table (mobile card rows). */
+
+.till-page .shop-day-shell {
+  gap: 1rem;
+}
+
+/* Viewing a closed/other session — notice strip above the hero. */
+.till-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--info) 30%, var(--line));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--info) 7%, var(--surface));
+}
+
+.till-banner > i,
+.till-banner > svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--info);
+  flex: 0 0 auto;
+}
+
+.till-banner p {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--mist-soft);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.till-banner p strong {
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.till-banner a {
+  flex: 0 0 auto;
+  color: var(--teal);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.till-banner a:hover {
+  text-decoration: underline;
+}
+
+/* Live hero + window stats sit side by side on wide screens. */
+.till-live-grid {
+  display: grid;
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.till-kpis {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+
+.till-kpis .till-kpis-title {
+  margin: 0;
+  color: var(--mist-dim);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+@media (min-width: 62rem) {
+  .till-live-grid {
+    grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+  }
+}
+
+/* The tabbed ledger card — one card holds every activity table. */
+.till-ledger {
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: 0 12px 28px color-mix(in srgb, var(--text-strong) 5%, transparent);
+}
+
+.till-ledger-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.95rem 1.1rem 0.25rem;
+}
+
+.till-ledger-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 0.95rem;
+  font-weight: 750;
+}
+
+.till-ledger-head h3 i,
+.till-ledger-head h3 svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--teal);
+}
+
+.till-ledger-head p {
+  margin: 0;
+  color: var(--mist-dim);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.till-ledger .dr-tabs {
+  margin: 0.7rem 1.1rem 0;
+}
+
+.till-ledger .dr-tab {
+  gap: 0.35rem;
+}
+
+.till-ledger .dr-tab i,
+.till-ledger .dr-tab svg {
+  width: 0.8rem;
+  height: 0.8rem;
+  opacity: 0.85;
+}
+
+.till-tab-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.25rem;
+  padding: 0.05rem 0.32rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mist) 14%, var(--surface));
+  color: var(--mist-soft);
+  font-size: 0.62rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.dr-tab.is-active .till-tab-count {
+  background: color-mix(in srgb, var(--teal) 16%, var(--surface));
+  color: var(--teal);
+}
+
+.till-panel {
+  padding: 0.75rem 1.1rem 1rem;
+}
+
+.till-panel .store-stock-table-wrap {
+  margin: 0;
+}
+
+/* Per-tab empty state. */
+.till-empty {
+  display: grid;
+  place-items: center;
+  gap: 0.45rem;
+  padding: 1.8rem 1rem;
+  border: 1px dashed color-mix(in srgb, var(--line) 90%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+  text-align: center;
+}
+
+.till-empty i,
+.till-empty svg {
+  width: 1.35rem;
+  height: 1.35rem;
+  color: var(--mist-dim);
+}
+
+.till-empty p {
+  margin: 0;
+  color: var(--mist-soft);
+  font-size: 0.8rem;
+}
+
+.till-empty strong {
+  display: block;
+  color: var(--text-strong);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+/* Direction pill (In / Out) on trade + transfer rows. */
+.till-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 750;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.till-dir--in {
+  color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 12%, var(--surface));
+}
+
+.till-dir--out {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+}
+
+/* Requisition status pill. */
+.till-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--mist-soft);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+/* Drawing popup when the till is closed. */
+.store-till-modal-note {
+  margin: 0 0 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  color: var(--mist-soft);
+  font-size: 0.82rem;
+}
+
+/* Sessions tab — the row being viewed stands out. */
+.store-stock-row.is-viewing td {
+  background: color-mix(in srgb, var(--teal) 6%, var(--surface));
+}
+
+@media (max-width: 46rem) {
+  .till-ledger-head {
+    padding: 0.85rem 0.9rem 0.2rem;
+  }
+
+  .till-ledger .dr-tabs {
+    margin: 0.6rem 0.9rem 0;
+  }
+
+  .till-panel {
+    padding: 0.65rem 0.9rem 0.85rem;
+  }
+}

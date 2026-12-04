@@ -1,0 +1,138 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}{{ meta.title }} — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="home" data-animate="rise">
+  <header class="home-hero">
+    <p class="home-kicker">{{ role_label }}</p>
+    <h2 class="home-title">
+      {% if meta.icon %}
+      <span class="home-title-icon" aria-hidden="true"><i data-lucide="{{ meta.icon }}"></i></span>
+      {% endif %}
+      {{ meta.headline }}
+    </h2>
+    {% if meta.summary %}
+    <p class="home-sub">{{ meta.summary }}</p>
+    {% endif %}
+  </header>
+
+  <section class="home-section" aria-labelledby="store-till-list-title">
+    <h3 class="home-section-title" id="store-till-list-title">Your shops</h3>
+    {% for row in till_rows %}
+    <article class="home-money-shop">
+      <h4 class="home-money-shop-name">
+        {{ row.shop.name }}
+        <span class="shop-day-badge{% if row.is_open and not row.stale_open %} is-open{% else %} is-closed{% endif %}">
+          <i data-lucide="{% if row.is_open and not row.stale_open %}radio{% elif row.stale_open %}alert-triangle{% else %}moon{% endif %}" aria-hidden="true"></i>
+          {% if row.stale_open %}
+          Yesterday — left open
+          {% elif row.is_open %}
+          Open
+          {% else %}
+          Closed
+          {% endif %}
+        </span>
+        {% if row.open_session %}
+        <small>opened {{ row.open_session.opened_at|date:"M j, H:i" }} by {{ row.open_session.opened_by.user.get_full_name|default:row.open_session.opened_by.user.username }}</small>
+        {% endif %}
+      </h4>
+
+      {% if row.is_open and row.summary %}
+      <div class="home-money-stats">
+        <div class="home-stat">
+          <span class="home-stat-icon" aria-hidden="true"><i data-lucide="sunrise"></i></span>
+          <span class="home-stat-text">
+            <span class="home-stat-label">Opened with</span>
+            <strong class="home-stat-value">KSh {{ row.summary.opening_total|floatformat:0 }}</strong>
+          </span>
+        </div>
+        <div class="home-stat">
+          <span class="home-stat-icon" aria-hidden="true"><i data-lucide="package-plus"></i></span>
+          <span class="home-stat-text">
+            <span class="home-stat-label">Stock in value</span>
+            <strong class="home-stat-value">KSh {{ row.summary.stock_in_value|floatformat:0 }}</strong>
+          </span>
+        </div>
+        <div class="home-stat">
+          <span class="home-stat-icon" aria-hidden="true"><i data-lucide="package-minus"></i></span>
+          <span class="home-stat-text">
+            <span class="home-stat-label">Stock out value</span>
+            <strong class="home-stat-value">KSh {{ row.summary.stock_out_value|floatformat:0 }}</strong>
+          </span>
+        </div>
+        <div class="home-stat">
+          <span class="home-stat-icon" aria-hidden="true"><i data-lucide="repeat"></i></span>
+          <span class="home-stat-text">
+            <span class="home-stat-label">Trade out value</span>
+            <strong class="home-stat-value">KSh {{ row.summary.trade_out_value|floatformat:0 }}</strong>
+          </span>
+        </div>
+        <div class="home-stat">
+          <span class="home-stat-icon" aria-hidden="true"><i data-lucide="hand-coins"></i></span>
+          <span class="home-stat-text">
+            <span class="home-stat-label">Drawings</span>
+            <strong class="home-stat-value">KSh {{ row.summary.drawings_paid|floatformat:0 }}</strong>
+          </span>
+        </div>
+        <div class="home-stat home-stat--revenue">
+          <span class="home-stat-icon" aria-hidden="true"><i data-lucide="landmark"></i></span>
+          <span class="home-stat-text">
+            <span class="home-stat-label">In till now</span>
+            <strong class="home-stat-value">KSh {{ row.summary.expected_total|floatformat:0 }}</strong>
+            <small>
+              {% if row.balance_channels.cash %}Cash {{ row.summary.expected_cash|floatformat:0 }}{% endif %}
+              {% if row.balance_channels.mpesa %} · M-Pesa {{ row.summary.expected_mpesa|floatformat:0 }}{% endif %}
+              {% if row.balance_channels.card %} · Card {{ row.summary.expected_card|floatformat:0 }}{% endif %}
+              {% if row.balance_channels.till %} · M-Pesa Till {{ row.summary.expected_till|floatformat:0 }}{% endif %}
+            </small>
+          </span>
+        </div>
+      </div>
+      {% else %}
+      <div class="shop-day-status">
+        <div class="shop-day-status-icon" aria-hidden="true">
+          <i data-lucide="door-closed"></i>
+        </div>
+        <div>
+          <strong>Till is closed</strong>
+          <p>
+            {% if row.last_closed %}
+            Last close {{ row.last_closed.closed_at|date:"d M · H:i" }}
+            {% if row.balance_channels.cash %}
+            · Cash {{ row.last_closed.closing_cash|floatformat:0 }}
+            {% endif %}
+            {% if row.balance_channels.mpesa %}
+            · M-Pesa {{ row.last_closed.closing_mpesa|floatformat:0 }}
+            {% endif %}
+            {% if row.balance_channels.card %}
+            · Card {{ row.last_closed.closing_card|floatformat:0 }}
+            {% endif %}
+            {% if row.balance_channels.till %}
+            · M-Pesa Till {{ row.last_closed.closing_till|floatformat:0 }}
+            {% endif %}
+            {% else %}
+            No store till recorded yet.
+            {% endif %}
+          </p>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="shop-day-actions">
+        <a class="btn btn--primary" href="{{ row.till_url }}">
+          <i data-lucide="{{ row.action_icon }}" aria-hidden="true"></i>
+          {{ row.action_label }}
+        </a>
+      </div>
+    </article>
+    {% empty %}
+    <div class="home-empty">
+      <i data-lucide="store" aria-hidden="true"></i>
+      <p><strong>No shops assigned.</strong> Ask HR to allocate you to a shop before opening a store till.</p>
+    </div>
+    {% endfor %}
+  </section>
+</section>
+{% endblock %}

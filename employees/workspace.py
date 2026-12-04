@@ -806,6 +806,43 @@ def store_shelf_stock_url():
     return reverse("employees:store_shelf_stock")
 
 
+def store_till_url():
+    return reverse("employees:store_till")
+
+
+def store_till_role_url(role, *, shop_id=None):
+    """Role-scoped store till URL — picker, or a specific shop's till."""
+    kwargs = {"role_segment": role_url_segment(role)}
+    if shop_id is not None:
+        kwargs["shop_id"] = shop_id
+        return reverse("employees:role_store_till_shop", kwargs=kwargs)
+    return reverse("employees:role_store_till", kwargs=kwargs)
+
+
+def _store_till_link(role, profile, *, active=None):
+    """Store till entry — central till for the company manager, per-shop
+    tills for the shop store manager. Gated on the open/close permission."""
+    from .module_permissions import employee_may
+
+    if profile is not None and not employee_may(
+        profile, "my-shop", "open_close"
+    ):
+        return []
+    href = (
+        store_till_url()
+        if role == EmployeeRole.COMPANY_STORE_MANAGER
+        else store_till_role_url(role)
+    )
+    return [
+        _link(
+            "Store till",
+            "landmark",
+            href=href,
+            active=active == "store-till" or active == "till",
+        )
+    ]
+
+
 def _store_shelf_stock_link(profile, *, active):
     """Shelf stock shortcut for the Company Store Manager when any shop has Shelf mode on."""
     from .module_permissions import employee_may
@@ -978,6 +1015,23 @@ def _shop_stock_group_links(role, profile, *, active_slug=None):
     return links
 
 
+def _shelf_requisition_badge(profile):
+    """Pending requisition count for the nav badge — 0 stays silent."""
+    if profile is None:
+        return 0
+    from items.services import actionable_shops_for_profile
+    from items.shelf_requisition import pending_requisition_count
+    from .store_stock_views import shelf_mode_shops
+
+    shelf_shops = {shop.pk for shop in shelf_mode_shops()}
+    shops = [
+        shop
+        for shop in actionable_shops_for_profile(profile)
+        if shop.pk in shelf_shops
+    ]
+    return pending_requisition_count(shops, profile)
+
+
 def _store_shelf_nav_links(profile, *, active=None):
     """Shelf stock nav for the stock sidebar — register stays a popup action."""
     from .module_permissions import employee_may
@@ -989,6 +1043,14 @@ def _store_shelf_nav_links(profile, *, active=None):
         return []
     base = store_shelf_stock_url()
     return [
+        # Register sits at the top — it's the only way new shelf items are
+        # added, so it shouldn't be buried under the ledgers.
+        _action(
+            "Register shelf stock item",
+            "package-plus",
+            action="shelf-stock",
+            href=f"{base}?shelf=1",
+        ),
         _link(
             "Shelf stock",
             "layers",
@@ -1017,6 +1079,19 @@ def _store_shelf_nav_links(profile, *, active=None):
             active=active == "shelf-trade",
         ),
         _link(
+            "Shelf requisition",
+            "clipboard-pen",
+            href=f"{base}?mode=requisition",
+            active=active == "shelf-requisition",
+        ),
+        _link(
+            "Requisitions",
+            "files",
+            href=f"{base}?mode=requisitions",
+            active=active == "shelf-requisitions",
+            badge=_shelf_requisition_badge(profile),
+        ),
+        _link(
             "Shelf stock movement",
             "arrow-down-up",
             href=f"{base}?mode=movements",
@@ -1030,7 +1105,7 @@ def _store_shelf_nav_links(profile, *, active=None):
         ),
         _link(
             "Shelf stock audits",
-            "clipboard-list",
+            "clipboard-pen",
             href=f"{base}?mode=audits",
             active=active == "shelf-audits",
         ),
@@ -1039,12 +1114,6 @@ def _store_shelf_nav_links(profile, *, active=None):
             "circle-pause",
             href=f"{base}?mode=suspended",
             active=active == "shelf-suspended",
-        ),
-        _action(
-            "Register shelf stock item",
-            "package-plus",
-            action="shelf-stock",
-            href=f"{base}?shelf=1",
         ),
     ]
 
@@ -1185,9 +1254,57 @@ def sidebar_for_store_stock(role, *, profile=None, active="in"):
         if on_shelf
         else _store_item_stock_links(active=active)
     )
+    primary = [
+        *primary,
+        *_store_till_link(role, profile, active=active),
+    ]
     return resolve_sidebar_hrefs(
         {
             "page": "store_stock",
+            "dashboard_url": dashboard_url,
+            "primary": primary,
+            "footer": _footer_site_links(
+                profile=profile,
+                tail=[
+                    _link("Sign out", "log-out", url_name="employees:logout", danger=True),
+                ],
+            ),
+        }
+    )
+
+
+def _store_till_actions(*, is_open, can_record_drawing):
+    """The till popup triggers — Drawings + Open/Close."""
+    actions = []
+    if can_record_drawing:
+        actions.append(
+            _action(
+                "Record drawing",
+                "hand-coins",
+                action="store-till-drawing",
+            )
+        )
+    actions.append(
+        _action(
+            "Close till" if is_open else "Open till",
+            "lock" if is_open else "door-open",
+            action="store-till-balance",
+        )
+    )
+    return actions
+
+
+def sidebar_for_store_till(
+    role, *, profile=None, is_open=False, can_record_drawing=False
+):
+    """Focused store-till sidebar — just the Drawings and Open/Close popups."""
+    dashboard_url = reverse(role_home_url_name(role))
+    primary = _store_till_actions(
+        is_open=is_open, can_record_drawing=can_record_drawing
+    )
+    return resolve_sidebar_hrefs(
+        {
+            "page": "store_till",
             "dashboard_url": dashboard_url,
             "primary": primary,
             "footer": _footer_site_links(
@@ -2466,6 +2583,13 @@ def sidebar_for_role_dashboard(
         EmployeeRole.COMPANY_STORE_MANAGER,
         EmployeeRole.SHOP_STORE_MANAGER,
     ):
+        primary.extend(
+            _store_till_link(role, profile, active=active_slug)
+        )
+    if role in (
+        EmployeeRole.COMPANY_STORE_MANAGER,
+        EmployeeRole.SHOP_STORE_MANAGER,
+    ):
         from .module_permissions import employee_may
         from shops.services import company_pos_analytics_section_visible
 
@@ -3596,6 +3720,10 @@ def sidebar_for_stock_management(
                 if not item_only
                 else False
             )
+            # Shelf tab: the in / out / transfer / trade links collapse into
+            # the single "Shelf stock" entry — the page's own tab bar switches
+            # between those flows, so the sidebar stays at one link.
+            shelf_workspace_modes = ("in", "out", "request", "shelf-trade")
             candidates = [
                 (
                     "view",
@@ -3609,70 +3737,118 @@ def sidebar_for_stock_management(
                                 role, "view", shop_id=view_shop_id
                             )
                         ),
-                        active=active_mode == "view",
+                        active=active_mode == "view"
+                        or (
+                            shelf_tab
+                            and active_mode in shelf_workspace_modes
+                        ),
                     ),
                 ),
-                (
-                    "in",
-                    _link(
-                        "Shelf stock in"
-                        if shelf_scope
-                        else "Item stock in" if item_only else "Stock In",
-                        "package-plus",
-                        href=_tabbed(
-                            stock_management_url(
-                                role, "in", shop_ids=resolved_shop_ids
-                            )
+                *(
+                    []
+                    if shelf_tab
+                    else [
+                        (
+                            "in",
+                            _link(
+                                "Shelf stock in"
+                                if shelf_scope
+                                else "Item stock in"
+                                if item_only
+                                else "Stock In",
+                                "package-plus",
+                                href=_tabbed(
+                                    stock_management_url(
+                                        role, "in", shop_ids=resolved_shop_ids
+                                    )
+                                ),
+                                active=active_mode == "in",
+                            ),
                         ),
-                        active=active_mode == "in",
-                    ),
-                ),
-                (
-                    "out",
-                    _link(
-                        "Shelf stock out"
-                        if shelf_scope
-                        else "Item stock out" if item_only else "Stock Out",
-                        "package-minus",
-                        href=_tabbed(
-                            stock_management_url(
-                                role, "out", shop_ids=resolved_shop_ids
-                            )
+                        (
+                            "out",
+                            _link(
+                                "Shelf stock out"
+                                if shelf_scope
+                                else "Item stock out"
+                                if item_only
+                                else "Stock Out",
+                                "package-minus",
+                                href=_tabbed(
+                                    stock_management_url(
+                                        role, "out", shop_ids=resolved_shop_ids
+                                    )
+                                ),
+                                active=active_mode == "out",
+                            ),
                         ),
-                        active=active_mode == "out",
-                    ),
-                ),
-                (
-                    "request",
-                    _link(
-                        "Shelf stock transfer"
-                        if shelf_tab
-                        else "Item stock transfer" if item_only else "Transfer Stock",
-                        "clipboard-list",
-                        href=_tabbed(
-                            stock_management_url(role, "request", **shop_kwargs)
+                        (
+                            "request",
+                            _link(
+                                "Item stock transfer"
+                                if item_only
+                                else "Transfer Stock",
+                                "clipboard-list",
+                                href=_tabbed(
+                                    stock_management_url(
+                                        role, "request", **shop_kwargs
+                                    )
+                                ),
+                                active=active_mode == "request",
+                            ),
                         ),
-                        active=active_mode == "request",
-                    ),
+                        *(
+                            [
+                                (
+                                    "request",
+                                    _link(
+                                        "Shelf stock trade",
+                                        "repeat",
+                                        href=(
+                                            _tabbed(
+                                                stock_management_url(
+                                                    role,
+                                                    "request",
+                                                    **shop_kwargs,
+                                                )
+                                            )
+                                            + "&flow=trade_out"
+                                        ),
+                                        active=active_mode == "shelf-trade",
+                                    ),
+                                )
+                            ]
+                            if shelf_scope
+                            else []
+                        ),
+                    ]
                 ),
                 *(
                     [
                         (
-                            "request",
+                            "requisition",
                             _link(
-                                "Shelf stock trade",
-                                "repeat",
-                                href=(
-                                    _tabbed(
-                                        stock_management_url(
-                                            role, "request", **shop_kwargs
-                                        )
-                                    )
-                                    + "&flow=trade_out"
+                                "Shelf requisition",
+                                "clipboard-pen",
+                                href=_tabbed(
+                                    stock_management_url(role, "requisition")
                                 ),
-                                active=active_mode == "shelf-trade",
+                                active=active_mode == "requisition",
                             ),
-                        )
+                        ),
+                        (
+                            "requisitions",
+                            _link(
+                                "Requisitions",
+                                "files",
+                                href=_tabbed(
+                                    stock_management_url(role, "requisitions")
+                                ),
+                                active=active_mode
+                                in ("requisitions", "requisition-doc"),
+                                badge=_shelf_requisition_badge(profile),
+                            ),
+                        ),
                     ]
                     if shelf_scope
                     else []
@@ -3764,7 +3940,15 @@ def sidebar_for_stock_management(
                     )
                 )
             if not item_only or shelf_tab:
-                primary.extend(_stock_management_shelf_links(role, profile))
+                shelf_reg_links = _stock_management_shelf_links(
+                    role, profile
+                )
+                if shelf_tab:
+                    # Register sits at the top of the shelf menu, right under
+                    # Dashboard — it's the only way new shelf items are added.
+                    primary[1:1] = shelf_reg_links
+                else:
+                    primary.extend(shelf_reg_links)
     elif role == EmployeeRole.SHOP_CASHIER:
         # Cashier stock page is focused: Stock In + supplier accounts only.
         from shops.services import company_pos_analytics_section_visible

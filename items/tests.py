@@ -4163,12 +4163,14 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(page.status_code, 200)
         labels = self._labels(page)
         self.assertIn("Shelf stock", labels)
-        self.assertIn("Shelf stock in", labels)
-        self.assertIn("Shelf stock out", labels)
-        self.assertIn("Shelf stock transfer", labels)
-        self.assertIn("Shelf stock trade", labels)
         self.assertIn("Shelf stock movement", labels)
         self.assertIn("Shelf stock report", labels)
+        # The in / out / transfer / trade links collapse into the single
+        # "Shelf stock" entry — the page's own tab bar switches flows.
+        self.assertNotIn("Shelf stock in", labels)
+        self.assertNotIn("Shelf stock out", labels)
+        self.assertNotIn("Shelf stock transfer", labels)
+        self.assertNotIn("Shelf stock trade", labels)
         self.assertNotIn("Serials", labels)
         self.assertNotIn("Item stock", labels)
         self.assertNotIn("Item stock in", labels)
@@ -4177,7 +4179,7 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertNotIn("Item stock movement", labels)
         self.assertNotIn("Item stock report", labels)
 
-    def test_shelf_tab_sidebar_links_carry_tab_param(self):
+    def test_shelf_tab_action_tabs_switch_flows(self):
         from shops.services import set_company_pos_setting
 
         set_company_pos_setting(field="stock_mode_both", enabled=True)
@@ -4189,16 +4191,35 @@ class ItSupportItemStockPagesTests(TestCase):
             item["label"]: item.get("href", "")
             for item in page.context["page_sidebar"]["primary"]
         }
-        self.assertIn("tab=shelf", hrefs["Shelf stock in"])
-        self.assertIn("tab=shelf", hrefs["Shelf stock out"])
-        self.assertIn("tab=shelf", hrefs["Shelf stock transfer"])
-        self.assertIn("tab=shelf", hrefs["Shelf stock trade"])
-        self.assertIn("mode=request", hrefs["Shelf stock trade"])
-        self.assertIn("flow=trade_out", hrefs["Shelf stock trade"])
+        self.assertIn("tab=shelf", hrefs["Shelf stock"])
         self.assertIn("tab=shelf", hrefs["Shelf stock movement"])
         self.assertIn("tab=shelf", hrefs["Shelf stock report"])
 
-    def test_shelf_trade_flow_marks_trade_link_active(self):
+        tabs = {tab["key"]: tab for tab in page.context["shelf_action_tabs"]}
+        self.assertEqual(
+            set(tabs), {"view", "in", "out", "request", "trade"}
+        )
+        for key, tab in tabs.items():
+            self.assertIn("tab=shelf", tab["url"], key)
+        self.assertIn("mode=in", tabs["in"]["url"])
+        self.assertIn("mode=out", tabs["out"]["url"])
+        self.assertIn("mode=request", tabs["request"]["url"])
+        self.assertIn("mode=request", tabs["trade"]["url"])
+        self.assertIn("flow=trade_out", tabs["trade"]["url"])
+        self.assertTrue(tabs["view"]["active"])
+        self.assertFalse(tabs["in"]["active"])
+
+        # The same switcher renders on the action pages with the right tab
+        # highlighted.
+        in_page = self.client.get(self.url, {"mode": "in", "tab": "shelf"})
+        in_tabs = {
+            tab["key"]: tab
+            for tab in in_page.context["shelf_action_tabs"]
+        }
+        self.assertTrue(in_tabs["in"]["active"])
+        self.assertFalse(in_tabs["view"]["active"])
+
+    def test_shelf_trade_flow_marks_trade_tab_active(self):
         from shops.services import set_company_pos_setting
 
         set_company_pos_setting(field="stock_mode_both", enabled=True)
@@ -4213,8 +4234,15 @@ class ItSupportItemStockPagesTests(TestCase):
             item["label"]: item
             for item in page.context["page_sidebar"]["primary"]
         }
-        self.assertTrue(items["Shelf stock trade"]["active"])
-        self.assertFalse(items["Shelf stock transfer"]["active"])
+        # The collapsed "Shelf stock" sidebar link stays active on every
+        # shelf workspace page.
+        self.assertTrue(items["Shelf stock"]["active"])
+
+        tabs = {
+            tab["key"]: tab for tab in page.context["shelf_action_tabs"]
+        }
+        self.assertTrue(tabs["trade"]["active"])
+        self.assertFalse(tabs["request"]["active"])
 
     def test_shelf_tab_stock_in_shows_shelf_panel_only(self):
         from shops.services import set_company_pos_setting
