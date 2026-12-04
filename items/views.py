@@ -3895,13 +3895,65 @@ def _trade_receipt_number_from_text(text):
     for prefix in (
         "Trade out · ",
         "Trade out ",
+        "Trade in return on ",
+        "Trade in · ",
+        "Trade in ",
         "Trade return on ",
         "Trade exchange · ",
         "Trade exchange ",
     ):
         if note.startswith(prefix):
-            return note[len(prefix) :].strip()
+            rest = note[len(prefix) :].strip()
+            # Drop trailing ": reason" / " · client" suffixes some notes carry.
+            for cut in (" · ", ":"):
+                rest = rest.split(cut, 1)[0].strip()
+            return rest
     return ""
+
+
+def _trade_receipt_movement_coverage(*, shop_ids, day_start, day_end):
+    """(in_covered, out_covered) of (receipt_number, item_id) pairs already
+    represented by trade/return stock movements, split by stock direction.
+
+    Trade checkouts only write ledger movements for stock-tracked items;
+    receipt-derived trade events skip a line when its movement exists so
+    the same trade isn't listed twice.
+    """
+    from .models import StockEntrySource, StockMovementLine, StockMovementType
+
+    covered_in = set()
+    covered_out = set()
+    for movement_type, movement_notes, note, item_id in (
+        StockMovementLine.objects.filter(
+            movement__created_at__gte=day_start,
+            movement__created_at__lt=day_end,
+            movement__shop_id__in=list(shop_ids),
+            item_id__isnull=False,
+        )
+        .filter(
+            Q(
+                movement__entry_source__in=(
+                    StockEntrySource.TRADE_OUT,
+                    StockEntrySource.TRADE_IN,
+                    StockEntrySource.TRADE_EXCHANGE,
+                )
+            )
+            | Q(movement__entry_source=StockEntrySource.CUSTOMER_RETURN)
+        )
+        .values_list(
+            "movement__movement_type", "movement__notes", "note", "item_id"
+        )
+    ):
+        receipt_number = _trade_receipt_number_from_text(
+            note or ""
+        ) or _trade_receipt_number_from_text(movement_notes or "")
+        if not receipt_number:
+            continue
+        if movement_type == StockMovementType.OUT:
+            covered_out.add((receipt_number, item_id))
+        else:
+            covered_in.add((receipt_number, item_id))
+    return covered_in, covered_out
 
 
 def _timeline_event_from_movement_line(
@@ -4053,6 +4105,11 @@ def _build_movement_timeline(
         event_filters & {"sale", "return", "trade_in"}
     )
     need_pos_sales = filters_all or "sale" in event_filters
+    # Trade receipts fallback: trades on untracked items write no stock
+    # movements, so their receipt lines become the events instead.
+    need_trade_receipts = filters_all or bool(
+        event_filters & {"in", "out", "return", "trade_in", "trade_out"}
+    )
 
     line_qs = StockMovementLine.objects.select_related("item").order_by("id")
     movement_filter = Q(
@@ -4341,6 +4398,293 @@ def _build_movement_timeline(
                 }
             )
             units_sale += _qty_num(line.quantity)
+
+    if need_trade_receipts:
+        # Trade-out / trade-in receipts. Tracked items also wrote a
+        # StockMovement — those lines are skipped via the coverage sets
+        # so the trade isn't listed twice; untracked lines only exist
+        # here, so this is what makes them appear in movements at all.
+        covered_in, covered_out = _trade_receipt_movement_coverage(
+            shop_ids=shop_ids, day_start=day_start, day_end=day_end
+        )
+        trade_receipt_lines = (
+            ShopReceiptLine.objects.filter(
+                receipt__created_at__gte=day_start,
+                receipt__created_at__lt=day_end,
+                receipt__kind__in=(
+                    ShopReceiptKind.TRADE_OUT,
+                    ShopReceiptKind.TRADE_IN,
+                ),
+                receipt__shop_id__in=shop_ids,
+            )
+            .select_related(
+                "receipt",
+                "receipt__shop",
+                "receipt__created_by__user",
+                "receipt__last_returned_by__user",
+                "receipt__client",
+                "item",
+            )
+            .order_by("receipt__created_at", "id")
+        )
+        if item_mode == "category" and selected_categories:
+            trade_receipt_lines = trade_receipt_lines.filter(
+                item__category__in=selected_categories
+            )
+        elif item_mode == "items" and selected_item_ids:
+            trade_receipt_lines = trade_receipt_lines.filter(
+                item_id__in=selected_item_ids
+            )
+
+        for line in trade_receipt_lines.iterator(chunk_size=500):
+            receipt = line.receipt
+            receipt_number = receipt.receipt_number
+            is_out = receipt.kind == ShopReceiptKind.TRADE_OUT
+            covered = covered_out if is_out else covered_in
+            if line.item_id and (receipt_number, line.item_id) in covered:
+                continue
+            matched = item_by_id.get(line.item_id) or item_by_name.get(
+                (line.item_name or "").strip().lower()
+            )
+            if matched is None and line.item_id and line.item:
+                matched = line.item
+            parties = _movement_parties_for_receipt(receipt=receipt)
+            receipt_status = receipt.status
+            snapshot_name = (line.item_name or "").strip()
+            trade_label = "Trade out" if is_out else "Trade in"
+            event_label = trade_label
+            if receipt_status == ShopReceiptStatus.CANCELLED:
+                event_label = f"{trade_label} (cancelled)"
+            elif receipt_status == ShopReceiptStatus.PARTIAL_RETURN:
+                event_label = f"{trade_label} (partial return)"
+            if is_out:
+                party_fields = parties
+            else:
+                # Trade in moves stock client → shop (reverse of a sale).
+                party_fields = {
+                    **parties,
+                    "from_label": parties.get("to_label", "—"),
+                    "to_label": parties.get("from_label", "—"),
+                }
+            events.append(
+                {
+                    "happened_at": receipt.created_at,
+                    "event_type": "out" if is_out else "in",
+                    "event_label": event_label,
+                    "shop_name": (
+                        receipt.shop.name if receipt.shop_id else "—"
+                    ),
+                    "shop_id": receipt.shop_id,
+                    "source_shop_id": None,
+                    "from_shop_name": "",
+                    "item_name": _movement_item_display_name(
+                        matched, snapshot_name
+                    ),
+                    "item_name_snapshot": snapshot_name,
+                    "item_category": (
+                        matched.category
+                        if matched
+                        else (
+                            line.item.category
+                            if line.item_id and line.item
+                            else ""
+                        )
+                    ),
+                    "item_id": line.item_id,
+                    "quantity": _qty_num(line.quantity),
+                    "reason": "",
+                    "payment_status": (
+                        parties["pay"] if parties["pay"] != "—" else ""
+                    ),
+                    "note": "",
+                    "by": _employee_display_name(receipt.created_by),
+                    "serial_numbers": _movement_serial_numbers(
+                        line.serial_numbers
+                    ),
+                    "movement_id": None,
+                    "receipt_number": receipt_number,
+                    "receipt_status": receipt_status,
+                    "trade": trade_label,
+                    **party_fields,
+                }
+            )
+            if is_out:
+                units_out += _qty_num(line.quantity)
+            else:
+                units_in += _qty_num(line.quantity)
+
+        # Returns on trade receipts — trade-out customer returns come
+        # back in; trade-in returns go back out to the client.
+        trade_return_lines = (
+            ShopReceiptLine.objects.filter(
+                returned_quantity__gt=0,
+                receipt__kind__in=(
+                    ShopReceiptKind.TRADE_OUT,
+                    ShopReceiptKind.TRADE_IN,
+                ),
+                receipt__shop_id__in=shop_ids,
+            )
+            .filter(
+                Q(
+                    receipt__last_returned_at__gte=day_start,
+                    receipt__last_returned_at__lt=day_end,
+                )
+                | Q(
+                    receipt__last_returned_at__isnull=True,
+                    receipt__created_at__gte=day_start,
+                    receipt__created_at__lt=day_end,
+                )
+            )
+            .select_related(
+                "receipt",
+                "receipt__shop",
+                "receipt__created_by__user",
+                "receipt__last_returned_by__user",
+                "receipt__client",
+                "item",
+            )
+            .order_by("receipt__last_returned_at", "id")
+        )
+        if item_mode == "category" and selected_categories:
+            trade_return_lines = trade_return_lines.filter(
+                item__category__in=selected_categories
+            )
+        elif item_mode == "items" and selected_item_ids:
+            trade_return_lines = trade_return_lines.filter(
+                item_id__in=selected_item_ids
+            )
+
+        for line in trade_return_lines.iterator(chunk_size=500):
+            receipt = line.receipt
+            receipt_number = receipt.receipt_number
+            receipt_status = receipt.status
+            trade_return_out = receipt.kind == ShopReceiptKind.TRADE_IN
+            covered = covered_out if trade_return_out else covered_in
+            matched = item_by_id.get(line.item_id) or item_by_name.get(
+                (line.item_name or "").strip().lower()
+            )
+            if matched is None and line.item_id and line.item:
+                matched = line.item
+            parties = _movement_parties_for_receipt(receipt=receipt)
+            snapshot_name = (line.item_name or "").strip()
+            # Tracked returns already appear via their StockMovement.
+            already_moved = bool(
+                line.item_id and (receipt_number, line.item_id) in covered
+            )
+            event_fields = {
+                "shop_name": receipt.shop.name if receipt.shop_id else "—",
+                "shop_id": receipt.shop_id,
+                "source_shop_id": None,
+                "from_shop_name": "",
+                "item_name": _movement_item_display_name(
+                    matched, snapshot_name
+                ),
+                "item_name_snapshot": snapshot_name,
+                "item_category": (
+                    matched.category
+                    if matched
+                    else (
+                        line.item.category
+                        if line.item_id and line.item
+                        else ""
+                    )
+                ),
+                "item_id": line.item_id,
+                "payment_status": "",
+                "movement_id": None,
+                "receipt_number": receipt_number,
+                "receipt_status": receipt_status,
+            }
+            if trade_return_out:
+                # Goods returned to the trade-in client — stock leaves.
+                event_fields.update(
+                    {
+                        "event_type": "out",
+                        "event_label": "Trade in return",
+                        "trade": "Trade in",
+                        "reason": "",
+                        "from_label": parties.get("from_label", "—"),
+                        "to_label": parties.get("to_label", "—"),
+                        "seller": "—",
+                        "pay": "—",
+                    }
+                )
+                note_label = "Trade in return"
+            else:
+                event_fields.update(
+                    {
+                        "event_type": "return",
+                        "event_label": "Return",
+                        "trade": "Trade return",
+                        "reason": "Return",
+                        "from_label": parties.get("to_label", "—"),
+                        "to_label": parties.get("from_label", "—"),
+                        "seller": parties.get("seller", "—"),
+                        "pay": "—",
+                    }
+                )
+                note_label = "Trade return"
+            batches = line.return_batches or []
+            if isinstance(batches, list) and batches:
+                if already_moved:
+                    continue
+                for batch in batches:
+                    if not isinstance(batch, dict):
+                        continue
+                    happened_at = _parse_return_batch_at(batch.get("at"))
+                    if (
+                        happened_at is None
+                        or happened_at < day_start
+                        or happened_at >= day_end
+                    ):
+                        continue
+                    qty = _qty_num(batch.get("qty"))
+                    if qty <= 0:
+                        continue
+                    events.append(
+                        {
+                            "happened_at": happened_at,
+                            "quantity": qty,
+                            "note": f"{note_label} on {receipt_number}",
+                            "by": _employee_display_name(
+                                receipt.last_returned_by or receipt.created_by
+                            ),
+                            "serial_numbers": _movement_serial_numbers(
+                                batch.get("serials") or []
+                            ),
+                            **event_fields,
+                        }
+                    )
+                    if trade_return_out:
+                        units_out += qty
+                continue
+
+            happened_at = receipt.last_returned_at or receipt.created_at
+            if (
+                happened_at is None
+                or happened_at < day_start
+                or happened_at >= day_end
+            ):
+                continue
+            if already_moved:
+                continue
+            return_qty = _qty_num(line.returned_quantity)
+            events.append(
+                {
+                    "happened_at": happened_at,
+                    "quantity": return_qty,
+                    "note": f"{note_label} on {receipt_number}",
+                    "by": _employee_display_name(
+                        receipt.last_returned_by or receipt.created_by
+                    ),
+                    "serial_numbers": _movement_serial_numbers(
+                        line.returned_serial_numbers
+                    ),
+                    **event_fields,
+                }
+            )
+            if trade_return_out:
+                units_out += return_qty
 
     if need_legacy_returns:
         # Bound by return date in SQL so year filters do not scan all historic returns.

@@ -146,6 +146,21 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   trade-labelled receipt sale/return side). Shelf (`register/in/out`)
   and central-store (`in/out/sale/return`) ledger `type_order`s carry
   the two trade keys too; transfers don't exist on those ledgers.
+- **Untracked-item trades** (item `deduct_stock_on_sale` off — the
+  default) write no `StockMovement` at checkout or on trade-in return,
+  so `_build_movement_timeline` also emits **receipt-derived** trade
+  events from `trade_out` / `trade_in` `ShopReceiptLine`s (gated by
+  `need_trade_receipts`: in/out/return/trade filters or all). Lines
+  whose item already has a trade/return movement in the window are
+  skipped via `_trade_receipt_movement_coverage` —
+  (receipt_number, item_id) pairs parsed from movement notes by
+  `_trade_receipt_number_from_text` — so tracked items don't double
+  up. Trade-in receipt returns emit `out`/`"Trade in return"` events
+  (goods go back to the client); trade-out receipt returns emit
+  `return`/`"Trade return"`. A cleared trade-out **converts the same
+  receipt in place** (`kind` → `sale`, `settled_from_trade=True`,
+  `shops/trade_settlement.py` `finalize_trade_if_cleared`), so it
+  re-emits as a "Trade sale" event instead — no duplicate.
 - The movements **period summary** (`view_by=item`, and the shared
   ledger pages built by `items/movement_page.py`) carries **Start** /
   **Close** columns: the true stock balance at the filtered period

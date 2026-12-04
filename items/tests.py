@@ -1257,6 +1257,152 @@ class ItemStockReportRowsTests(TestCase):
             [("transfer_fulfilled", "out")],
         )
 
+    def _trade_receipt(self, *, kind, number, qty):
+        from shops.models import ShopReceipt, ShopReceiptLine
+
+        receipt = ShopReceipt.objects.create(
+            shop=self.shop_a,
+            receipt_number=number,
+            kind=kind,
+            total=Decimal("100.00") * qty,
+            amount_paid=Decimal("100.00") * qty,
+            created_by=self.profile,
+            client_name="TRADE CLIENT",
+        )
+        ShopReceiptLine.objects.create(
+            receipt=receipt,
+            item=self.item,
+            item_name=self.item.name,
+            quantity=qty,
+            unit_price=Decimal("100.00"),
+            line_total=Decimal("100.00") * qty,
+        )
+        return receipt
+
+    def _timeline_kwargs(self, **overrides):
+        kwargs = dict(
+            shop_ids=[self.shop_a.pk],
+            day_start=self.day_start,
+            day_end=self.day_end,
+            item_mode="all",
+            selected_categories=[],
+            selected_item_ids=[],
+            report_items=[self.item],
+        )
+        kwargs.update(overrides)
+        return kwargs
+
+    def test_trade_receipts_emit_events_for_untracked_items(self):
+        from items.views import _build_movement_timeline, _filter_movement_events
+        from shops.models import ShopReceiptKind
+
+        # Untracked items write no StockMovement on trade checkout — the
+        # receipt lines must become the movement events.
+        self._trade_receipt(kind=ShopReceiptKind.TRADE_OUT, number="T0001", qty=2)
+        self._trade_receipt(kind=ShopReceiptKind.TRADE_IN, number="TI0001", qty=1)
+
+        events, *_ = _build_movement_timeline(
+            event_filter="trade_out", **self._timeline_kwargs()
+        )
+        kept = _filter_movement_events(events, "trade_out")
+        self.assertEqual(
+            [
+                (
+                    event["event_type"],
+                    event["trade"],
+                    event["receipt_number"],
+                    float(event["quantity"]),
+                )
+                for event in kept
+            ],
+            [("out", "Trade out", "T0001", 2.0)],
+        )
+
+        events, *_ = _build_movement_timeline(
+            event_filter="trade_in", **self._timeline_kwargs()
+        )
+        kept = _filter_movement_events(events, "trade_in")
+        self.assertEqual(
+            [
+                (
+                    event["event_type"],
+                    event["trade"],
+                    event["receipt_number"],
+                    float(event["quantity"]),
+                )
+                for event in kept
+            ],
+            [("in", "Trade in", "TI0001", 1.0)],
+        )
+
+    def test_trade_receipt_dedupes_against_stock_movement(self):
+        from items.models import (
+            StockEntrySource,
+            StockMovement,
+            StockMovementLine,
+            StockMovementType,
+        )
+        from items.views import _build_movement_timeline, _filter_movement_events
+        from shops.models import ShopReceiptKind
+
+        self._trade_receipt(kind=ShopReceiptKind.TRADE_OUT, number="T0002", qty=3)
+        movement = StockMovement.objects.create(
+            movement_type=StockMovementType.OUT,
+            entry_source=StockEntrySource.TRADE_OUT,
+            shop=self.shop_a,
+            created_by=self.profile,
+            notes="Trade out T0002",
+        )
+        StockMovementLine.objects.create(
+            movement=movement,
+            item=self.item,
+            quantity=3,
+            note="Trade out · T0002",
+        )
+
+        events, *_ = _build_movement_timeline(
+            event_filter="trade_out", **self._timeline_kwargs()
+        )
+        kept = _filter_movement_events(events, "trade_out")
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]["receipt_number"], "T0002")
+        self.assertEqual(float(kept[0]["quantity"]), 3.0)
+        self.assertIsNotNone(kept[0]["movement_id"])
+
+    def test_untracked_trade_in_return_emits_out_event(self):
+        from items.views import _build_movement_timeline, _filter_movement_events
+        from shops.models import ShopReceiptKind
+
+        receipt = self._trade_receipt(
+            kind=ShopReceiptKind.TRADE_IN, number="TI0002", qty=3
+        )
+        line = receipt.lines.get()
+        line.returned_quantity = 1
+        line.return_batches = [
+            {"qty": 1, "at": self.now.isoformat(), "serials": []}
+        ]
+        receipt.last_returned_at = self.now
+        receipt.save(update_fields=["last_returned_at"])
+        line.save(update_fields=["returned_quantity", "return_batches"])
+
+        events, *_ = _build_movement_timeline(
+            event_filter="trade_out", **self._timeline_kwargs()
+        )
+        kept = _filter_movement_events(events, "trade_out")
+        self.assertEqual(
+            [
+                (
+                    event["event_type"],
+                    event["event_label"],
+                    event["trade"],
+                    event["receipt_number"],
+                    float(event["quantity"]),
+                )
+                for event in kept
+            ],
+            [("out", "Trade in return", "Trade in", "TI0002", 1.0)],
+        )
+
     def test_timeline_display_keeps_transfer_out(self):
         from items.views import _filter_timeline_display_events
 
