@@ -205,18 +205,27 @@
 
   const encodeEscPos = async (text, qr = null, styleOverride = null, ticket = null) => {
     const style = getReceiptPrintStyle(styleOverride);
+    // Staff copies print smaller than the other copies: ESC/POS Font B glyph
+    // (ignored by printers that don't support it) and single-size text.
+    const staffCopy =
+      String(ticket?.copy_role || "").toLowerCase() === "staff";
     const chunks = [];
     chunks.push(new Uint8Array([0x1b, 0x40])); // init
-    // Character size from receipt font setting
-    chunks.push(new Uint8Array([0x1d, 0x21, style.escPosMagnification]));
+    // Character size from receipt font setting (staff stays single-size).
+    const baseMag = staffCopy ? 0x00 : style.escPosMagnification;
+    chunks.push(new Uint8Array([0x1d, 0x21, baseMag]));
+    chunks.push(new Uint8Array([0x1b, 0x4d, staffCopy ? 0x01 : 0x00])); // Font A/B
     // Always bold + double-strike on hardware so thermal ink stays readable.
     chunks.push(new Uint8Array([0x1b, 0x45, 0x01]));
     chunks.push(new Uint8Array([0x1b, 0x47, 0x01]));
     chunks.push(new Uint8Array([0x1b, 0x61, 0x00])); // left
     const { body, maintainer } = splitMaintainerFromText(text, ticket);
     // Step Total/Units up one size from the configured font so it reads at a glance.
-    const baseMag = style.escPosMagnification;
-    const grandMag = baseMag === 0x00 ? 0x01 : 0x11;
+    const grandMag = staffCopy
+      ? baseMag
+      : baseMag === 0x00
+        ? 0x01
+        : 0x11;
     const bodyLines = String(body || "").split("\n");
     for (const line of bodyLines) {
       const isGrand = /^\s*(TOTAL|UNITS)\b/i.test(line);
@@ -228,8 +237,9 @@
         chunks.push(textEncoder.encode(`${line}\n`));
       }
     }
-    // Reset size/bold before QR
+    // Reset size/font/bold before QR
     chunks.push(new Uint8Array([0x1d, 0x21, 0x00]));
+    chunks.push(new Uint8Array([0x1b, 0x4d, 0x00]));
     chunks.push(new Uint8Array([0x1b, 0x45, 0x00]));
     chunks.push(new Uint8Array([0x1b, 0x47, 0x00]));
     const payload = qr?.payload || qr?.url || "";
@@ -973,23 +983,32 @@ ${bodyHtml}
    * — a single Windows print dialog; each copy starts a new page so the
    * printer driver cuts between them.
    */
+  const copyFontScale = (copy) => {
+    const scale = Number(copy?.ticket?.font_scale);
+    return Number.isFinite(scale) && scale > 0 && scale < 1 ? scale : 1;
+  };
+
   const browserPrintCopies = (copies, label = "Receipt", styleOverride = null) => {
     const style = getReceiptPrintStyle(styleOverride);
     const bodies = (Array.isArray(copies) ? copies : [])
-      .map((copy) =>
-        buildReceiptBodyHtml(
+      .map((copy) => {
+        const html = buildReceiptBodyHtml(
           copy?.text || "",
           copy?.qr || null,
           copy?.ticket || null,
           style
-        )
-      )
+        );
+        if (!html) return "";
+        const scale = copyFontScale(copy);
+        const scaleAttr =
+          scale < 1
+            ? ` style="font-size: calc(${style.fontSize} * ${scale})"`
+            : "";
+        return `<div class="receipt-copy"${scaleAttr}>${html}</div>`;
+      })
       .filter(Boolean);
     if (!bodies.length) return Promise.resolve(false);
-    const bodyHtml = bodies
-      .map((html) => `<div class="receipt-copy">${html}</div>`)
-      .join("");
-    return printHtmlDocument(bodyHtml, label, style);
+    return printHtmlDocument(bodies.join(""), label, style);
   };
 
   const browserPrint = (

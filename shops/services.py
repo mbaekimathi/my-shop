@@ -213,6 +213,10 @@ SHOP_RECEIPT_FIELD_NAMES = frozenset(
     }
 )
 
+# Staff copies print smaller than the other copies (scale applied on top of the
+# configured receipt font).
+STAFF_RECEIPT_FONT_SCALE = 0.8
+
 RECEIPT_PRINT_COPY_ROLES = (
     {
         "role": "customer",
@@ -223,6 +227,8 @@ RECEIPT_PRINT_COPY_ROLES = (
         "footer": "",
         "include_payment_details": True,
         "include_qr": True,
+        "qty_only": False,
+        "font_scale": 1,
     },
     {
         "role": "staff",
@@ -233,6 +239,8 @@ RECEIPT_PRINT_COPY_ROLES = (
         "footer": "Staff copy · Shop floor record",
         "include_payment_details": False,
         "include_qr": False,
+        "qty_only": True,
+        "font_scale": STAFF_RECEIPT_FONT_SCALE,
     },
     {
         "role": "cashier",
@@ -243,6 +251,8 @@ RECEIPT_PRINT_COPY_ROLES = (
         "footer": "Cashier copy · Till record",
         "include_payment_details": True,
         "include_qr": True,
+        "qty_only": False,
+        "font_scale": 1,
     },
 )
 SHOP_POS_COPY_FIELDS = tuple(SHOP_POS_FIELD_NAMES | SHOP_RECEIPT_FIELD_NAMES)
@@ -4080,10 +4090,21 @@ def apply_receipt_copy(
     meta = receipt_print_copy_meta(role) or RECEIPT_PRINT_COPY_ROLES[0]
     out = dict(base)
     out["copy_role"] = meta["role"]
+    out["font_scale"] = meta.get("font_scale") or 1
     # Fold copy type into the document title so we never print both
     # "RECEIPT" and "CUSTOMER COPY".
     out["document_title"] = _copy_document_title(meta["role"], out)
     out["copy_label"] = ""
+    if meta.get("qty_only"):
+        # Amount-free copy (staff record): item + qty lines and a UNITS total
+        # instead of the priced Total column.
+        out["qty_only"] = True
+        out["total_units"] = _qty_number(
+            sum(
+                (_qty(line.get("qty") or 0) for line in (out.get("lines") or [])),
+                Decimal("0"),
+            )
+        )
     if meta["footer"]:
         out["footer"] = meta["footer"]
     if not meta["include_payment_details"]:

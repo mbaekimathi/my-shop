@@ -5208,12 +5208,17 @@
             ? "58"
             : "80";
       const pageWidth = `${paperMm}mm`;
+      const fontScale = Number(ticket?.font_scale);
       const fontSize =
         styleOverride?.[`size_px_${paperMm}`] ||
         (paperMm === "58"
           ? cartRoot.dataset.posReceiptFontPx58
           : cartRoot.dataset.posReceiptFontPx80) ||
         "11.5px";
+      const scaledFontSize =
+        Number.isFinite(fontScale) && fontScale > 0 && fontScale < 1
+          ? `calc(${fontSize} * ${fontScale})`
+          : fontSize;
       const fontWeight =
         styleOverride?.weight_css ||
         cartRoot.dataset.posReceiptFontWeightCss ||
@@ -5244,7 +5249,7 @@
   body {
     width: ${pageWidth}; margin: 0; padding: 2mm;
     font-family: "Manrope", system-ui, sans-serif;
-    font-size: ${fontSize}; font-weight: 900;
+    font-size: ${scaledFontSize}; font-weight: 900;
     color: #000 !important;
     background: #fff;
     white-space: pre-wrap;

@@ -98,6 +98,15 @@
     }
   }
 
+  // Copies like the staff record print smaller — the ticket carries a
+  // font_scale below 1 that shrinks the preview font-size var.
+  function scaledFontSize(sizePx, scale) {
+    const amount = Number(scale);
+    return Number.isFinite(amount) && amount > 0 && amount < 1
+      ? `calc(${sizePx} * ${amount})`
+      : sizePx;
+  }
+
   function syncCopyPreviews() {
     let visible = 0;
     root.querySelectorAll("[data-receipt-copy-card]").forEach((card) => {
@@ -219,7 +228,12 @@
         width === "58"
           ? root.dataset.receiptFontPx58 || ""
           : root.dataset.receiptFontPx80 || "";
-      if (sizePx) node.style.setProperty("--receipt-font-size", sizePx);
+      if (sizePx) {
+        node.style.setProperty(
+          "--receipt-font-size",
+          scaledFontSize(sizePx, ticket.font_scale)
+        );
+      }
       const weightCss = root.dataset.receiptFontWeight || "";
       if (weightCss) node.style.setProperty("--receipt-font-weight", weightCss);
     });
@@ -235,10 +249,20 @@
       width === "58"
         ? root.dataset.receiptFontPx58 || ""
         : root.dataset.receiptFontPx80 || "";
+    const sample = readReceiptSample();
     root.querySelectorAll("[data-receipt-ticket]").forEach((ticket) => {
       ticket.classList.toggle("receipt-ticket--80", width === "80");
       ticket.classList.toggle("receipt-ticket--58", width === "58");
-      if (sizePx) ticket.style.setProperty("--receipt-font-size", sizePx);
+      const role = ticket.getAttribute("data-receipt-copy-ticket") || "";
+      const copy = (sample?.copies || []).find(
+        (entry) => entry.role === role
+      );
+      if (sizePx) {
+        ticket.style.setProperty(
+          "--receipt-font-size",
+          scaledFontSize(sizePx, copy?.ticket?.font_scale)
+        );
+      }
     });
     if (paperStat) {
       paperStat.textContent = `${width} mm`;

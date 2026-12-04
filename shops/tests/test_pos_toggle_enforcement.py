@@ -721,6 +721,33 @@ class PosToggleEnforcementTests(TestCase):
         set_company_pos_setting(field="compulsory_print_on_sale", enabled=False)
         set_company_pos_setting(field="print_customer_receipt", enabled=True)
 
+    def test_staff_copy_is_qty_only_and_scaled(self):
+        set_company_pos_setting(field="print_staff_receipt", enabled=True)
+        try:
+            copies = build_receipt_print_copies(
+                {
+                    "document_title": "RECEIPT",
+                    "lines": [
+                        {"name": "Bread", "qty": 2, "total": "100"},
+                        {"name": "Milk", "qty": 1.5, "total": "150"},
+                    ],
+                    "total": "250",
+                },
+                kind="sale",
+            )
+        finally:
+            set_company_pos_setting(field="print_staff_receipt", enabled=False)
+        staff = next(c for c in copies if c["role"] == "staff")
+        self.assertTrue(staff["ticket"]["qty_only"])
+        self.assertEqual(staff["ticket"]["total_units"], 3.5)
+        self.assertLess(staff["ticket"]["font_scale"], 1)
+        self.assertNotIn("TOTAL", staff["text"])
+        self.assertIn("UNITS", staff["text"])
+        customer = next(c for c in copies if c["role"] == "customer")
+        self.assertFalse(customer["ticket"].get("qty_only"))
+        self.assertEqual(customer["ticket"]["font_scale"], 1)
+        self.assertIn("TOTAL", customer["text"])
+
     def test_copy_toggles_do_not_affect_other_kinds(self):
         set_company_pos_setting(field="print_customer_receipt", enabled=False)
         copies = build_receipt_print_copies(

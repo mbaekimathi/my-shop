@@ -1369,6 +1369,17 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   ONE srcdoc document with `page-break-before` between them — a single
   print dialog, driver cuts each copy. Raw USB / Wi‑Fi / Bluetooth keep
   one job per copy (those auto-cut, no dialog).
+- The **staff copy is amount-free and smaller**: its
+  `RECEIPT_PRINT_COPY_ROLES` meta carries `qty_only=True` (item+qty lines
+  and a UNITS total — no prices, totals, or payment rows in the text,
+  HTML print, or preview renderers) and `font_scale=STAFF_RECEIPT_FONT_SCALE`
+  (0.8). `apply_receipt_copy` stamps `qty_only`/`total_units`/`font_scale`
+  onto the copy ticket; `browserPrintCopies` puts
+  `font-size: calc(base × scale)` on the staff `.receipt-copy` wrapper,
+  `encodeEscPos` prints it in Font B at single magnification (no UNITS
+  step-up), and the settings preview scales `--receipt-font-size` by
+  `copy.preview.font_scale` (template + `receipt-settings.js`
+  `scaledFontSize`).
 - **Hosted (cPanel) mode**: the server can't reach shop LAN printers, so the
   relay queues a `PrintAgentJob` when the target is off the server's LAN and
   `shop.print_agent_token` is set (else 502 `agent_required`). A local agent
