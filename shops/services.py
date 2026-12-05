@@ -12806,6 +12806,57 @@ def update_shop_day_balances(*, session, payload: dict):
     return locked
 
 
+def open_shop_day_till_edit(*, session, actor):
+    """Flag a day session's till as open for editing.
+
+    The Cashiers report "Open till" action — while flagged, the session
+    page unlocks receipt management (confirm / cancel / reopen) on top of
+    the usual balance corrections, and the shop's staff are notified. The
+    day session itself is untouched: ``closed_at``/``opened_by`` stay as
+    recorded, so activity windows and the open-day floor rules do not
+    change. ``edit_open_count`` keeps a running audit of how many times
+    the till has been opened this way.
+    """
+    from .models import ShopDaySession
+
+    locked = (
+        ShopDaySession.objects.select_for_update().filter(pk=session.pk).first()
+    )
+    if locked is None:
+        raise ValidationError("Day session not found.")
+    if locked.edit_opened_at is not None:
+        raise ValidationError("That till is already open for editing.")
+    locked.edit_opened_at = timezone.now()
+    locked.edit_opened_by = actor
+    locked.edit_open_count = (locked.edit_open_count or 0) + 1
+    locked.save(
+        update_fields=["edit_opened_at", "edit_opened_by", "edit_open_count"]
+    )
+    session.edit_opened_at = locked.edit_opened_at
+    session.edit_opened_by = locked.edit_opened_by
+    session.edit_open_count = locked.edit_open_count
+    return locked
+
+
+def close_shop_day_till_edit(*, session, actor):
+    """Clear a day session's open-for-editing flag (the "Close till" action)."""
+    from .models import ShopDaySession
+
+    locked = (
+        ShopDaySession.objects.select_for_update().filter(pk=session.pk).first()
+    )
+    if locked is None:
+        raise ValidationError("Day session not found.")
+    if locked.edit_opened_at is None:
+        raise ValidationError("That till is not open for editing.")
+    locked.edit_opened_at = None
+    locked.edit_opened_by = None
+    locked.save(update_fields=["edit_opened_at", "edit_opened_by"])
+    session.edit_opened_at = None
+    session.edit_opened_by = None
+    return locked
+
+
 def _locked_session_expense(session, payload: dict, *, drawings: bool):
     """Fetch the expense/drawing the posted edit form targets.
 

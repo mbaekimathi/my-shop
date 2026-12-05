@@ -2825,6 +2825,24 @@
   white-space: nowrap;
 }
 
+/* Fill-width tables — the wrap's auto grid track otherwise shrinks a sparse
+   table to its content width, leaving dead space on wide cards. Pin the
+   track so the table uses the whole card. */
+.ax-table-wrap:has(.ax-table--fill) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Money headers align with their right-aligned values. */
+.ax-table--fill th.ax-th--money,
+.ax-table--fill th.ax-th--total {
+  text-align: right;
+}
+
+.ax-table--fill th.ax-th--total,
+.ax-table--fill td.ax-cell--total {
+  background: color-mix(in srgb, var(--teal) 5%, transparent);
+}
+
 /* Readable P&L matrix ? few analytical columns, no ultra-dense squeeze. */
 @media (min-width: 900px) {
   .ax-table--pl {
@@ -10054,6 +10072,15 @@ body.ax-credit-due-open {
   font-style: normal;
   font-size: 0.66rem;
   color: var(--mist-dim);
+}
+
+.ax.ax--sessions .ax-session-who em.ax-session-editing {
+  color: var(--warning, #b7791f);
+  font-weight: 650;
+}
+
+.ax.ax--sessions .ax-session-editing::before {
+  content: "✎ ";
 }
 
 .ax.ax--sessions .ax-session-shop {

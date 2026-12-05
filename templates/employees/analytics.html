@@ -550,6 +550,9 @@
 {{ block.super }}
 {% include "employees/partials/receipts_print_modal.html" with receipts_print_modal=page.receipts_print_modal receipts_print_url=page.receipts_print_url receipts_print_title=page.receipts_print_title receipts_print_lead=page.receipts_print_lead receipts_print_default_paper=page.receipts_print_default_paper receipts_print_filters=page.receipts_print_filters %}
 {% include "employees/partials/analytics_day_session_edit_modal.html" with edit_session=page.edit_session %}
+{% if page.till_edit.is_open %}
+{% include "employees/partials/confirm_receipts_overlays.html" %}
+{% endif %}
 {% if page.receipt_modal %}
 <div class="workspace-modal shop-receipt-modal" data-receipt-modal hidden>
   <div class="workspace-modal-backdrop" data-receipt-modal-close></div>
@@ -650,6 +653,9 @@
 {% endif %}
 {% if page.edit_session %}
 <script defer src="{% static 'js/analytics-day-session-edit.js' %}?v=2"></script>
+{% endif %}
+{% if page.till_edit.is_open %}
+<script defer src="{% static 'js/analytics-confirm-receipts.js' %}?v=46"></script>
 {% endif %}
 {% if page.receipt_items_modal %}
 <script defer src="{% static 'js/analytics-receipt-items.js' %}?v=1"></script>

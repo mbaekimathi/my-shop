@@ -3852,6 +3852,7 @@ def build_analytics_page(*, profile, request, section_slug: str = "overview") ->
         ),
     )
     filters["role"] = profile.role
+    filters["profile"] = profile
     from .module_permissions import employee_may
 
     filters["can_pay_accounts"] = employee_may(
@@ -10004,7 +10005,7 @@ def _day_balance_data(filters) -> dict:
         for sale in sales_by_shop.get(session.shop_id, []):
             when = sale["created_at"]
             if window_start <= when < window_end:
-                cash, mpesa, card = _receipt_original_tender(
+                cash, mpesa, card, _till = _receipt_original_tender(
                     sale.get("cash_amount"),
                     sale.get("mpesa_amount"),
                     sale.get("return_payment_events"),
@@ -10036,7 +10037,7 @@ def _day_balance_data(filters) -> dict:
                 or created >= window_start
             ):
                 continue
-            cash, mpesa, card = _receipt_original_tender(
+            cash, mpesa, card, _till = _receipt_original_tender(
                 row.get("cash_amount"),
                 row.get("mpesa_amount"),
                 row.get("return_payment_events"),
@@ -10248,6 +10249,7 @@ def _day_balance_data(filters) -> dict:
                 "id": session.pk,
                 "shop_id": session.shop_id,
                 "is_open": False,
+                "edit_open": bool(getattr(session, "edit_opened_at", None)),
                 "opened_by_id": session.opened_by_id,
                 "closed_by_id": session.closed_by_id,
                 "opened_at": session.opened_at,
@@ -10360,6 +10362,7 @@ def _day_balance_data(filters) -> dict:
                 "id": session.pk,
                 "shop_id": session.shop_id,
                 "is_open": True,
+                "edit_open": bool(getattr(session, "edit_opened_at", None)),
                 "opened_by_id": session.opened_by_id,
                 "closed_by_id": session.closed_by_id,
                 "opened_at": session.opened_at,
@@ -12142,6 +12145,7 @@ def _build_balances(filters):
                 "status": status_label,
                 "status_tone": status_tone,
                 "is_open": is_open_row,
+                "editing": bool(row.get("edit_open")),
             }
         )
         if row.get("has_prior_close"):
@@ -12223,14 +12227,31 @@ def _build_balances_report(filters):
 
     The Generate form posts ``range=period`` + ``date_from``/``date_to`` so
     the picked window lands in ``filters["start"]``/``filters["end"]`` and
-    ``_day_balance_data`` does the same session math as the feed. Print and
-    PDF paths flatten ``page["tables"]`` via
+    Sessions are the same set the feed lists — closed inside the window
+    or still open now. The sales columns mirror each session's day report:
+    Expected = till sales plus still-pending, credit and gift slips (the
+    ``day_session_sales_profit`` expected-sales math), Actual =
+    ``summary["sales_total"]``, and Variance is the money-flow till
+    variance from ``day_session_balance_summary`` (counted − expected
+    till). Print and PDF paths flatten ``page["tables"]`` via
     ``build_balances_report_document`` so all three outputs match.
     """
+    from collections import defaultdict
+
     from django.urls import reverse
     from django.utils import timezone
 
+    from shops.services import (
+        _session_window_end,
+        _summary_channel_touched,
+        day_session_balance_summary,
+        session_activity_start,
+        shop_day_balance_channels,
+        stamp_session_activity_starts,
+    )
+
     from .access import role_url_segment
+    from .workspace import daily_sales_target, day_report_section_enabled
 
     role = filters.get("role")
     role_segment = role_url_segment(role) if role is not None else ""
@@ -12246,8 +12267,37 @@ def _build_balances_report(filters):
             kwargs={"role_segment": role_segment, "section": "balances"},
         )
 
-    day_balances = _day_balance_data(filters)
-    session_rows = [dict(row) for row in day_balances["session_rows"]]
+    # The same session set _day_balance_data exposes — closed inside the
+    # window, or still open now.
+    start = filters.get("start")
+    end = filters.get("end")
+    sessions = list(
+        ShopDaySession.objects.filter(shop_id__in=shop_ids)
+        .filter(
+            Q(closed_at__isnull=True)
+            | Q(closed_at__gte=start, closed_at__lt=end)
+        )
+        .only(
+            "id",
+            "shop_id",
+            "opened_by_id",
+            "closed_by_id",
+            "opened_at",
+            "closed_at",
+            "opening_cash",
+            "opening_mpesa",
+            "opening_card",
+            "opening_till",
+            "opening_credit",
+            "closing_cash",
+            "closing_mpesa",
+            "closing_card",
+            "closing_till",
+            "closing_credit",
+        )
+        .order_by("opened_at")
+    )
+    stamp_session_activity_starts(sessions)
 
     selected_employee_id = int(filters.get("selected_employee_id") or 0)
     filter_employees = list(
@@ -12257,6 +12307,7 @@ def _build_balances_report(filters):
             "id",
             "employee_id",
             "user_id",
+            "sidebar_prefs",
             "user__first_name",
             "user__last_name",
             "user__username",
@@ -12267,13 +12318,9 @@ def _build_balances_report(filters):
     if selected_employee_id and selected_employee_id not in profiles:
         selected_employee_id = 0
     actor_ids = {
-        row.get("opened_by_id")
-        for row in session_rows
-        if row.get("opened_by_id")
+        session.opened_by_id for session in sessions if session.opened_by_id
     } | {
-        row.get("closed_by_id")
-        for row in session_rows
-        if row.get("closed_by_id")
+        session.closed_by_id for session in sessions if session.closed_by_id
     }
     missing = actor_ids - set(profiles)
     if missing:
@@ -12292,10 +12339,10 @@ def _build_balances_report(filters):
         return profile.user.get_full_name() or profile.user.username or "—"
 
     if selected_employee_id:
-        session_rows = [
-            row
-            for row in session_rows
-            if row.get("opened_by_id") == selected_employee_id
+        sessions = [
+            session
+            for session in sessions
+            if session.opened_by_id == selected_employee_id
         ]
 
     def _signed_ksh(value) -> str:
@@ -12306,6 +12353,100 @@ def _build_balances_report(filters):
             return f"−{_money_ksh(abs(amount))}"
         return _money_ksh(0)
 
+    # Sales / variance mirror each session's own day report —
+    # day_session_balance_summary is the same math the per-session page
+    # uses (customer prepayments, paid shelf stock-ins, and the M-Pesa
+    # Till channel included), so this report's till variance matches the
+    # actual report instead of the feed's simpler expected figure.
+    viewer = filters.get("profile")
+    item_from_till = day_report_section_enabled(
+        viewer, "day_report_sec_item_stock"
+    )
+    shelf_from_till = day_report_section_enabled(
+        viewer, "day_report_sec_shelf_stock"
+    )
+    summaries = {
+        session.pk: day_session_balance_summary(
+            session,
+            item_stock_from_till=item_from_till,
+            shelf_stock_from_till=shelf_from_till,
+        )
+        for session in sessions
+    }
+
+    # Expected sales per session mirror the day report's Expected-vs-actual
+    # table — still-pending receipts + credit + gift slips on top of the
+    # till sales (``summary["sales_total"]``). ``day_session_report_details``
+    # is per-session heavy, so the pending/credit/gift legs are collected
+    # here in one pass over the sessions' activity windows — the same math
+    # as its ``pending_sales`` / ``_kind_totals`` rollups.
+    session_windows = {
+        session.pk: (
+            session_activity_start(session),
+            _session_window_end(session),
+        )
+        for session in sessions
+    }
+    sale_extras_by_shop: dict[int, list] = defaultdict(list)
+    if session_windows:
+        span_start = min(pair[0] for pair in session_windows.values())
+        span_end = max(pair[1] for pair in session_windows.values())
+        for row in ShopReceipt.objects.filter(
+            shop_id__in=shop_ids,
+            kind__in=(
+                ShopReceiptKind.SALE,
+                ShopReceiptKind.CREDIT,
+                ShopReceiptKind.GIFT,
+            ),
+            created_at__gte=span_start,
+            created_at__lt=span_end,
+        ).values(
+            "shop_id",
+            "created_at",
+            "kind",
+            "status",
+            "total",
+            "confirmed_payment_at",
+            "settled_from_credit",
+            "settled_from_trade",
+        ):
+            sale_extras_by_shop[row["shop_id"]].append(row)
+
+    def _expected_sales_extra(session) -> Decimal:
+        win_start, win_end = session_windows.get(
+            session.pk, (None, None)
+        )
+        extra = _zero()
+        for row in sale_extras_by_shop.get(session.shop_id, []):
+            when = row["created_at"]
+            if when is None or not (win_start <= when < win_end):
+                continue
+            total = Decimal(row["total"] or 0)
+            status = row["status"]
+            if row["kind"] == ShopReceiptKind.SALE:
+                if status == ShopReceiptStatus.ACTIVE or (
+                    status == ShopReceiptStatus.PARTIAL_RETURN
+                    and row["confirmed_payment_at"] is None
+                    and not row["settled_from_credit"]
+                    and not row["settled_from_trade"]
+                ):
+                    extra += total
+            elif status != ShopReceiptStatus.CANCELLED:
+                extra += total
+        return extra
+
+    till_visible = any(
+        shop_day_balance_channels(shop=shop).get("till") for shop in shops
+    ) or any(
+        _summary_channel_touched(summary, "till")
+        for summary in summaries.values()
+    )
+    channels = (
+        ("cash", "mpesa", "card", "till")
+        if till_visible
+        else ("cash", "mpesa", "card")
+    )
+
     rows = []
     open_count = 0
     totals = {
@@ -12313,6 +12454,9 @@ def _build_balances_report(filters):
         "expected": _zero(),
         "counted": _zero(),
         "variance": _zero(),
+        "sales": _zero(),
+        "expected_sales": _zero(),
+        "target": _zero(),
     }
     channel_totals = {
         channel: {
@@ -12321,71 +12465,68 @@ def _build_balances_report(filters):
             "counted": _zero(),
             "variance": _zero(),
         }
-        for channel in ("cash", "mpesa", "card")
+        for channel in channels
     }
-    for row in sorted(
-        session_rows,
-        key=lambda item: item["opened_at"] or timezone.now(),
+    for session in sorted(
+        sessions,
+        key=lambda item: item.opened_at or timezone.now(),
     ):
-        shop = shops_by_id.get(row["shop_id"])
-        shop_name = shop.name if shop else f"Shop {row['shop_id']}"
-        opened_local = timezone.localtime(row["opened_at"])
-        is_open_row = bool(row.get("is_open")) or row["closed_at"] is None
+        shop = shops_by_id.get(session.shop_id)
+        shop_name = shop.name if shop else f"Shop {session.shop_id}"
+        opened_local = timezone.localtime(session.opened_at)
+        is_open_row = session.closed_at is None
         if is_open_row:
             hours = f"From {opened_local:%H:%M}"
             status_label, status_tone = "Open", "warn"
             open_count += 1
         else:
-            closed_local = timezone.localtime(row["closed_at"])
+            closed_local = timezone.localtime(session.closed_at)
             hours = f"{opened_local:%H:%M} – {closed_local:%H:%M}"
             status_label, status_tone = "Closed", "good"
 
-        opening_total = (
-            row["opening_cash"] + row["opening_mpesa"] + row["opening_card"]
-        )
-        expected_total = (
-            row["expected_cash"] + row["expected_mpesa"] + row["expected_card"]
-        )
-        counted_total = (
-            row["closing_cash"] + row["closing_mpesa"] + row["closing_card"]
-        )
-        variance_total = (
-            row["cash_variance"]
-            + row["mpesa_variance"]
-            + row["card_variance"]
-        )
+        summary = summaries.get(session.pk) or {}
+        opening_total = Decimal(summary.get("opening_total") or 0)
+        expected_total = Decimal(summary.get("expected_total") or 0)
+        counted_total = Decimal(summary.get("closing_total") or 0)
+        variance_total = Decimal(summary.get("total_variance") or 0)
+        sales_total = Decimal(summary.get("sales_total") or 0)
+        expected_sales = sales_total + _expected_sales_extra(session)
+        profile = profiles.get(session.opened_by_id)
+        sales_target = daily_sales_target(profile)
         totals["opening"] += opening_total
         totals["expected"] += expected_total
         totals["counted"] += counted_total
         totals["variance"] += variance_total
-        for channel in ("cash", "mpesa", "card"):
-            channel_totals[channel]["opening"] += row[f"opening_{channel}"]
-            channel_totals[channel]["expected"] += row[f"expected_{channel}"]
-            channel_totals[channel]["counted"] += row[f"closing_{channel}"]
-            channel_totals[channel]["variance"] += row[f"{channel}_variance"]
+        totals["sales"] += sales_total
+        totals["expected_sales"] += expected_sales
+        totals["target"] += Decimal(sales_target or 0)
+        for channel in channels:
+            channel_totals[channel]["opening"] += Decimal(
+                summary.get(f"opening_{channel}") or 0
+            )
+            channel_totals[channel]["expected"] += Decimal(
+                summary.get(f"expected_{channel}") or 0
+            )
+            channel_totals[channel]["counted"] += Decimal(
+                summary.get(f"closing_{channel}") or 0
+            )
+            channel_totals[channel]["variance"] += Decimal(
+                summary.get(f"{channel}_variance") or 0
+            )
 
-        profile = profiles.get(row.get("opened_by_id"))
         cashier_code = getattr(profile, "employee_id", "") or ""
         rows.append(
             {
                 "cells": [
                     opened_local.strftime("%a %d %b %Y"),
                     {
-                        "label": _cashier_name(row.get("opened_by_id")),
+                        "label": _cashier_name(session.opened_by_id),
                         "sub": f"ID {cashier_code}" if cashier_code else "",
                     },
                     shop_name,
                     hours,
-                    {"kind": "money", "label": _money_ksh(opening_total)},
-                    {"kind": "money", "label": _money_ksh(expected_total)},
-                    (
-                        {"kind": "empty"}
-                        if is_open_row
-                        else {
-                            "kind": "money",
-                            "label": _money_ksh(counted_total),
-                        }
-                    ),
+                    {"kind": "money", "label": _money_ksh(expected_sales)},
+                    {"kind": "money", "label": _money_ksh(sales_total)},
                     (
                         {"kind": "empty"}
                         if is_open_row
@@ -12394,6 +12535,19 @@ def _build_balances_report(filters):
                             "label": _signed_ksh(variance_total),
                             "tone": _variance_tone(variance_total),
                         }
+                    ),
+                    (
+                        {
+                            "kind": "pct",
+                            "label": _pct_share(sales_total, sales_target),
+                            "title": (
+                                f"{_money_ksh(sales_total)} of "
+                                f"{_money_ksh(sales_target)} "
+                                "daily expected sales"
+                            ),
+                        }
+                        if sales_target
+                        else {"kind": "empty"}
                     ),
                     {
                         "kind": "status",
@@ -12412,19 +12566,39 @@ def _build_balances_report(filters):
                 "",
                 "",
                 "",
-                {"kind": "money", "label": _money_ksh(totals["opening"])},
-                {"kind": "money", "label": _money_ksh(totals["expected"])},
-                {"kind": "money", "label": _money_ksh(totals["counted"])},
+                {"kind": "money", "label": _money_ksh(totals["expected_sales"])},
+                {"kind": "money", "label": _money_ksh(totals["sales"])},
                 {
                     "kind": "money",
                     "label": _signed_ksh(totals["variance"]),
                     "tone": _variance_tone(totals["variance"]),
                 },
+                (
+                    {
+                        "kind": "pct",
+                        "label": _pct_share(
+                            totals["sales"], totals["target"]
+                        ),
+                        "title": (
+                            f"{_money_ksh(totals['sales'])} of "
+                            f"{_money_ksh(totals['target'])} "
+                            "daily expected sales"
+                        ),
+                    }
+                    if totals["target"] > 0
+                    else {"kind": "empty"}
+                ),
                 "",
             ],
         }
     )
 
+    channel_labels = {
+        "cash": "Cash",
+        "mpesa": "M-Pesa",
+        "card": "Card",
+        "till": "M-Pesa Till",
+    }
     channel_rows = []
     for metric_key, metric_label in (
         ("opening", "Opening float"),
@@ -12433,7 +12607,7 @@ def _build_balances_report(filters):
         ("variance", "Till variance"),
     ):
         cells = [{"label": metric_label}]
-        for channel in ("cash", "mpesa", "card"):
+        for channel in channels:
             amount = channel_totals[channel][metric_key]
             cells.append(
                 {
@@ -12473,13 +12647,15 @@ def _build_balances_report(filters):
             "title": "Totals by channel",
             "columns": [
                 "Metric",
-                {"label": "Cash"},
-                {"label": "M-Pesa"},
-                {"label": "Card"},
-                {"label": "Total"},
+                *[
+                    {"label": channel_labels[channel], "money": True}
+                    for channel in channels
+                ],
+                {"label": "Total", "money": True, "total": True},
             ],
             "rows": channel_rows,
             "wide": True,
+            "table_class": "ax-table--fill",
         },
         {
             "title": "Sessions",
@@ -12488,26 +12664,29 @@ def _build_balances_report(filters):
                 "Cashier",
                 "Shop",
                 "Hours",
-                {"label": "Opening"},
-                {"label": "Expected"},
-                {"label": "Counted"},
-                {"label": "Variance"},
+                {"label": "Expected", "money": True},
+                {"label": "Actual", "money": True},
+                {"label": "Variance", "money": True},
+                {"label": "Target %", "money": True},
                 "Status",
             ],
             "rows": rows,
             "empty": "No shop day sessions in this period.",
             "wide": True,
+            "table_class": "ax-table--fill",
             "footnote": (
-                "Expected / counted / variance columns are the cash + M-Pesa "
-                "+ card totals for each session. Open sessions show the live "
-                "expected till — counted and variance totals cover closed "
-                "sessions only."
+                "Expected / Actual are each session's day-report sales — "
+                "expected counts till sales plus still-pending, credit and "
+                "gift slips; actual is the money that reached the till. "
+                "Variance is the money that actually varied in the day's "
+                "money flow — counted − expected till (M-Pesa Till "
+                "included when in use). Target % is the session's actual "
+                "sales as a share of the daily expected-sales target. "
+                "Variance totals cover closed sessions only."
             ),
         },
     ]
 
-    start = filters.get("start")
-    end = filters.get("end")
     today = timezone.localdate()
     if start is not None:
         date_from = timezone.localtime(start).date()
@@ -12543,28 +12722,23 @@ def _build_balances_report(filters):
     metrics = [
         {
             "label": "Sessions",
-            "value": str(len(session_rows)),
+            "value": str(len(sessions)),
             "hint": f"{open_count} still open" if open_count else "All closed",
         },
         {
-            "label": "Opening float",
-            "value": _money_ksh(totals["opening"]),
-            "hint": "Cash + M-Pesa + card",
+            "label": "Expected sales",
+            "value": _money_ksh(totals["expected_sales"]),
+            "hint": "Till sales + pending + credit + gifts",
         },
         {
-            "label": "Expected close",
-            "value": _money_ksh(totals["expected"]),
-            "hint": "Live expected for open tills",
-        },
-        {
-            "label": "Counted close",
-            "value": _money_ksh(totals["counted"]),
-            "hint": "Closed sessions only",
+            "label": "Actual sales",
+            "value": _money_ksh(totals["sales"]),
+            "hint": "Money that reached the till",
         },
         {
             "label": "Till variance",
             "value": _signed_ksh(totals["variance"]),
-            "hint": "Counted − expected, closed sessions",
+            "hint": "Counted − expected till, closed sessions",
             "tone": _variance_tone(totals["variance"]),
         },
     ]
@@ -12591,7 +12765,7 @@ def _build_balances_report(filters):
         "filter_employees": filter_employees,
         "selected_employee_id": selected_employee_id,
         "report_meta": {
-            "session_count": len(session_rows),
+            "session_count": len(sessions),
             "open_count": open_count,
             "shop_label": shop_label,
             "cashier_label": cashier_label,
@@ -12699,6 +12873,87 @@ def balances_report_pdf_response(*, page: dict, filters: dict, inline: bool = Fa
     response["Content-Disposition"] = f'{disposition}; filename="{filename}"'
     response["Content-Length"] = str(len(pdf_bytes))
     return response
+
+
+def _till_edit_context(*, profile, request, session, pos=None) -> dict:
+    """Context for the "Open till" workspace on the day-session page.
+
+    While the session is flagged open-for-editing (``edit_opened_at``) the
+    page renders the same receipt table + modal as the confirm-receipts
+    workspace — rows come from the session's activity window via
+    ``_confirm_receipts_collect_rows`` and carry the viewer's own
+    permission mask (``_confirm_rows_apply_permissions``). Row actions
+    still hit the regular analytics receipt endpoints, so confirm/cancel/
+    set-status keep their own permission + staff-code checks. The
+    ``edit-balances`` gate only decides who may open/close the flag.
+    """
+    from django.urls import reverse
+
+    from employees.access import role_url_segment
+    from shops.services import (
+        _session_window_end,
+        independent_receipt_confirmation_enabled,
+        session_activity_start,
+    )
+
+    from .module_permissions import employee_may
+
+    is_open = getattr(session, "edit_opened_at", None) is not None
+    opened_by = ""
+    if is_open:
+        opened_by = _cashier_label(getattr(session, "edit_opened_by", None))
+    ctx = {
+        "is_open": is_open,
+        "can_toggle": employee_may(profile, "analytics", "edit-balances"),
+        "post_url": request.get_full_path(),
+        "opened_by": opened_by or "—",
+        "opened_at": (
+            timezone.localtime(session.edit_opened_at).strftime(
+                "%d %b %Y · %H:%M"
+            )
+            if is_open
+            else ""
+        ),
+        "opens": int(getattr(session, "edit_open_count", 0) or 0),
+        "rows": [],
+    }
+    if not is_open:
+        return ctx
+
+    segment = role_url_segment(profile.role)
+    for name, key in (
+        ("analytics_receipt_detail", "detail_url_template"),
+        ("analytics_receipt_confirm", "confirm_url_template"),
+        ("analytics_receipt_cancel", "cancel_url_template"),
+        ("analytics_receipt_set_status", "set_status_url_template"),
+        ("analytics_receipt_role_uncheck", "uncheck_url_template"),
+    ):
+        ctx[key] = reverse(
+            f"employees:{name}",
+            kwargs={
+                "role_segment": segment,
+                "shop_id": 0,
+                "receipt_id": 0,
+            },
+        )
+    ctx["verify_login_url"] = reverse(
+        "employees:analytics_receipt_verify_login",
+        kwargs={"role_segment": segment},
+    )
+    ctx["independent_confirm"] = independent_receipt_confirmation_enabled()
+    ctx["rows"] = _confirm_rows_apply_permissions(
+        _confirm_receipts_collect_rows(
+            shop_ids={session.shop_id},
+            start=session_activity_start(session),
+            end=_session_window_end(session),
+            status_key="",
+            search="",
+            kind_key="all",
+            flags=_pos_feature_flags(pos),
+        ),
+        profile,
+    )
+    return ctx
 
 
 def build_day_session_report_page(
@@ -14522,6 +14777,18 @@ def build_day_session_report_page(
                 "until the day is closed.",
             )
         )
+    if getattr(session, "edit_opened_at", None):
+        _edit_who = _cashier_label(session.edit_opened_by) or "—"
+        alerts.append(
+            _alert(
+                "info",
+                "Till open for editing",
+                f"Opened by {_edit_who} · "
+                f"{timezone.localtime(session.edit_opened_at):%d %b %Y · %H:%M}"
+                " — the shop's staff were notified. Close the till when "
+                "done so it is not flagged anymore.",
+            )
+        )
 
     page = {
         "headline": f"Day session — {shop.name}",
@@ -14563,6 +14830,12 @@ def build_day_session_report_page(
         "primary_tables": primary_tables,
         "detail_tables": detail_tables,
     }
+    if allow_edit:
+        # Only the analytics view has the open/close POST endpoint —
+        # other renderers (shop floor, chat) get no till-edit payload.
+        page["till_edit"] = _till_edit_context(
+            profile=profile, request=request, session=session, pos=pos
+        )
     if allow_edit:
         from .module_permissions import employee_may
 

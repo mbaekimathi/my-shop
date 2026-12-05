@@ -1,0 +1,72 @@
+{% comment %}
+One confirm-receipts table row — shared by the Confirm receipts page
+(`rows`) and the day-session till-edit workspace (`till_edit.rows`).
+Expects `row` from _confirm_receipts_collect_rows +
+_confirm_rows_apply_permissions.
+{% endcomment %}
+<tr
+  class="ax-receipt-row{% if row.can_confirm or row.can_cancel or row.can_set_pending %} is-selectable{% endif %}"
+  data-receipt-id="{{ row.receipt_id }}"
+  data-shop-id="{{ row.shop_id }}"
+  data-receipt-source="{{ row.source|default:'pos' }}"
+  data-receipt-number="{{ row.number }}"
+  data-receipt-kind="{{ row.kind|default:'sale' }}"
+  data-receipt-status="{{ row.status }}"
+  data-can-confirm="{% if row.can_confirm %}1{% else %}0{% endif %}"
+  data-can-cancel="{% if row.can_cancel %}1{% else %}0{% endif %}"
+  data-can-set-pending="{% if row.can_set_pending %}1{% else %}0{% endif %}"
+  data-can-edit-status="{% if row.can_edit_status %}1{% else %}0{% endif %}"
+  data-require-confirm-details="{% if row.require_mpesa_reference_on_confirm %}1{% else %}0{% endif %}"
+  data-check-only="{% if row.check_only %}1{% else %}0{% endif %}"
+  data-my-role-checked="{% if row.my_role_checked %}1{% else %}0{% endif %}"
+  data-credit-clear-on-confirm="{% if row.credit_clear_on_confirm %}1{% else %}0{% endif %}"
+  data-credit-confirm-notice="{{ row.credit_confirm_notice|default:'' }}"
+  data-search-text="{{ row.search_text|default:row.number }}"
+  tabindex="0"
+>
+  <td class="ax-col-select" data-label="Select">
+    {% if row.can_confirm or row.can_cancel or row.can_set_pending %}
+    <label class="ax-select-row">
+      <span class="visually-hidden">Select {{ row.number }}</span>
+      <input
+        type="checkbox"
+        data-ax-confirm-select-row
+        aria-label="Select {{ row.number }}"
+      >
+    </label>
+    {% else %}
+    <span class="ax-select-na" aria-hidden="true">—</span>
+    {% endif %}
+  </td>
+  <td class="ax-cell--primary ax-confirm-receipt-status" data-label="Receipt">
+    <div class="ax-confirm-stack">
+      <span class="ax-confirm-stack-main">{{ row.number }}</span>
+      <span class="shop-receipt-status {% if row.status == 'cancelled' %}is-cancelled{% elif row.status == 'partial_return' or row.status == 'partial_confirmation' or row.is_partial_confirmation %}is-partial{% elif row.status == 'confirmed' %}is-confirmed{% else %}is-pending{% endif %}">
+        {{ row.status_label }}
+      </span>
+      {% if row.role_checks %}
+      <span class="ax-confirm-stack-sub ax-confirm-checks">Checked: {% for check in row.role_checks %}{{ check.label }}{% if not forloop.last %} · {% endif %}{% endfor %}</span>
+      {% endif %}
+    </div>
+  </td>
+  <td class="ax-confirm-client-phone" data-label="Client">
+    <div class="ax-confirm-stack">
+      <span class="ax-confirm-stack-main">{{ row.client|default:"—" }}</span>
+      <span class="ax-confirm-stack-sub">{{ row.client_phone|default:"—" }}</span>
+    </div>
+  </td>
+  <td class="ax-confirm-sold" data-label="Sold">
+    <div class="ax-confirm-stack">
+      <span class="ax-confirm-stack-main">{{ row.sold_by|default:"—" }}</span>
+      <span class="ax-confirm-stack-sub">{{ row.sold_as_label|default:"—" }}</span>
+    </div>
+  </td>
+  <td class="ax-confirm-amount" data-label="Amount">{{ row.amount_label|default:"—" }}</td>
+  <td class="ax-confirm-ref-paid" data-label="Ref · Paid">
+    <div class="ax-confirm-stack">
+      <span class="ax-confirm-stack-main ax-confirm-reference">{{ row.reference|default:"—" }}</span>
+      <span class="ax-confirm-stack-sub">{{ row.paid_when|default:"—" }}{% if row.paid_via %} · {{ row.paid_via }}{% endif %}</span>
+    </div>
+  </td>
+  <td class="ax-confirm-when" data-label="Printed">{{ row.when }}</td>
+</tr>

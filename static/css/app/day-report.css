@@ -1153,3 +1153,33 @@
     transform: none;
   }
 }
+
+/* ---------- Till open-for-editing (Cashiers report) ---------- */
+
+.dr-till-form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.dr-btn--till-open {
+  border-color: var(--warning, #b7791f);
+  color: var(--warning, #b7791f);
+}
+
+.dr-till-edit {
+  margin-top: 18px;
+}
+
+.dr-till-edit .ax-confirm-card {
+  border: 1px solid var(--warning, #b7791f);
+}
+
+.dr-till-locked {
+  margin-top: 18px;
+}
+
+.dr-till-locked-hint {
+  margin: 4px 0 0;
+  font-size: 0.92rem;
+  opacity: 0.75;
+}

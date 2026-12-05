@@ -9,6 +9,10 @@
     root.getAttribute("data-receipt-set-status-url") || "";
   const rowsUrl = root.getAttribute("data-receipt-rows-url") || "";
   const asyncRows = root.getAttribute("data-async-rows") === "1";
+  // Embedded hosts (day-session till edit): reload the whole page after
+  // each successful change instead of only refreshing the row list, so
+  // surrounding figures (day report) stay in sync.
+  const reloadOnChange = root.getAttribute("data-reload-on-change") === "1";
 
   const card = root.querySelector("[data-ax-confirm-card]");
   const liveSearch = card?.querySelector("[data-ax-confirm-live-search]");
@@ -594,6 +598,17 @@
       setListState({ error: true });
       if (footnote) footnote.textContent = "Could not load receipts.";
     }
+  };
+
+  // After a successful mutation: either refresh just the rows (confirm-
+  // receipts page) or reload the page (embedded hosts whose surrounding
+  // figures change too — day-session till edit sets data-reload-on-change).
+  const afterMutation = () => {
+    if (reloadOnChange) {
+      window.location.reload();
+      return;
+    }
+    loadRows();
   };
 
   const closeModal = () => {
@@ -2087,7 +2102,7 @@ ${confirmPanelHtml}`;
       }
       uncheckMode = false;
       closeModal();
-      loadRows();
+      afterMutation();
     } catch (_err) {
       setConfirmStatus("Could not remove the check.", { error: true });
       setActionBusy(false);
@@ -2134,7 +2149,7 @@ ${confirmPanelHtml}`;
           return;
         }
         closeModal();
-        loadRows();
+        afterMutation();
       } catch (_err) {
         setConfirmStatus("Could not record the check.", { error: true });
         setActionBusy(false);
@@ -2379,7 +2394,7 @@ ${confirmPanelHtml}`;
         return;
       }
       closeModal();
-      loadRows();
+      afterMutation();
     } catch (_err) {
       setConfirmStatus("Confirm failed.", { error: true });
       syncSubmitConfirm();
@@ -2427,7 +2442,7 @@ ${confirmPanelHtml}`;
         return;
       }
       renderDetail(data);
-      loadRows();
+      afterMutation();
     } catch (_err) {
       window.alert("Could not update receipt status.");
     }

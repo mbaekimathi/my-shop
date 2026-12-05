@@ -3,8 +3,27 @@
    and /company-store-manager/till/). Reuses shop-day-live (hero), dr-tabs
    (segmented control) and store-stock-table (mobile card rows). */
 
+/* The shared shop-day shell is a 34rem card column — the till page is a
+   full report, so give it the standard store-stock workspace width. */
+.till-page {
+  min-width: 0;
+}
+
 .till-page .shop-day-shell {
+  width: min(72rem, calc(100% - 1.5rem));
   gap: 1rem;
+}
+
+/* Channel chips wrap cleanly whatever the channel count. */
+.till-page .shop-day-live-split {
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+}
+
+.till-ledger,
+.till-panel,
+.till-live-grid,
+.till-live-grid > * {
+  min-width: 0;
 }
 
 /* Viewing a closed/other session — notice strip above the hero. */
@@ -252,11 +271,67 @@
     padding: 0.85rem 0.9rem 0.2rem;
   }
 
+  /* One scrolling row of tabs on phones instead of a tall wrap pile. */
   .till-ledger .dr-tabs {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
     margin: 0.6rem 0.9rem 0;
+    padding-bottom: 0.35rem;
+  }
+
+  .till-ledger .dr-tab {
+    flex: 0 0 auto;
   }
 
   .till-panel {
-    padding: 0.65rem 0.9rem 0.85rem;
+    padding: 0.65rem 0.6rem 0.75rem;
+  }
+}
+
+/* ── Mobile card rows ── store-stock-table collapses to cards under 720px
+   but only labels the qty cell — give every till cell its data-label. */
+@media (max-width: 720px) {
+  .till-panel .store-stock-table td[data-label]:not([data-label=""]) {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.75rem;
+    text-align: right;
+  }
+
+  .till-panel .store-stock-table td[data-label]:not([data-label=""])::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: 0.62rem;
+    font-weight: 750;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    text-align: left;
+  }
+
+  /* Long text cells read better as label-over-value, full row width. */
+  .till-panel .store-stock-table td[data-label="Item"],
+  .till-panel .store-stock-table td[data-label="Details"],
+  .till-panel .store-stock-table td[data-label="Note"],
+  .till-panel .store-stock-table td[data-label="Reason"],
+  .till-panel .store-stock-table td[data-label="Supplier"] {
+    display: grid;
+    grid-column: 1 / -1;
+    gap: 0.15rem;
+    justify-content: stretch;
+    text-align: left;
+  }
+
+  /* The View-session button row has no label — stretch it. */
+  .till-panel .store-stock-table td[data-label=""] {
+    grid-column: 1 / -1;
+  }
+
+  .till-panel .store-stock-row.is-viewing {
+    border-color: color-mix(in srgb, var(--teal) 45%, var(--border));
+    background: color-mix(in srgb, var(--teal) 6%, var(--surface));
   }
 }

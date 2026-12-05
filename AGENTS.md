@@ -528,11 +528,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (`employees/partials/analytics_balances_report.html`,
   `data-balances-report-filters`) GETs `mode=report&range=period` +
   `date_from`/`date_to` (+ shop/cashier filters), so the window lands in
-  `filters["start"]/["end"]` and `_day_balance_data` does the same session
-  math as the feed — sessions list chronologically (open sessions show the
-  live expected till; counted/variance totals cover closed sessions only)
-  next to a "Totals by channel" rollup (Cash/M-Pesa/Card columns auto-drop
-  via `_apply_pos_visibility`). Printing reuses the shared print popup
+  `filters["start"]/["end"]` — the session set matches the feed (closed
+  inside the window or still open now). The Sessions table mirrors each
+  session's day report: **Expected** / **Actual** are the sales columns
+  (expected = till sales + still-pending + credit + gift slips — the
+  `day_session_sales_profit` math, collected in one batched pass over the
+  sessions' activity windows since `day_session_report_details` is
+  per-session heavy; actual = `summary["sales_total"]`), **Variance** is
+  the money-flow till variance from `day_session_balance_summary`
+  (counted − expected till, honouring the viewer's item/shelf
+  stock-from-till day-report toggles — customer prepayments, paid shelf
+  stock-ins and the M-Pesa Till channel included). A "Target %" column
+  shows each session's actual sales ÷ `daily_sales_target(opened_by)`;
+  the total row gives the period aggregates. Sessions list
+  chronologically (variance shows only on closed sessions) next to a
+  "Totals by channel" rollup (Cash/M-Pesa/Card/Till columns auto-drop via
+  `_apply_pos_visibility`; the channel rollup gains a conditional
+  "M-Pesa Till" column when a selected shop enables it or a session
+  moved till money).
+  Printing reuses the shared print popup
   (`page.receipts_print_modal` → `receipts_print_url` = the balances URL +
   `receipts_print_filters` pointing at the report form):
   `?paper=a4|80|58` renders `employees/analytics_balances_report_print.html`,
@@ -821,6 +835,40 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `messages` + redirect back to `request.get_full_path()` keeps the
   `?back=` link. Tests:
   `AnalyticsDaySessionReportTests::test_edit_session_*`.
+- The session page also carries an **"Open till"** action — a
+  flag-based edit mode, NOT a reopen of the day (`closed_at`/`opened_by`
+  stay as recorded, so activity windows and the open-day floor rules do
+  not change). `ShopDaySession.edit_opened_at` / `edit_opened_by` /
+  `edit_open_count` (migration `0137`) hold the state;
+  `open_shop_day_till_edit` / `close_shop_day_till_edit`
+  (`shops/services.py`) set/clear it under `select_for_update` and mirror
+  onto the passed instance. POST `action=open_till|close_till` on the
+  same URL, gated `analytics/edit-balances`; both directions fire a
+  whole-shop web push via `_notify_day_till_edit`
+  (`employees/analytics_views.py` → `web_push.notify_shop`, tag
+  `till-edit-<pk>`, link to `my_shop_day_report`) so the shop's staff
+  know their till is being edited. While flagged, the page shows a "Till
+  open for editing" alert and a **Session receipts** workspace —
+  `page.till_edit` from `_till_edit_context` (`analytics_services.py`)
+  embeds the confirm-receipts machinery: rows =
+  `_confirm_receipts_collect_rows` over the session's activity window
+  (`session_activity_start` → `_session_window_end`, `kind_key="all"` —
+  non-sale docs stay review-only) through
+  `_confirm_rows_apply_permissions`, so confirm/cancel/set-pending/
+  uncheck hit the regular analytics receipt endpoints with their own
+  permission + staff-code checks. Markup shares the extracted partials
+  `employees/partials/confirm_receipt_row.html` +
+  `confirm_receipts_overlays.html` (the confirm page now includes them
+  too), wrapped in a `.ax--confirm` scope inside the `.dr` layout
+  (`employees/partials/analytics_session_receipts.html`);
+  `data-reload-on-change="1"` makes `analytics-confirm-receipts.js`
+  reload the whole page after each change (`afterMutation`) so the day
+  figures stay true. The balances feed marks flagged sessions with an
+  "Open for editing" tag (`edit_open` on `session_rows` → `editing` on
+  the feed entry, `.ax-session-editing`). A closed till shows a locked
+  hint card instead when the viewer may toggle. Tests:
+  `AnalyticsDaySessionReportTests::test_open_till_edit_*`,
+  `test_close_till_edit_*`, `test_till_edit_*`.
 
 ## Employees report (Analytics → Employees, slug `employees`)
 - `_build_employees` lists cashier sales by shop; each Staff cell links to

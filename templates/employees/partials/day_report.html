@@ -30,6 +30,24 @@ lead, back/print/edit actions, alerts, metrics, primary_tables/detail_tables).
       Edit session
     </button>
     {% endif %}
+    {% if page.till_edit.can_toggle %}
+    <form method="post" action="{{ page.till_edit.post_url }}" class="dr-till-form">
+      {% csrf_token %}
+      {% if page.till_edit.is_open %}
+      <input type="hidden" name="action" value="close_till">
+      <button type="submit" class="dr-btn dr-btn--ghost dr-btn--till-open" title="Open for editing since {{ page.till_edit.opened_at }} by {{ page.till_edit.opened_by }}{% if page.till_edit.opens > 1 %} · opened {{ page.till_edit.opens }}×{% endif %}">
+        <i data-lucide="lock-open" aria-hidden="true"></i>
+        Close till
+      </button>
+      {% else %}
+      <input type="hidden" name="action" value="open_till">
+      <button type="submit" class="dr-btn dr-btn--ghost" title="Opens this day's receipts for editing — the shop's staff get notified">
+        <i data-lucide="lock" aria-hidden="true"></i>
+        Open till
+      </button>
+      {% endif %}
+    </form>
+    {% endif %}
     {% if page.receipts_print_modal %}
     <button type="button" class="dr-btn dr-btn--primary" data-modal-open="print-receipts">
       <i data-lucide="printer" aria-hidden="true"></i>
@@ -74,6 +92,8 @@ lead, back/print/edit actions, alerts, metrics, primary_tables/detail_tables).
   {% include "employees/partials/day_report_table.html" %}
   {% endfor %}
 </div>
+
+{% include "employees/partials/analytics_session_receipts.html" with till_edit=page.till_edit %}
 
 {% if page.detail_tables %}
 <details class="dr-details">

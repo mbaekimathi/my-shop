@@ -827,6 +827,15 @@ class ShopDaySession(models.Model):
         blank=True,
         related_name="shop_days_closed",
     )
+    edit_opened_at = models.DateTimeField(null=True, blank=True)
+    edit_opened_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="shop_days_edit_opened",
+    )
+    edit_open_count = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["-opened_at"]
@@ -844,6 +853,10 @@ class ShopDaySession(models.Model):
     @property
     def is_open(self) -> bool:
         return self.closed_at is None
+
+    @property
+    def is_edit_open(self) -> bool:
+        return self.edit_opened_at is not None
 
 
 class StoreTillSession(models.Model):

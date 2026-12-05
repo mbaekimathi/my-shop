@@ -1,0 +1,97 @@
+{% comment %}
+Till-edit workspace on the day-session page (Cashiers report
+/balances/<id>/). Rendered inside the .dr layout when page.till_edit
+exists. When the till is open for editing it embeds the same receipt
+table the Confirm receipts page uses — analytics-confirm-receipts.js
+drives it; data-reload-on-change reloads the page after each change so
+the report figures stay true. When closed it shows a locked hint card
+(if the viewer may open the till).
+{% endcomment %}
+{% if till_edit %}
+{% if till_edit.is_open %}
+<div
+  class="ax--confirm dr-till-edit"
+  data-ax-confirm-receipts
+  data-receipt-detail-url="{{ till_edit.detail_url_template }}"
+  data-receipt-confirm-url="{{ till_edit.confirm_url_template }}"
+  data-receipt-cancel-url="{{ till_edit.cancel_url_template }}"
+  data-receipt-set-status-url="{{ till_edit.set_status_url_template }}"
+  data-receipt-uncheck-url="{{ till_edit.uncheck_url_template }}"
+  data-ax-independent="{% if till_edit.independent_confirm %}1{% else %}0{% endif %}"
+  data-verify-login-url="{{ till_edit.verify_login_url }}"
+  data-reload-on-change="1"
+>
+  {% csrf_token %}
+  <section class="ax-card ax-card--wide ax-confirm-card" data-ax-confirm-card>
+    <header class="ax-confirm-card-head">
+      <div class="ax-confirm-card-title">
+        <h3>Session receipts</h3>
+        <p class="ax-confirm-card-hint">
+          Open a receipt to review it, confirm, cancel or reopen —
+          the page reloads after each change so the day figures stay true.
+        </p>
+      </div>
+      <label class="ax-table-search ax-confirm-live-search">
+        <span class="visually-hidden">Live search receipt number</span>
+        <input
+          type="search"
+          placeholder="Live search receipt number…"
+          autocomplete="off"
+          data-ax-confirm-live-search
+          aria-label="Live search receipt number"
+        >
+      </label>
+    </header>
+
+    <div class="ax-confirm-list-wrap">
+      <table class="ax-table ax-table--list ax-table--confirm-compact" data-ax-confirm-table{% if not till_edit.rows %} hidden{% endif %}>
+        <colgroup>
+          <col class="ax-col-select">
+          <col class="ax-col-receipt">
+          <col class="ax-col-client">
+          <col class="ax-col-sold">
+          <col class="ax-col-amount">
+          <col class="ax-col-ref-paid">
+          <col class="ax-col-when">
+        </colgroup>
+        <thead>
+          <tr>
+            <th class="ax-col-select">
+              <label class="ax-select-all">
+                <span class="visually-hidden">Select all actionable</span>
+                <input type="checkbox" data-ax-confirm-select-all aria-label="Select all actionable receipts">
+              </label>
+            </th>
+            <th class="ax-th--item">Receipt</th>
+            <th>Client</th>
+            <th>Sold</th>
+            <th class="ax-th--amount">Amount</th>
+            <th>Ref · Paid</th>
+            <th>Printed</th>
+          </tr>
+        </thead>
+        <tbody data-ax-confirm-rows>
+          {% for row in till_edit.rows %}
+          {% include "employees/partials/confirm_receipt_row.html" %}
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="ax-empty ax-confirm-empty" data-ax-confirm-loading hidden>Loading receipts…</p>
+      <p class="ax-empty ax-confirm-empty" data-ax-confirm-empty{% if till_edit.rows %} hidden{% endif %}>No receipts in this session.</p>
+      <p class="ax-empty ax-confirm-empty" data-ax-confirm-no-results hidden>No receipts match this search.</p>
+      <p class="ax-empty ax-confirm-empty is-error" data-ax-confirm-error hidden>Could not load receipts.</p>
+    </div>
+  </section>
+</div>
+{% elif till_edit.can_toggle %}
+<div class="dr-card dr-till-locked">
+  <header class="dr-card-head">
+    <h3 class="dr-card-title">Session receipts</h3>
+  </header>
+  <p class="dr-till-locked-hint">
+    Open the till to confirm, cancel or reopen this day's receipts —
+    the shop's staff are notified while it is open for editing.
+  </p>
+</div>
+{% endif %}
+{% endif %}

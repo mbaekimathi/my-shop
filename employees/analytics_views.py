@@ -704,6 +704,37 @@ def analytics_section(request, role_segment, section):
     return _render_analytics(request, profile, section_slug=section)
 
 
+def _notify_day_till_edit(session, profile, *, opened: bool) -> int:
+    """Push a web-push alert to the shop's staff when a till edit opens/closes."""
+    from django.urls import reverse
+    from django.utils import timezone
+
+    from .web_push import notify_shop
+
+    actor = profile.user.get_full_name() or profile.user.username
+    day = timezone.localtime(session.opened_at).strftime("%d %b %Y")
+    try:
+        url = reverse(
+            "employees:my_shop_day_report",
+            kwargs={"shop_id": session.shop_id},
+        )
+    except Exception:
+        url = "/"
+    if opened:
+        title = "Till opened for editing"
+        verb = "is reviewing"
+    else:
+        title = "Till editing finished"
+        verb = "finished reviewing"
+    return notify_shop(
+        session.shop,
+        title=title,
+        body=f"{session.shop.name} · {day} — {actor} {verb} this day's till.",
+        url=url,
+        tag=f"till-edit-{session.pk}",
+    )
+
+
 @active_employee_required
 @require_http_methods(["GET", "POST"])
 def analytics_day_session(request, role_segment, session_id):
@@ -755,6 +786,44 @@ def analytics_day_session(request, role_segment, session_id):
         if denied is not None:
             return denied
         from django.contrib import messages
+
+        action = (request.POST.get("action") or "").strip().lower()
+        if action in ("open_till", "close_till"):
+            from shops.services import (
+                close_shop_day_till_edit,
+                open_shop_day_till_edit,
+            )
+
+            try:
+                if action == "open_till":
+                    session = open_shop_day_till_edit(
+                        session=session, actor=profile
+                    )
+                    _notify_day_till_edit(session, profile, opened=True)
+                    messages.success(
+                        request,
+                        "Till opened for editing — the shop's staff have "
+                        "been notified.",
+                    )
+                else:
+                    session = close_shop_day_till_edit(
+                        session=session, actor=profile
+                    )
+                    _notify_day_till_edit(session, profile, opened=False)
+                    messages.success(
+                        request,
+                        "Till closed — the shop's staff have been notified.",
+                    )
+            except ValidationError as exc:
+                detail = (
+                    "; ".join(exc.messages)
+                    if getattr(exc, "messages", None)
+                    else str(exc)
+                )
+                messages.error(
+                    request, detail or "Could not update the till."
+                )
+            return redirect(request.get_full_path())
 
         from shops.services import update_shop_day_balances
 

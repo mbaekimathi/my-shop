@@ -742,9 +742,15 @@ class ConfirmSalesReceiptTests(TestCase):
         from employees.analytics_services import build_confirm_receipts_print_document
 
         self._receipt(kind=ShopReceiptKind.SALE, number="SL-PRINT-1")
+        from django.utils import timezone
+
         request = RequestFactory().get(
             "/it-support/analytics/confirm-receipts/print/",
-            {"kind": "sale", "range": "month", "month": "2026-11"},
+            {
+                "kind": "sale",
+                "range": "month",
+                "month": timezone.localdate().strftime("%Y-%m"),
+            },
         )
         request.user = self.user
         document = build_confirm_receipts_print_document(
@@ -2733,6 +2739,157 @@ class AnalyticsDaySessionReportTests(TestCase):
         # expected_cash = opening 1000 + cash sale 250
         self.assertEqual(edit["closing"]["cash"], "1250")
         self.assertEqual(edit["closing"]["mpesa"], "200")
+
+    def test_open_till_edit_flags_session_and_keeps_day_closed(self):
+        from unittest.mock import patch
+
+        session = self._close(self._session())
+        self.client.force_login(self.user)
+        with patch(
+            "employees.web_push.notify_shop", return_value=2
+        ) as mock_notify:
+            response = self.client.post(
+                f"/shop-manager/analytics/balances/{session.pk}/",
+                {"action": "open_till"},
+            )
+        self.assertEqual(response.status_code, 302)
+        session.refresh_from_db()
+        self.assertIsNotNone(session.edit_opened_at)
+        self.assertEqual(session.edit_opened_by_id, self.staff.pk)
+        self.assertEqual(session.edit_open_count, 1)
+        # The day session itself is untouched — no reopen.
+        self.assertIsNotNone(session.closed_at)
+        self.assertEqual(session.closed_by_id, self.staff.pk)
+        # Whole-shop push went out with a stable tag.
+        self.assertTrue(mock_notify.called)
+        kwargs = mock_notify.call_args.kwargs
+        self.assertEqual(kwargs["tag"], f"till-edit-{session.pk}")
+
+    def test_close_till_edit_clears_flag_and_notifies(self):
+        from unittest.mock import patch
+
+        from shops.services import open_shop_day_till_edit
+
+        session = self._close(self._session())
+        open_shop_day_till_edit(session=session, actor=self.staff)
+        self.client.force_login(self.user)
+        with patch(
+            "employees.web_push.notify_shop", return_value=2
+        ) as mock_notify:
+            response = self.client.post(
+                f"/shop-manager/analytics/balances/{session.pk}/",
+                {"action": "close_till"},
+            )
+        self.assertEqual(response.status_code, 302)
+        session.refresh_from_db()
+        self.assertIsNone(session.edit_opened_at)
+        self.assertIsNone(session.edit_opened_by)
+        self.assertEqual(session.edit_open_count, 1)
+        self.assertTrue(mock_notify.called)
+
+    def test_open_till_edit_requires_permission(self):
+        from employees.models import EmployeeModulePermission
+
+        session = self._close(self._session())
+        EmployeeModulePermission.objects.create(
+            employee=self.staff,
+            module_slug="analytics",
+            submodule_slug="edit-balances",
+            allowed=False,
+        )
+        self.client.force_login(self.user)
+        self.client.post(
+            f"/shop-manager/analytics/balances/{session.pk}/",
+            {"action": "open_till"},
+        )
+        session.refresh_from_db()
+        self.assertIsNone(session.edit_opened_at)
+
+    def test_open_till_edit_twice_errors(self):
+        from django.core.exceptions import ValidationError
+
+        from shops.services import (
+            close_shop_day_till_edit,
+            open_shop_day_till_edit,
+        )
+
+        session = self._close(self._session())
+        open_shop_day_till_edit(session=session, actor=self.staff)
+        with self.assertRaises(ValidationError):
+            open_shop_day_till_edit(session=session, actor=self.staff)
+        session.refresh_from_db()
+        self.assertEqual(session.edit_open_count, 1)
+        # Closing a not-open till errors as well.
+        close_shop_day_till_edit(session=session, actor=self.staff)
+        with self.assertRaises(ValidationError):
+            close_shop_day_till_edit(session=session, actor=self.staff)
+
+    def test_till_edit_context_lists_session_receipts(self):
+        from django.test import RequestFactory
+
+        from employees.analytics_services import (
+            build_day_session_report_page,
+        )
+        from shops.services import open_shop_day_till_edit
+
+        session = self._session()
+        receipt = self._sale("SL-TILL1")
+        session = self._close(session)
+        request = RequestFactory().get(
+            f"/shop-manager/analytics/balances/{session.pk}/"
+        )
+        request.user = self.user
+
+        # Closed till: no rows, but the toggle is offered.
+        page = build_day_session_report_page(
+            profile=self.staff,
+            request=request,
+            session=session,
+            allow_edit=True,
+        )["page"]
+        till_edit = page["till_edit"]
+        self.assertFalse(till_edit["is_open"])
+        self.assertTrue(till_edit["can_toggle"])
+        self.assertEqual(till_edit["rows"], [])
+
+        # Open till: session-window receipts appear with action flags.
+        open_shop_day_till_edit(session=session, actor=self.staff)
+        page = build_day_session_report_page(
+            profile=self.staff,
+            request=request,
+            session=session,
+            allow_edit=True,
+        )["page"]
+        till_edit = page["till_edit"]
+        self.assertTrue(till_edit["is_open"])
+        self.assertEqual(till_edit["opens"], 1)
+        self.assertTrue(till_edit["detail_url_template"])
+        self.assertTrue(till_edit["confirm_url_template"])
+        rows = till_edit["rows"]
+        ids = [row["receipt_id"] for row in rows]
+        self.assertIn(receipt.pk, ids)
+        row = next(row for row in rows if row["receipt_id"] == receipt.pk)
+        self.assertTrue(row["can_confirm"])
+
+    def test_till_edit_page_renders_receipts_workspace(self):
+        from shops.services import open_shop_day_till_edit
+
+        session = self._session()
+        self._sale("SL-TILL2")
+        session = self._close(session)
+        open_shop_day_till_edit(session=session, actor=self.staff)
+        self.client.force_login(self.user)
+        response = self.client.get(
+            f"/shop-manager/analytics/balances/{session.pk}/"
+        )
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('name="action" value="close_till"', html)
+        self.assertIn("data-ax-confirm-receipts", html)
+        self.assertIn('data-reload-on-change="1"', html)
+        self.assertIn("SL-TILL2", html)
+        self.assertIn("data-confirm-receipt-modal", html)
+        self.assertIn("analytics-confirm-receipts.js", html)
 
 
 class DashboardSidebarLinkTests(TestCase):

@@ -36,6 +36,7 @@
             <span class="ax-session-who">
               <strong>{{ entry.cashier }}</strong>
               {% if entry.cashier_sub %}<em>{{ entry.cashier_sub }}</em>{% endif %}
+              {% if entry.editing %}<em class="ax-session-editing">Open for editing</em>{% endif %}
             </span>
             <span class="ax-session-shop">{{ entry.shop }}</span>
             <span class="ax-status is-{{ entry.status_tone }}">{{ entry.status }}</span>

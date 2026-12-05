@@ -1,0 +1,98 @@
+{% comment %}
+Shared overlays for the confirm-receipts machinery
+(analytics-confirm-receipts.js): the floating selected-receipts cart and
+the receipt detail/confirm modal. Used by the Confirm receipts page and
+the day-session till-edit workspace. Needs the [data-ax-confirm-receipts]
+root with the URL templates to be present.
+{% endcomment %}
+<div class="ax-confirm-cart" data-ax-confirm-select-bar hidden>
+  <div
+    id="ax-confirm-cart-panel"
+    class="ax-confirm-cart-panel"
+    data-ax-confirm-cart-panel
+    hidden
+  >
+    <div class="ax-confirm-cart-panel-head">
+      <span class="ax-ledger-select-count" data-ax-confirm-select-count>0 selected</span>
+      <button
+        type="button"
+        class="ax-confirm-cart-close"
+        data-ax-confirm-cart-close
+        aria-label="Close selected receipts"
+      >
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+    <div class="ax-confirm-select-actions">
+      <button type="button" class="ax-apply ax-apply--ghost" data-ax-confirm-clear-selected disabled>
+        Clear
+      </button>
+      <button type="button" class="btn btn--ghost" data-ax-confirm-pending-selected disabled>
+        Set pending
+      </button>
+      <button type="button" class="btn btn--ghost" data-ax-confirm-cancel-selected disabled>
+        Set cancelled
+      </button>
+      <button type="button" class="ax-apply" data-ax-confirm-confirm-selected disabled>
+        Set confirmed
+      </button>
+    </div>
+  </div>
+  <button
+    type="button"
+    class="ax-confirm-cart-toggle"
+    data-ax-confirm-cart-toggle
+    aria-expanded="false"
+    aria-controls="ax-confirm-cart-panel"
+    aria-label="Selected receipts"
+    title="Drag to move · tap to open"
+  >
+    <i data-lucide="list-checks" aria-hidden="true"></i>
+    <span class="ax-confirm-cart-badge" data-ax-confirm-select-badge hidden>0</span>
+  </button>
+</div>
+<div class="workspace-modal shop-receipt-modal" data-confirm-receipt-modal hidden>
+  <div class="workspace-modal-backdrop" data-confirm-receipt-modal-close></div>
+  <div
+    class="workspace-modal-dialog shop-receipt-modal-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="ax-confirm-receipt-title"
+  >
+    <div class="workspace-modal-head shop-receipt-modal-head">
+      <div>
+        <p class="shop-receipt-modal-kicker">Analytics · Confirm receipt</p>
+        <h2 id="ax-confirm-receipt-title" data-confirm-receipt-modal-title>Receipt</h2>
+      </div>
+      <button type="button" class="workspace-icon-btn" data-confirm-receipt-modal-close aria-label="Close">
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <div class="shop-receipt-modal-body" data-confirm-receipt-modal-body>
+      <p class="shop-receipts-status">Loading receipt…</p>
+    </div>
+
+    <div class="workspace-modal-actions shop-receipt-modal-actions" data-confirm-receipt-modal-actions hidden>
+      <button type="button" class="btn btn--ghost" data-confirm-receipt-start hidden>
+        <i data-lucide="badge-check" aria-hidden="true"></i>
+        Confirm receipt
+      </button>
+      <button type="button" class="btn btn--ghost" data-confirm-receipt-set-pending hidden>
+        Set pending
+      </button>
+      <button type="button" class="btn btn--ghost" data-confirm-receipt-set-cancelled hidden>
+        Set cancelled
+      </button>
+      <button type="button" class="btn btn--ghost" data-confirm-receipt-uncheck hidden>
+        Undo check
+      </button>
+      <button type="button" class="btn btn--ghost" data-confirm-receipt-cancel-mode hidden>
+        Cancel
+      </button>
+      <button type="button" class="btn btn--primary" data-confirm-receipt-submit hidden disabled>
+        Confirm receipt
+      </button>
+    </div>
+  </div>
+</div>
