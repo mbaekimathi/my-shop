@@ -1506,6 +1506,18 @@
   }
 }
 
+/* Fill-table report pages (cashiers period report) get the full frame too. */
+.workspace-main:has(.ax-table--fill) {
+  width: calc(100% - 1rem);
+  max-width: none;
+}
+
+@media (min-width: 980px) {
+  .workspace-main:has(.ax-table--fill) {
+    width: calc(100% - 1.5rem);
+  }
+}
+
 .ax-table--shops {
   width: 100%;
   min-width: 0;
@@ -2841,6 +2853,121 @@
 .ax-table--fill th.ax-th--total,
 .ax-table--fill td.ax-cell--total {
   background: color-mix(in srgb, var(--teal) 5%, transparent);
+}
+
+/* Metric grids split the card into even columns so amounts never squeeze —
+   pills fill their cell instead of the table overflowing the card. */
+@media (min-width: 900px) {
+  .ax-table--metrics {
+    table-layout: fixed;
+  }
+
+  .ax-table--metrics .ax-money {
+    width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Sideways-scroll cue for fill tables — same affordance list-table pages show. */
+.ax-card .ax-scroll-hint {
+  margin: 0;
+  padding: 0.35rem 0.75rem 0;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mist-soft);
+}
+
+@media (min-width: 900px) {
+  .ax-card .ax-scroll-hint {
+    display: none;
+  }
+}
+
+/* Fill tables stay real tables on small screens — undo the generic card
+   stack (components.css ≤639px) and scroll sideways instead of squeezing. */
+@media (max-width: 899px) {
+  .ax-card .ax-table-wrap--scroll:has(.ax-table--fill) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ax-card .ax-table--fill {
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+  }
+
+  .ax-card .ax-table--fill thead {
+    display: table-header-group;
+  }
+
+  .ax-card .ax-table--fill tbody {
+    display: table-row-group;
+    gap: 0;
+  }
+
+  .ax-card .ax-table--fill tr {
+    display: table-row;
+    gap: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .ax-card .ax-table--fill th,
+  .ax-card .ax-table--fill td {
+    display: table-cell;
+    align-items: unset;
+    justify-content: unset;
+    gap: 0;
+    padding: 0.32rem 0.4rem;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    white-space: nowrap;
+    min-width: 0;
+    background: transparent;
+  }
+
+  .ax-card .ax-table--fill td.ax-cell--money,
+  .ax-card .ax-table--fill th.ax-th--money,
+  .ax-card .ax-table--fill th.ax-th--total {
+    text-align: right;
+  }
+
+  .ax-card .ax-table--fill td[data-label]::before {
+    content: none;
+    display: none;
+  }
+
+  .ax-card .ax-table--fill td[colspan] {
+    display: table-cell;
+  }
+
+  /* Keep the label column pinned while scrolling sideways. */
+  .ax-card .ax-table-wrap--scroll .ax-table--fill th:first-child,
+  .ax-card .ax-table-wrap--scroll .ax-table--fill td:first-child,
+  .ax-card .ax-table-wrap--scroll .ax-table--fill th.ax-th--item,
+  .ax-card .ax-table-wrap--scroll .ax-table--fill td.ax-cell--primary {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    min-width: 8.5rem;
+    max-width: 14rem;
+    background: var(--surface);
+    box-shadow: 1px 0 0 var(--line);
+  }
+
+  .ax-card .ax-table-wrap--scroll .ax-table--fill thead th:first-child,
+  .ax-card .ax-table-wrap--scroll .ax-table--fill thead th.ax-th--item {
+    z-index: 3;
+  }
 }
 
 /* Readable P&L matrix ? few analytical columns, no ultra-dense squeeze. */
@@ -11793,5 +11920,169 @@ body.ax-credit-due-open {
 @media (max-width: 899px) {
   .ax.ax--day-report .ax-table--moneyflow tbody tr.ax-flow-row--note {
     background: var(--info-bg);
+  }
+}
+
+/* ── Balances period report (?mode=report) — print as a flat, compact
+     list instead of cards. Scoped to .ax--balances-report so other
+     analytics pages keep their current print behaviour. ────────────── */
+.ax-print-meta {
+  display: none;
+}
+
+@media print {
+  /* Drop the app chrome — the report prints as a plain document. */
+  .workspace:has(.ax--balances-report) .workspace-sidebar,
+  .workspace:has(.ax--balances-report) .workspace-overlay,
+  .workspace:has(.ax--balances-report) .workspace-header,
+  .workspace:has(.ax--balances-report) .workspace-footer,
+  .workspace:has(.ax--balances-report) .workspace-toast,
+  .workspace:has(.ax--balances-report) .workspace-modal {
+    display: none !important;
+  }
+
+  .workspace:has(.ax--balances-report) .workspace-frame,
+  .workspace:has(.ax--balances-report) .workspace-main {
+    width: auto;
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  .ax.ax--balances-report {
+    gap: 0.55rem;
+    color: #000;
+  }
+
+  /* Screen-only controls inside the page. */
+  .ax--balances-report .ax-top-actions,
+  .ax--balances-report .ax-lead,
+  .ax--balances-report .ax-card--report-form,
+  .ax--balances-report .ax-scroll-hint,
+  .ax--balances-report .ax-table-search,
+  .ax--balances-report .ax-tabs--card,
+  .ax--balances-report .ax-table-pager,
+  .ax--balances-report .ax-empty-search {
+    display: none !important;
+  }
+
+  /* Print-only meta line (period · shop · cashier). */
+  .ax--balances-report .ax-print-meta {
+    display: block;
+    margin: 0;
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+
+  /* KPI cards → one simple "Label: value" list. */
+  .ax--balances-report .ax-kpis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.1rem 1.1rem;
+  }
+
+  .ax--balances-report .ax-kpi {
+    display: flex;
+    align-items: baseline;
+    gap: 0.35rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+
+  .ax--balances-report .ax-kpi::before {
+    content: none;
+  }
+
+  .ax--balances-report .ax-kpi span,
+  .ax--balances-report .ax-kpi strong {
+    font-size: 0.75rem;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .ax--balances-report .ax-kpi span::after {
+    content: ":";
+  }
+
+  .ax--balances-report .ax-kpi em {
+    display: none;
+  }
+
+  /* Table cards → plain titled blocks in a simple vertical list. */
+  .ax--balances-report .ax-grid,
+  .ax--balances-report .ax-grid--tables {
+    display: block;
+  }
+
+  .ax--balances-report .ax-card {
+    display: block;
+    margin: 0 0 0.7rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+
+  .ax--balances-report .ax-card-head {
+    margin: 0 0 0.2rem;
+  }
+
+  .ax--balances-report .ax-card-head h3 {
+    font-size: 0.8rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .ax--balances-report .ax-card-head .ax-card-hint {
+    display: none;
+  }
+
+  /* Tables — full width, tight cells, headers repeat per page. */
+  .ax--balances-report .ax-table-wrap {
+    overflow: visible !important;
+  }
+
+  .ax--balances-report .ax-table {
+    min-width: 0 !important;
+    font-size: 0.72rem;
+  }
+
+  .ax--balances-report .ax-table th,
+  .ax--balances-report .ax-table td {
+    padding: 0.18rem 0.3rem;
+    color: #000;
+  }
+
+  /* Undo the sticky first column so nothing is clipped off-page. */
+  .ax--balances-report .ax-table-wrap--scroll .ax-table th:first-child,
+  .ax--balances-report .ax-table-wrap--scroll .ax-table td:first-child,
+  .ax--balances-report .ax-table-wrap--scroll .ax-table th.ax-th--item,
+  .ax--balances-report .ax-table-wrap--scroll .ax-table td.ax-cell--primary {
+    position: static;
+    min-width: 0;
+    max-width: none;
+    background: none;
+    box-shadow: none;
+  }
+
+  .ax--balances-report .ax-table thead {
+    display: table-header-group;
+  }
+
+  .ax--balances-report .ax-table tr {
+    break-inside: avoid;
+  }
+
+  .ax--balances-report .ax-footnote {
+    padding: 0.2rem 0 0;
+    border-top: 0;
+    font-size: 0.66rem;
   }
 }

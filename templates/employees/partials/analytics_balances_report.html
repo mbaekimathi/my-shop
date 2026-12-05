@@ -1,4 +1,4 @@
-<section class="ax-card ax-card--wide">
+<section class="ax-card ax-card--wide ax-card--report-form">
   <header class="ax-card-head">
     <div class="ax-card-head-main">
       <h3>Generate report</h3>
@@ -50,3 +50,8 @@
     <button type="submit" class="ax-apply">Generate report</button>
   </form>
 </section>
+<p class="ax-print-meta" aria-hidden="true">
+  {% if page.report_meta.period_label %}{{ page.report_meta.period_label }}{% endif %}
+  {% if page.report_meta.shop_label %} · {{ page.report_meta.shop_label }}{% endif %}
+  {% if page.report_meta.cashier_label %} · {{ page.report_meta.cashier_label }}{% endif %}
+</p>

@@ -12470,6 +12470,7 @@ def _build_balances_report(filters):
     for session in sorted(
         sessions,
         key=lambda item: item.opened_at or timezone.now(),
+        reverse=True,
     ):
         shop = shops_by_id.get(session.shop_id)
         shop_name = shop.name if shop else f"Shop {session.shop_id}"
@@ -12525,8 +12526,16 @@ def _build_balances_report(filters):
                     },
                     shop_name,
                     hours,
-                    {"kind": "money", "label": _money_ksh(expected_sales)},
-                    {"kind": "money", "label": _money_ksh(sales_total)},
+                    {
+                        "kind": "money",
+                        "label": _money_ksh(expected_sales),
+                        "title": _money_ksh(expected_sales),
+                    },
+                    {
+                        "kind": "money",
+                        "label": _money_ksh(sales_total),
+                        "title": _money_ksh(sales_total),
+                    },
                     (
                         {"kind": "empty"}
                         if is_open_row
@@ -12534,6 +12543,7 @@ def _build_balances_report(filters):
                             "kind": "money",
                             "label": _signed_ksh(variance_total),
                             "tone": _variance_tone(variance_total),
+                            "title": _signed_ksh(variance_total),
                         }
                     ),
                     (
@@ -12566,12 +12576,21 @@ def _build_balances_report(filters):
                 "",
                 "",
                 "",
-                {"kind": "money", "label": _money_ksh(totals["expected_sales"])},
-                {"kind": "money", "label": _money_ksh(totals["sales"])},
+                {
+                    "kind": "money",
+                    "label": _money_ksh(totals["expected_sales"]),
+                    "title": _money_ksh(totals["expected_sales"]),
+                },
+                {
+                    "kind": "money",
+                    "label": _money_ksh(totals["sales"]),
+                    "title": _money_ksh(totals["sales"]),
+                },
                 {
                     "kind": "money",
                     "label": _signed_ksh(totals["variance"]),
                     "tone": _variance_tone(totals["variance"]),
+                    "title": _signed_ksh(totals["variance"]),
                 },
                 (
                     {
@@ -12609,14 +12628,16 @@ def _build_balances_report(filters):
         cells = [{"label": metric_label}]
         for channel in channels:
             amount = channel_totals[channel][metric_key]
+            label = (
+                _signed_ksh(amount)
+                if metric_key == "variance"
+                else _money_ksh(amount)
+            )
             cells.append(
                 {
                     "kind": "money",
-                    "label": (
-                        _signed_ksh(amount)
-                        if metric_key == "variance"
-                        else _money_ksh(amount)
-                    ),
+                    "label": label,
+                    "title": label,
                     "tone": (
                         _variance_tone(amount)
                         if metric_key == "variance"
@@ -12625,14 +12646,16 @@ def _build_balances_report(filters):
                 }
             )
         amount = totals[metric_key]
+        label = (
+            _signed_ksh(amount)
+            if metric_key == "variance"
+            else _money_ksh(amount)
+        )
         cells.append(
             {
                 "kind": "money",
-                "label": (
-                    _signed_ksh(amount)
-                    if metric_key == "variance"
-                    else _money_ksh(amount)
-                ),
+                "label": label,
+                "title": label,
                 "tone": (
                     _variance_tone(amount)
                     if metric_key == "variance"
@@ -12655,7 +12678,8 @@ def _build_balances_report(filters):
             ],
             "rows": channel_rows,
             "wide": True,
-            "table_class": "ax-table--fill",
+            "table_class": "ax-table--fill ax-table--metrics",
+            "scroll_hint": True,
         },
         {
             "title": "Sessions",
@@ -12673,7 +12697,8 @@ def _build_balances_report(filters):
             "rows": rows,
             "empty": "No shop day sessions in this period.",
             "wide": True,
-            "table_class": "ax-table--fill",
+            "table_class": "ax-table--fill ax-table--metrics",
+            "scroll_hint": True,
             "footnote": (
                 "Expected / Actual are each session's day-report sales — "
                 "expected counts till sales plus still-pending, credit and "
