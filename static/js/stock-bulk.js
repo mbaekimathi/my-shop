@@ -11,6 +11,20 @@
     return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
   };
 
+  // Pulse a cell/row after a submit-panel line click jumps to it.
+  const flashStockTarget = (el) => {
+    if (!el) return;
+    const row = el.closest?.("[data-item-row]") || el.closest?.("tr");
+    const nodes = row && row !== el ? [el, row] : [el];
+    nodes.forEach((node) => {
+      if (!node?.classList) return;
+      node.classList.remove("is-jump-flash");
+      void node.offsetWidth;
+      node.classList.add("is-jump-flash");
+      window.setTimeout(() => node.classList.remove("is-jump-flash"), 1600);
+    });
+  };
+
   const hostSellingPrice = (el) => {
     if (!el) return 0;
     const row = el.closest?.("[data-item-row]") || el;
@@ -152,6 +166,12 @@
 
   form.querySelectorAll("[data-stock-shop-nav], [data-stock-from-nav]").forEach((select) => {
     select.addEventListener("change", navigateWithShops);
+  });
+
+  form.querySelectorAll("[data-stock-action-nav]").forEach((select) => {
+    select.addEventListener("change", () => {
+      if (select.value) window.location.assign(select.value);
+    });
   });
 
   const filterRoot = form.querySelector("[data-stock-shop-filter]");
@@ -798,6 +818,7 @@
     const floatRefundAmountWrap = floatRoot?.querySelector(
       "[data-stock-float-refund-amount-wrap]"
     );
+    const floatNote = floatRoot?.querySelector("[data-stock-float-note]");
     const loginCodeInput = floatRoot?.querySelector("[data-stock-float-login-code]");
     const loginStatusEl = floatRoot?.querySelector("[data-stock-float-login-status]");
     const verifyLoginUrl = form.getAttribute("data-verify-login-url") || "";
@@ -805,11 +826,16 @@
     let loginVerified = false;
     let loginVerifySeq = 0;
     let loginVerifyTimer = null;
-    markOptionalLabel(floatSupplierPhone, stockReq.in.supplier);
-    markOptionalLabel(floatSupplierName, stockReq.in.supplier);
-    markOptionalLabel(floatPayment, stockReq.in.payment_status);
-    markOptionalLabel(floatReason, stockReq.out.reason);
-    markOptionalLabel(floatRefund, stockReq.out.refund);
+    const isShelfFloat = Boolean(
+      floatRoot?.querySelector("[data-shelf-float-lines]")
+    );
+    if (!isShelfFloat) {
+      markOptionalLabel(floatSupplierPhone, stockReq.in.supplier);
+      markOptionalLabel(floatSupplierName, stockReq.in.supplier);
+      markOptionalLabel(floatPayment, stockReq.in.payment_status);
+      markOptionalLabel(floatReason, stockReq.out.reason);
+      markOptionalLabel(floatRefund, stockReq.out.refund);
+    }
     const serialModal = document.querySelector("[data-stock-serial-modal]");
     const serialModalEntry = serialModal?.querySelector("[data-stock-serial-modal-entry]");
     const serialModalScanned = serialModal?.querySelector("[data-stock-serial-modal-scanned]");
@@ -1447,6 +1473,16 @@
           document.querySelector("[data-stock-request-shop-header]") || requestingLabelEl
         );
       }
+      if (
+        mode === "request" &&
+        stockReq.request.note &&
+        !(floatNote?.value || "").trim()
+      ) {
+        return blockSubmit(
+          "Enter a transfer note first — in Transfer details (submit panel).",
+          floatNote
+        );
+      }
       const missingSerial = ready.find((item) => {
         if (item.cell.getAttribute("data-track-serial") !== "1") return false;
         return cellSerialCount(item.cell) < item.quantity;
@@ -1597,105 +1633,68 @@
       if (emptyEl) emptyEl.hidden = ready.length > 0;
       if (linesEl) {
         linesEl.hidden = ready.length === 0;
-        const groups = [];
-        ready.forEach((item) => {
-          let group = groups.find((g) => g.id === item.id);
-          if (!group) {
-            group = { id: item.id, name: item.name, lines: [] };
-            groups.push(group);
-          }
-          group.lines.push(item);
-        });
 
         const unitsLabel = (units) =>
           `${moneyLabel(units)} unit${units === 1 ? "" : "s"}`;
+        const multiShop = shopIds.size > 1;
         let grandUnits = 0;
         let grandAmount = 0;
         let anyPrice = false;
         let anyEstimated = false;
 
-        linesEl.innerHTML = groups
-          .map((group) => {
-            const name = escapeConfirmText(group.name);
-            const units = group.lines.reduce((sum, l) => sum + l.quantity, 0);
-            let amount = 0;
-            let estimated = false;
-            group.lines.forEach((l) => {
-              const typed = Number(l.price);
-              const cost = Number(l.cost);
-              if (Number.isFinite(typed) && typed > 0) {
-                anyPrice = true;
-                amount += typed * l.quantity;
-              } else if (Number.isFinite(cost) && cost > 0) {
-                estimated = true;
-                anyEstimated = true;
-                amount += cost * l.quantity;
-              }
-            });
-            grandUnits += units;
-            grandAmount += amount;
-            const rows = group.lines
-              .map((item) => {
-                const shop = escapeConfirmText(item.shopName);
-                const typed = Number(item.price);
-                const cost = Number(item.cost);
-                const hasTyped = Number.isFinite(typed) && typed > 0;
-                const hasEst =
-                  !hasTyped && Number.isFinite(cost) && cost > 0;
-                const lineTotal = hasTyped
-                  ? typed * item.quantity
-                  : hasEst
-                    ? cost * item.quantity
-                    : 0;
-                const unitPrice = item.price || item.cost;
-                const meta = [
-                  mode === "request" ? `From ${shop}` : shop,
-                  unitPrice ? `@ ${escapeConfirmText(unitPrice)}` : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
-                return `<li>
-                    <span class="stock-float-line-meta">${meta}</span>
-                    <span class="stock-float-line-amount"><strong>×${
-                      item.quantity
-                    }</strong>${
-                      lineTotal > 0
-                        ? ` ${hasEst ? "≈" : "="} KSh ${moneyLabel(lineTotal)}`
-                        : ""
-                    }</span>
-                    <button type="button" data-stock-float-remove data-item-id="${escapeConfirmText(
-                      item.id
-                    )}" data-shop-id="${escapeConfirmText(
-                      item.shopId
-                    )}" aria-label="Clear ${name} at ${shop}">×</button>
-                  </li>`;
-              })
-              .join("");
-            return `<li class="stock-float-group">
-                <div class="stock-float-group-head">
-                  <span class="stock-float-line-label" title="${name}">
-                    <span class="stock-float-line-title">${name}</span>
-                    <span class="stock-float-line-meta">${
-                      group.lines.length
-                    } shop${group.lines.length === 1 ? "" : "s"} · ${unitsLabel(
-                      units
-                    )}</span>
-                  </span>
+        linesEl.innerHTML = ready
+          .map((item) => {
+            const name = escapeConfirmText(item.name);
+            const shop = escapeConfirmText(item.shopName);
+            const typed = Number(item.price);
+            const cost = Number(item.cost);
+            const hasTyped = Number.isFinite(typed) && typed > 0;
+            const hasEst = !hasTyped && Number.isFinite(cost) && cost > 0;
+            const lineTotal = hasTyped
+              ? typed * item.quantity
+              : hasEst
+                ? cost * item.quantity
+                : 0;
+            if (hasTyped) anyPrice = true;
+            if (hasEst) anyEstimated = true;
+            grandUnits += item.quantity;
+            grandAmount += lineTotal;
+            const calc =
+              lineTotal > 0
+                ? `${moneyLabel(item.quantity)} × ${moneyLabel(
+                    hasTyped ? typed : cost
+                  )}`
+                : `×${moneyLabel(item.quantity)}`;
+            const amount = `<span class="stock-float-line-calc">${calc}</span>${
+              lineTotal > 0
+                ? `<strong>${hasEst ? "≈ " : ""}KSh ${moneyLabel(
+                    lineTotal
+                  )}</strong>`
+                : ""
+            }`;
+            return `<li data-float-jump data-item-id="${escapeConfirmText(
+              item.id
+            )}" data-shop-id="${escapeConfirmText(
+              item.shopId
+            )}" role="button" tabindex="0" title="Edit ${name}">
+                <span class="stock-float-line-label">
+                  <span class="stock-float-line-title">${name}</span>
                   ${
-                    amount > 0
-                      ? `<strong class="stock-float-group-total">${
-                          estimated ? "≈ " : ""
-                        }KSh ${moneyLabel(amount)}</strong>`
+                    multiShop
+                      ? `<span class="stock-float-line-meta">${
+                          mode === "request" ? `From ${shop}` : shop
+                        }</span>`
                       : ""
                   }
-                  <button
-                    type="button"
-                    data-stock-float-remove-group
-                    data-item-id="${escapeConfirmText(group.id)}"
-                    aria-label="Clear ${name} from all shops"
-                  >×</button>
-                </div>
-                <ul class="stock-float-group-lines">${rows}</ul>
+                </span>
+                <span class="stock-float-line-amount">${amount}</span>
+                <button type="button" data-stock-float-remove data-item-id="${escapeConfirmText(
+                  item.id
+                )}" data-shop-id="${escapeConfirmText(
+                  item.shopId
+                )}" aria-label="Clear ${name}${
+                  multiShop ? ` at ${shop}` : ""
+                }">×</button>
               </li>`;
           })
           .join("");
@@ -2392,15 +2391,44 @@
         return;
       }
       const removeBtn = event.target.closest("[data-stock-float-remove]");
-      if (!removeBtn) return;
+      if (removeBtn) {
+        event.preventDefault();
+        const itemId = removeBtn.getAttribute("data-item-id");
+        const shopId = removeBtn.getAttribute("data-shop-id");
+        const cell = cells().find(
+          (c) => c.dataset.itemId === itemId && c.dataset.shopId === shopId
+        );
+        if (cell) clearCell(cell);
+        renderSummary();
+        return;
+      }
+      // Click a ready line to jump to its shop cell and edit it there.
+      const jumpLi = event.target.closest("[data-float-jump]");
+      if (!jumpLi || !linesEl?.contains(jumpLi)) return;
       event.preventDefault();
-      const itemId = removeBtn.getAttribute("data-item-id");
-      const shopId = removeBtn.getAttribute("data-shop-id");
-      const cell = cells().find(
-        (c) => c.dataset.itemId === itemId && c.dataset.shopId === shopId
+      const jumpCell = cells().find(
+        (c) =>
+          c.dataset.itemId === jumpLi.getAttribute("data-item-id") &&
+          c.dataset.shopId === jumpLi.getAttribute("data-shop-id")
       );
-      if (cell) clearCell(cell);
-      renderSummary();
+      if (!jumpCell) return;
+      flashStockTarget(jumpCell);
+      revealAndFocus(
+        jumpCell.querySelector(
+          "[data-stock-qty]:not([readonly]):not([disabled])"
+        ) ||
+          jumpCell.querySelector("[data-stock-buying-price]") ||
+          jumpCell.querySelector("[data-stock-qty]") ||
+          jumpCell
+      );
+    });
+
+    floatRoot?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const jumpLi = event.target.closest?.("[data-float-jump]");
+      if (!jumpLi || !linesEl?.contains(jumpLi)) return;
+      event.preventDefault();
+      jumpLi.click();
     });
 
     clearBtn?.addEventListener("click", clearAll);
@@ -2892,8 +2920,13 @@
         }
       }
       if (!(await confirmHighUnitBuyingPrices(ready))) return;
-      if (mode === "request" && requestingShopInput) {
-        requestingShopInput.value = requestingShopId;
+      if (mode === "request") {
+        if (requestingShopInput) requestingShopInput.value = requestingShopId;
+        const noteValue = (floatNote?.value || "").trim();
+        ready.forEach((item) => {
+          const noteField = item.cell.querySelector("[data-stock-note]");
+          if (noteField) noteField.value = noteValue;
+        });
       }
 
       if (mode === "in" && matrixLoginCodeInput && matrixVerifyLoginUrl) {
@@ -3058,6 +3091,7 @@
   const floatRefund = floatRoot?.querySelector("[data-stock-float-refund]");
   const floatRefundAmount = floatRoot?.querySelector("[data-stock-float-refund-amount]");
   const floatRefundAmountWrap = floatRoot?.querySelector("[data-stock-float-refund-amount-wrap]");
+  const floatNote = floatRoot?.querySelector("[data-stock-float-note]");
   markOptionalLabel(floatSupplierPhone, stockReq.in.supplier);
   markOptionalLabel(floatSupplierName, stockReq.in.supplier);
   markOptionalLabel(floatPayment, stockReq.in.payment_status);
@@ -4389,6 +4423,16 @@
       setRowOpen(serialIssue.row, true);
       return blockSubmit(serialIssue.message, serialIssue.el);
     }
+    if (
+      mode === "request" &&
+      stockReq.request.note &&
+      !(floatNote?.value || "").trim()
+    ) {
+      return blockSubmit(
+        `Enter a transfer note first — in ${detailsPanelLabel}.`,
+        floatNote
+      );
+    }
     if (mode === "in") {
       autoApplyDetailsToReady({ silent: true });
       const details = readFloatDetails();
@@ -4602,7 +4646,13 @@
       cartCountEl.textContent = parkedCount ? String(parkedCount) : "";
       cartCountEl.hidden = parkedCount === 0;
     }
-    if (applyPanel) applyPanel.hidden = !(mode === "in" || mode === "out");
+    if (applyPanel) {
+      applyPanel.hidden = !(
+        mode === "in" ||
+        mode === "out" ||
+        (mode === "request" && floatNote)
+      );
+    }
     if (submitBtn) {
       // Keep clickable with selected lines so missing qty/price can be focused.
       const canAttemptSubmit =
@@ -4735,6 +4785,10 @@
         complete ? " is-complete" : " is-incomplete"
       }${item.held ? " is-held" : ""}`;
       li.dataset.itemId = item.id;
+      li.dataset.floatJump = "";
+      li.setAttribute("role", "button");
+      li.setAttribute("tabindex", "0");
+      li.title = `Edit ${item.name}`;
       li.innerHTML = `
         <span class="stock-float-line-name"></span>
         ${item.held ? '<span class="stock-float-line-held">Held</span>' : ""}
@@ -5872,16 +5926,46 @@
 
   clearBtn?.addEventListener("click", clearAll);
 
-  floatRoot?.addEventListener("click", (event) => {
-    const removeBtn = event.target.closest("[data-stock-float-remove]");
-    if (!removeBtn) return;
-    event.preventDefault();
-    const itemId = removeBtn.getAttribute("data-item-id");
-    if (!itemId) return;
+  const jumpToFloatLine = (jumpLi) => {
+    const itemId = jumpLi.getAttribute("data-item-id");
     const row = rows().find((r) => r.getAttribute("data-item-id") === itemId);
     if (!row) return;
-    removeItemRow(row);
-    renderSummary();
+    setRowOpen(row, true);
+    const inputs = getInputsRow(row);
+    flashStockTarget(row);
+    revealAndFocus(
+      inputs?.querySelector("[data-stock-qty]:not([type='hidden'])") ||
+        inputs?.querySelector("[data-stock-serial-input]") ||
+        inputs?.querySelector("[data-stock-buying-price]") ||
+        row
+    );
+  };
+
+  floatRoot?.addEventListener("click", (event) => {
+    const removeBtn = event.target.closest("[data-stock-float-remove]");
+    if (removeBtn) {
+      event.preventDefault();
+      const itemId = removeBtn.getAttribute("data-item-id");
+      if (!itemId) return;
+      const row = rows().find((r) => r.getAttribute("data-item-id") === itemId);
+      if (!row) return;
+      removeItemRow(row);
+      renderSummary();
+      return;
+    }
+    // Click a ready line to jump to that item's inputs.
+    const jumpLi = event.target.closest("[data-float-jump]");
+    if (!jumpLi || !linesEl?.contains(jumpLi)) return;
+    event.preventDefault();
+    jumpToFloatLine(jumpLi);
+  });
+
+  floatRoot?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const jumpLi = event.target.closest?.("[data-float-jump]");
+    if (!jumpLi || !linesEl?.contains(jumpLi)) return;
+    event.preventDefault();
+    jumpLi.click();
   });
 
   loginCodeInput?.addEventListener("input", () => {
@@ -5982,6 +6066,13 @@
       if (tracksSerial(item.row)) syncSerialQuantity(item.row);
       setFieldsEnabled(item.row, true);
     });
+    if (mode === "request") {
+      const noteValue = (floatNote?.value || "").trim();
+      readyActive.forEach((item) => {
+        const noteField = getInputsRow(item.row)?.querySelector("[data-stock-note]");
+        if (noteField) noteField.value = noteValue;
+      });
+    }
 
     if (!(await confirmHighUnitBuyingPrices(readyActive))) {
       renderSummary();

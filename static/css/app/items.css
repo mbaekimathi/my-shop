@@ -821,6 +821,11 @@
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
 }
 
+/* display:grid above beats the UA [hidden] rule — restore it. */
+.item-combo-results[hidden] {
+  display: none;
+}
+
 .item-combo-result {
   display: flex;
   align-items: center;

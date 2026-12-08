@@ -4,10 +4,11 @@
 {% block title %}{% if is_movements_page %}Shelf Stock Movement{% else %}Shelf Stock Report{% endif %} — {{ company_name|default:"MY-SHOP" }}{% endblock %}
 
 {% block workspace_content %}
-<section class="stock-panel stock-panel--report" data-animate="rise" data-stock-mode="{{ stock_mode }}">
+<section class="stock-panel stock-panel--report stock-panel--shelf-report" data-animate="rise" data-stock-mode="{{ stock_mode }}">
   <header class="stock-panel-head">
     <div class="stock-panel-head-top">
       <div>
+        <p class="stock-kicker">Shelf stock · Stock management</p>
         <h2>{% if is_movements_page %}Shelf stock movement{% else %}Shelf stock report{% endif %}</h2>
         <p>{{ shelf_shop.name|default:"All shops" }} · {{ report_range_label }} · {{ report_period_label }}</p>
       </div>

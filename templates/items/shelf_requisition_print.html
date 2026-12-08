@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ document.title }} {{ document.number }} — {{ company_name }}</title>
   <link rel="stylesheet" href="{% static 'css/fonts.css' %}?v=20261019-assets">
+  <script defer src="{% static 'js/requisition-share.js' %}?v=1"></script>
   <style>
     :root {
       color-scheme: light;
@@ -99,6 +100,42 @@
     .print-toolbar button.is-danger:hover { background: var(--red-soft); }
     .print-toolbar .toolbar-spacer { flex: 1; }
 
+    .share-menu { position: relative; }
+    .share-menu-pop {
+      position: absolute;
+      top: calc(100% + 0.3rem);
+      left: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      min-width: 9.5rem;
+      padding: 0.3rem;
+      background: #fff;
+      border: 1px solid var(--line-soft);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(16, 24, 40, 0.14);
+    }
+    .share-menu-pop[hidden] { display: none; }
+    .share-menu-pop a,
+    .share-menu-pop button {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.45rem 0.6rem;
+      border: 0;
+      border-radius: 7px;
+      background: none;
+      color: var(--ink);
+      font: inherit;
+      font-size: 0.82rem;
+      font-weight: 650;
+      text-align: left;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .share-menu-pop a:hover,
+    .share-menu-pop button:hover { background: var(--head-fill); }
+
     .doc-status {
       display: inline-flex;
       align-items: center;
@@ -118,9 +155,76 @@
       border-radius: 999px;
       background: currentColor;
     }
+    .doc-status--pending { background: #eaecf0; color: var(--muted); }
     .doc-status--submitted { background: var(--amber-soft); color: var(--amber); }
     .doc-status--issued { background: var(--accent-soft); color: var(--accent); }
     .doc-status--cancelled { background: var(--red-soft); color: var(--red); }
+
+    .doc-messages {
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      max-width: 860px;
+      margin: 0 auto 1rem;
+    }
+    .doc-message {
+      margin: 0;
+      padding: 0.55rem 0.85rem;
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      background: #fff;
+      font-size: 0.82rem;
+      font-weight: 650;
+    }
+    .doc-message--success {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .doc-message--error {
+      border-color: var(--red);
+      background: var(--red-soft);
+      color: var(--red);
+    }
+
+    .approve-block { position: relative; }
+    .approve-form {
+      position: absolute;
+      top: calc(100% + 0.3rem);
+      right: 0;
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      min-width: 13rem;
+      padding: 0.7rem;
+      background: #fff;
+      border: 1px solid var(--line-soft);
+      border-radius: 10px;
+      box-shadow: 0 12px 32px rgba(16, 24, 40, 0.14);
+    }
+    .approve-form[hidden] { display: none; }
+    .approve-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      color: var(--muted);
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    .approve-field input {
+      padding: 0.4rem 0.6rem;
+      border: 1px solid var(--line-soft);
+      border-radius: 8px;
+      color: var(--ink);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: normal;
+      text-transform: none;
+    }
 
     .sheet-head {
       display: flex;
@@ -239,7 +343,7 @@
 
     @media print {
       body { padding: 0; background: #fff; }
-      .print-toolbar { display: none; }
+      .print-toolbar, .doc-messages { display: none; }
       .sheet { border: 0; border-radius: 0; box-shadow: none; max-width: none; padding: 0; }
       .req-grid { font-size: 0.78rem; }
     }
@@ -248,8 +352,65 @@
 <body>
   <div class="print-toolbar">
     <button type="button" class="primary" onclick="window.print()">Print requisition</button>
+    <div class="share-menu" data-share-menu>
+      <button type="button" data-share-toggle aria-haspopup="menu" aria-expanded="false">Share</button>
+      <div class="share-menu-pop" data-share-pop role="menu" hidden>
+        {% if document.whatsapp_url %}
+        <a
+          href="{{ document.whatsapp_url }}"
+          data-share-wa
+          data-pdf-url="{{ document.pdf_url }}"
+          data-file-name="{{ document.pdf_filename }}"
+          data-share-title="{{ document.title }} {{ document.number }}"
+          data-share-text="{{ document.share_text }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          role="menuitem"
+        >WhatsApp</a>
+        {% endif %}
+        {% if document.pdf_url %}
+        <a href="{{ document.pdf_url }}" role="menuitem">Download PDF</a>
+        {% endif %}
+        <button type="button" role="menuitem" onclick="window.print()">Print</button>
+      </div>
+    </div>
     {% if back_url %}<a href="{{ back_url }}">Back</a>{% endif %}
     {% if edit_url %}<a href="{{ edit_url }}">Edit this requisition</a>{% endif %}
+    {% if can_action and document.status == "pending" and action_url %}
+    <span class="toolbar-spacer"></span>
+    {% if approve_self %}
+    <form method="post" action="{{ action_url }}" onsubmit="return confirm('Approve and submit requisition {{ document.number }}?');">
+      {% csrf_token %}
+      <input type="hidden" name="mode" value="requisition-doc">
+      <input type="hidden" name="req" value="{{ document.pk }}">
+      <input type="hidden" name="req_action" value="approve">
+      <button type="submit" class="primary">Approve requisition</button>
+    </form>
+    {% else %}
+    <div class="approve-block" data-approve-block>
+      <button type="button" data-approve-open>Approve requisition</button>
+      <form class="approve-form" method="post" action="{{ action_url }}" data-approve-form hidden>
+        {% csrf_token %}
+        <input type="hidden" name="mode" value="requisition-doc">
+        <input type="hidden" name="req" value="{{ document.pk }}">
+        <input type="hidden" name="req_action" value="approve">
+        <label class="approve-field">
+          <span>Approver staff ID</span>
+          <input
+            type="text"
+            name="req_approver_code"
+            inputmode="numeric"
+            maxlength="6"
+            autocomplete="off"
+            placeholder="6-digit ID"
+            required
+          >
+        </label>
+        <button type="submit" class="primary">Approve &amp; submit</button>
+      </form>
+    </div>
+    {% endif %}
+    {% endif %}
     {% if can_action and document.status == "submitted" and action_url %}
     <span class="toolbar-spacer"></span>
     <form method="post" action="{{ action_url }}" onsubmit="return confirm('Mark requisition {{ document.number }} as issued?');">
@@ -268,6 +429,14 @@
     </form>
     {% endif %}
   </div>
+
+  {% if messages %}
+  <div class="doc-messages" role="status">
+    {% for message in messages %}
+    <p class="doc-message doc-message--{{ message.tags|default:'info' }}">{{ message }}</p>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   <div class="sheet">
     {% if document.status == "cancelled" %}
@@ -375,5 +544,57 @@
       <span>{{ document.shop_label|default:"Shelf stock" }}</span>
     </footer>
   </div>
+
+  <script>
+    (function () {
+      var menu = document.querySelector("[data-share-menu]");
+      if (menu) {
+        var toggle = menu.querySelector("[data-share-toggle]");
+        var pop = menu.querySelector("[data-share-pop]");
+        toggle.addEventListener("click", function () {
+          var open = pop.hidden;
+          pop.hidden = !open;
+          toggle.setAttribute("aria-expanded", String(open));
+        });
+        document.addEventListener("click", function (event) {
+          if (!menu.contains(event.target)) {
+            pop.hidden = true;
+            toggle.setAttribute("aria-expanded", "false");
+          }
+        });
+        document.addEventListener("keydown", function (event) {
+          if (event.key === "Escape") {
+            pop.hidden = true;
+            toggle.setAttribute("aria-expanded", "false");
+          }
+        });
+      }
+      var approveBlock = document.querySelector("[data-approve-block]");
+      if (approveBlock) {
+        var approveOpen = approveBlock.querySelector("[data-approve-open]");
+        var approveForm = approveBlock.querySelector("[data-approve-form]");
+        approveOpen.addEventListener("click", function () {
+          approveForm.hidden = !approveForm.hidden;
+          if (!approveForm.hidden) {
+            var codeInput = approveForm.querySelector(
+              "input[name='req_approver_code']"
+            );
+            if (codeInput) codeInput.focus();
+          }
+        });
+        document.addEventListener("click", function (event) {
+          if (!approveBlock.contains(event.target)) {
+            approveForm.hidden = true;
+          }
+        });
+        document.addEventListener("keydown", function (event) {
+          if (event.key === "Escape") approveForm.hidden = true;
+        });
+      }
+      if (new URLSearchParams(window.location.search).has("print")) {
+        window.print();
+      }
+    })();
+  </script>
 </body>
 </html>

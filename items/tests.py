@@ -7349,3 +7349,160 @@ class StockTakeItemScoreReportTests(TestCase):
         self.assertNotContains(
             page, 'name="item_ids" value="%d" checked' % self.item_b.pk
         )
+
+
+class ShelfRequisitionDocTests(TestCase):
+    """The printable requisition doc owns the share/print actions — the
+    list rows only link to it — and carries the approve trigger for
+    pending requisitions."""
+
+    def setUp(self):
+        from items.models import ShelfRequisitionStatus
+        from items.shelf_requisition import create_requisition
+        from shops.models import CompanyPosSettings, ShopPosSettings
+        from shops.services import (
+            _invalidate_pos_settings_cache,
+            _invalidate_stock_settings_cache,
+        )
+
+        self.password = "req-doc-pass"
+        self.user = User.objects.create_user(
+            username="850011",
+            password=self.password,
+            first_name="Req",
+            last_name="Raiser",
+            is_active=True,
+        )
+        self.profile = EmployeeProfile.objects.create(
+            user=self.user,
+            employee_id="850011",
+            phone_country_code="+254",
+            phone_number="700001011",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_STORE_MANAGER,
+        )
+        self.approver_user = User.objects.create_user(
+            username="850012",
+            password=self.password,
+            first_name="Req",
+            last_name="Approver",
+            is_active=True,
+        )
+        self.approver = EmployeeProfile.objects.create(
+            user=self.approver_user,
+            employee_id="850012",
+            phone_country_code="+254",
+            phone_number="700001012",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_STORE_MANAGER,
+        )
+        self.shop = Shop.objects.create(
+            name="REQ DOC SHOP",
+            location="NAIROBI",
+            email="req-doc-shop@test.local",
+            phone_number="0700001011",
+            login_code="850111",
+            password_hash="x",
+            created_by=self.profile,
+        )
+        self.shop.assigned_employees.add(self.profile, self.approver)
+        CompanyPosSettings.objects.update_or_create(
+            pk=1, defaults={"enable_shelf_mode": True}
+        )
+        ShopPosSettings.objects.filter(shop=self.shop).delete()
+        _invalidate_pos_settings_cache()
+        _invalidate_stock_settings_cache()
+        self.addCleanup(_invalidate_pos_settings_cache)
+        self.addCleanup(_invalidate_stock_settings_cache)
+
+        self.req = create_requisition(
+            lines=[
+                {
+                    "item_id": None,
+                    "shop_id": self.shop.pk,
+                    "shop_name": self.shop.name,
+                    "name": "SUGAR 1KG",
+                    "category": "GROCERY",
+                    "unit": "PCS",
+                    "on_hand_display": "4",
+                    "qty": Decimal("2"),
+                    "unit_price": Decimal("150.00"),
+                    "total": Decimal("300.00"),
+                    "custom": True,
+                }
+            ],
+            shop=self.shop,
+            shop_label=self.shop.name,
+            requested_by=self.profile,
+            requested_by_label="850011 — Req Raiser",
+            status=ShelfRequisitionStatus.PENDING,
+        )
+        self.url = (
+            "/shop-store-manager/stock-management/"
+            f"?mode=requisition-doc&tab=shelf&req={self.req.pk}"
+        )
+
+    def _approve_post(self, **extra):
+        data = {
+            "mode": "requisition-doc",
+            "req": str(self.req.pk),
+            "req_action": "approve",
+        }
+        data.update(extra)
+        return self.client.post(self.url, data)
+
+    def test_list_rows_only_link_to_the_doc(self):
+        self.client.login(username="850011", password=self.password)
+        response = self.client.get(
+            "/shop-store-manager/stock-management/",
+            {"mode": "requisitions", "tab": "shelf"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="req-list-link"')
+        self.assertNotContains(response, "req-actions")
+        self.assertNotContains(response, "data-share-wa")
+
+    def test_doc_page_approve_control_depends_on_viewer(self):
+        # The raiser can't self-approve — they get the approver staff-ID
+        # popover instead of a one-click button.
+        self.client.login(username="850011", password=self.password)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "data-approve-open")
+        self.assertContains(response, 'name="req_approver_code"')
+        self.assertNotContains(response, "Approve and submit requisition")
+
+        # Anyone else in scope approves as themselves in one click.
+        self.client.login(username="850012", password=self.password)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Approve and submit requisition")
+        self.assertNotContains(response, 'name="req_approver_code"')
+
+    def test_doc_post_approve_stamps_viewer_as_approver(self):
+        self.client.login(username="850012", password=self.password)
+        response = self._approve_post()
+        self.assertEqual(response.status_code, 302)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "submitted")
+        self.assertEqual(self.req.approved_by_id, self.approver.pk)
+        self.assertIsNotNone(self.req.approved_at)
+
+    def test_doc_post_approve_with_staff_id(self):
+        self.client.login(username="850011", password=self.password)
+        response = self._approve_post(
+            req_approver_code=self.approver.employee_id
+        )
+        self.assertEqual(response.status_code, 302)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "submitted")
+        self.assertEqual(self.req.approved_by_id, self.approver.pk)
+
+    def test_doc_post_approve_rejects_raiser(self):
+        self.client.login(username="850011", password=self.password)
+        # No code and the raiser's own code both leave it pending.
+        self._approve_post()
+        self._approve_post(req_approver_code=self.profile.employee_id)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "pending")
+        self.assertIsNone(self.req.approved_by_id)

@@ -3443,8 +3443,14 @@ def sidebar_for_stock_management(
     profile=None,
     shelf_tab=False,
     settings_stock="",
+    minimal=False,
 ):
-    """Sidebar for stock-management. Full workflow links for shop/store manager and IT support."""
+    """Sidebar for stock-management. Full workflow links for shop/store manager and IT support.
+
+    ``minimal`` drops every menu link — used on focused report/analytics
+    pages where the sidebar stays only for the brand and the account
+    footer (settings / sign out).
+    """
     from .module_permissions import employee_may
     from .models import FULL_STOCK_WORKFLOW_ROLES
 
@@ -3554,11 +3560,39 @@ def sidebar_for_stock_management(
                         active=False,
                     ),
                     *(
-                        []
-                        if item_only
-                        else _stock_management_shelf_links(role, profile)
+                        _stock_management_shelf_links(role, profile)
+                        if not item_only
+                        and _sidebar_shelf_scope(resolved_shop_ids, profile)
+                        else []
                     ),
                 ]
+            )
+        elif (
+            shelf_tab
+            and active_mode
+            in ("requisition", "requisitions", "requisition-doc")
+            and _allowed("requisition")
+        ):
+            # Requisition pages collapse to register + list — the register
+            # action opens the inline requisition popup on the list page.
+            if profile is not None and employee_may(
+                profile, "my-shop", "shelf_stock"
+            ):
+                primary.append(
+                    _action(
+                        "Register requisition",
+                        "clipboard-pen",
+                        action="shelf-requisition",
+                    )
+                )
+            primary.append(
+                _link(
+                    "Requisitions",
+                    "files",
+                    href=_tabbed(stock_management_url(role, "requisitions")),
+                    active=True,
+                    badge=_shelf_requisition_badge(profile),
+                )
             )
         elif not shelf_tab and active_mode in (
             "settings",
@@ -3826,17 +3860,6 @@ def sidebar_for_stock_management(
                 *(
                     [
                         (
-                            "requisition",
-                            _link(
-                                "Shelf requisition",
-                                "clipboard-pen",
-                                href=_tabbed(
-                                    stock_management_url(role, "requisition")
-                                ),
-                                active=active_mode == "requisition",
-                            ),
-                        ),
-                        (
                             "requisitions",
                             _link(
                                 "Requisitions",
@@ -3939,7 +3962,7 @@ def sidebar_for_stock_management(
                         active=active_mode == "shop-analytics",
                     )
                 )
-            if not item_only or shelf_tab:
+            if shelf_scope:
                 shelf_reg_links = _stock_management_shelf_links(
                     role, profile
                 )
@@ -4069,12 +4092,17 @@ def sidebar_for_stock_management(
                         active=active_mode == "settings",
                     )
                 )
-            primary.extend(_stock_management_shelf_links(role, profile))
+            if shelf_tab or _sidebar_shelf_scope(resolved_shop_ids, profile):
+                primary.extend(_stock_management_shelf_links(role, profile))
+
+    if minimal:
+        primary = []
 
     return resolve_sidebar_hrefs(
         {
             "page": "stock_management",
             "dashboard_url": dashboard_url,
+            "omit_dashboard_link": minimal,
             "primary": primary,
             "footer": _footer_site_links(
                 profile=profile,

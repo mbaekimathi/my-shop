@@ -677,6 +677,91 @@ class ShelfStockTests(TestCase):
             ShelfItem.objects.filter(shop=other, name="HONEY 500G").exists()
         )
 
+    def test_shelf_view_tab_manage_buttons_edit_and_suspend(self):
+        """The Shelf stock view tab carries per-row Edit / Suspend buttons
+        instead of requisition pick boxes; a row merged across shops acts on
+        every listed item."""
+        set_company_pos_setting(field="stock_mode_shelf", enabled=True)
+        admin_user = User.objects.create_user(
+            username="800999", password="admin-pass", is_active=True
+        )
+        admin = EmployeeProfile.objects.create(
+            user=admin_user,
+            employee_id="800999",
+            phone_country_code="+254",
+            phone_number="700000999",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SUPER_ADMIN,
+        )
+        other = Shop.objects.create(
+            name="SECOND SHELF SHOP",
+            location="NAIROBI",
+            email="second-shelf3@test.local",
+            phone_number="0700000959",
+            login_code="830959",
+            password_hash="x",
+            created_by=admin,
+        )
+        item_a = ShelfItem.objects.create(
+            shop=self.shop, name="SALT 1KG", unit="PACKETS",
+            quantity=Decimal("5"), created_by=self.profile,
+        )
+        item_b = ShelfItem.objects.create(
+            shop=other, name="SALT 1KG", unit="PACKETS",
+            quantity=Decimal("4"), created_by=self.profile,
+        )
+        self.client.force_login(admin_user)
+        from employees.workspace import stock_management_url
+
+        url = f"{stock_management_url(admin.role, 'view')}&tab=shelf"
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "SALT 1KG")
+        self.assertContains(page, 'data-shelf-edit')
+        self.assertContains(page, 'data-modal="shelf-edit"')
+        self.assertContains(
+            page, f'value="suspend:{item_a.pk},{item_b.pk}"'
+        )
+        self.assertNotContains(page, "data-req-pick")
+
+        # Suspending the merged row suspends the item in both shops and it
+        # drops off the list.
+        response = self.client.post(
+            url, {"shelf_action": f"suspend:{item_a.pk},{item_b.pk}"}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("tab=shelf", response["Location"])
+        item_a.refresh_from_db()
+        item_b.refresh_from_db()
+        self.assertTrue(item_a.is_suspended)
+        self.assertTrue(item_b.is_suspended)
+        page = self.client.get(url)
+        # The merged row is gone — suspended items drop off the list.
+        self.assertNotContains(page, f'value="suspend:{item_a.pk}')
+
+        # Editing posts through the same colon action and renames the row.
+        response = self.client.post(
+            url,
+            {
+                "shelf_action": f"edit:{item_a.pk},{item_b.pk}",
+                "name": "salt 500g",
+                "category": "groceries",
+                "unit": "pcs",
+                "low_stock_threshold": "3",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        item_a.refresh_from_db()
+        item_b.refresh_from_db()
+        self.assertEqual(item_a.name, "SALT 500G")
+        self.assertEqual(item_a.category, "GROCERIES")
+        self.assertEqual(item_a.unit, "PCS")
+        self.assertEqual(item_a.low_stock_threshold, Decimal("3"))
+        self.assertEqual(item_b.name, "SALT 500G")
+        # Suspended items are still edited — and quantities never move.
+        self.assertEqual(item_a.quantity, Decimal("5"))
+        self.assertEqual(item_b.quantity, Decimal("4"))
+
     def test_portal_changes_require_permitted_staff_id(self):
         set_company_pos_setting(field="enable_shelf_mode", enabled=True)
         client = self._login()

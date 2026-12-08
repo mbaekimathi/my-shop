@@ -194,6 +194,13 @@ def parse_supplier_payment_details(
     """
     name = str(post_data.get("supplier_name") or "").strip().upper()
     phone = str(post_data.get("supplier_phone") or "").strip()
+    if not phone:
+        # Split dial + national fields (stock-management float panel posts
+        # supplier_phone_country_code + supplier_phone_number).
+        dial = str(post_data.get("supplier_phone_country_code") or "").strip()
+        national = str(post_data.get("supplier_phone_number") or "").strip()
+        if dial or national:
+            phone = f"{dial}{national}"
     payment = str(post_data.get("payment_status") or "").strip().lower()
     if getattr(stock_req, f"{field_prefix}require_supplier_on_in", False):
         if not name:

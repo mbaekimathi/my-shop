@@ -1320,6 +1320,7 @@ class ShelfStockMovement(models.Model):
 
 
 class ShelfRequisitionStatus(models.TextChoices):
+    PENDING = "pending", "Pending approval"
     SUBMITTED = "submitted", "Submitted"
     ISSUED = "issued", "Issued"
     CANCELLED = "cancelled", "Cancelled"
@@ -1367,6 +1368,15 @@ class ShelfRequisition(models.Model):
         related_name="shelf_requisitions_actioned",
     )
     actioned_at = models.DateTimeField(null=True, blank=True)
+    approved_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="shelf_requisitions_approved",
+    )
+    approved_by_label = models.CharField(max_length=200, blank=True, default="")
+    approved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 

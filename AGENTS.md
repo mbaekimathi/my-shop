@@ -109,8 +109,17 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
 - The **stock-management shelf report** (`?mode=report&tab=shelf`,
   `_stock_shelf_report` → `items/stock_shelf_report.html`) is a different,
   lighter report built by `_build_shelf_report` — per shelf item it shows
-  On shelf / Registered / In / Out for the period across the in-scope
-  shelf shops, listing only shelf items that moved in the period. It
+  Start / In / Traded in / T-in / Out / Traded out / T-out / Close for
+  the period across the in-scope shelf shops (the same reason-based
+  split as `build_shelf_stock_report`: registers count as "in", OUT
+  legs that are neither trade nor transfer are "Out"/stocked out, and
+  start/close come from each item's `balance_after` trail), listing only
+  shelf items that moved in the period, with a per-column Total footer.
+  The trade/transfer columns are gated by company POS settings —
+  `enable_trade_in`, `enable_trade_out`, and
+  `enable_sidebar_stock_transfers` — and drop from the headers, rows,
+  totals and the print/PDF document when off (`show_trade_in`/
+  `show_trade_out`/`show_transfers` keys on the report dict). It
   reuses the shared print popup
   (`employees/partials/receipts_print_modal.html` +
   `analytics-receipts-print.js`): `?paper=a4|80|58` renders
@@ -282,6 +291,34 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
     (`low_stock_threshold > 0` is the alert toggle) — feeds both the view
     Shelf stock tab and `items/partials/stock_shelf_panel.html` (in/out
     editable panel), which both render a trailing Health column.
+    Suspended items are excluded (`is_suspended=False`).
+  - The view Shelf stock tab ends each row with a **Manage** column
+    (`can_shelf_stock` gated): an edit button that opens the page's
+    `data-modal="shelf-edit"` dialog (wired in `stock-shelf.js`, posts
+    `shelf_action=edit:<ids>`) and a suspend submit
+    (`shelf_action=suspend:<ids>`). Rows merge same-named items across
+    shops, so `<ids>` is the row's comma-joined `item_ids` and
+    `_stock_shelf_post` applies the edit/suspend to every listed item
+    (each resolving its own shop). The Requisition button still opens the
+    requisition editor — items are picked there, not ticked on this list.
+- **Shelf requisitions** (`?mode=requisitions&tab=shelf` →
+  `items/partials/shelf_requisitions_list.html`): rows only link to the
+  printable doc (`?mode=requisition-doc&tab=shelf&req=<pk>` →
+  `items/shelf_requisition_print.html`, rendered by both the
+  stock-management dispatch in `items/views.py` and the company
+  `store_shelf_stock` view) — the doc toolbar owns share (WhatsApp/PDF/
+  print via `requisition-share.js`), Back, and the action forms
+  (`req_action=issue|cancel` on submitted docs, same
+  `apply_requisition_action`/`can_shelf_stock` gate on both views).
+  **Approve** (`req_action=approve` on `pending` docs) runs
+  `approve_requisition` (`items/shelf_requisition.py`): a viewer who isn't
+  the raiser gets a one-click confirm and is stamped `approved_by`; the
+  raiser gets a popover asking for the approver's 6-digit staff ID
+  (`req_approver_code` → `resolve_requisition_approver`, same
+  not-the-raiser rule as the register modal), then
+  `submit_requisition` flips pending → submitted. The doc template also
+  renders queued Django `messages` (`.doc-messages`) so action feedback
+  isn't lost on the redirect.
 - **Low stock popup** (`low_stock_popup` context →
   `items/partials/stock_low_stock_modal.html` + `stock-low-stock-alert.js`):
   the same alerts also pop up as a `.workspace-modal` (`data-modal=

@@ -1,74 +1,30 @@
 {% load static %}
-{# Shelf requisition editor — rendered inside a POST form on the shelf stock
-   pages. Checked shelf items arrive as prefilled lines; the add strip fills
-   more shelf items or free-text lines. JS: shelf-requisition.js. #}
 <section class="store-stock-panel store-stock-panel--list req-panel" data-req-root data-req-options='{{ req_options_json }}'>
-  <div class="store-stock-panel-head">
-    <div>
-      <h3 id="req-lines-title">Requisition items</h3>
-      <p>Sends a requisition for {{ req_shop_label }} to the store managers and accounts. Stock does not move — the sheet is the record.</p>
+  <div class="req-compose">
+    <div class="item-combo-picker req-picker">
+      <label class="req-search">
+        <i data-lucide="search" aria-hidden="true"></i>
+        <input
+          type="text"
+          class="req-add-input"
+          placeholder="Search items to add — or type a new name…"
+          autocomplete="off"
+          data-req-add-input
+          aria-label="Add an item to the requisition"
+          aria-expanded="false"
+        >
+      </label>
+      <div class="item-combo-results req-results" data-req-results hidden></div>
     </div>
-    <div class="store-stock-actor">
-      <span class="store-stock-actor-label">Requested by</span>
-      <strong>{{ req_actor }}</strong>
-    </div>
-  </div>
-
-  <div class="req-docbar">
-    <label class="req-note">
-      <i data-lucide="notebook-pen" aria-hidden="true"></i>
-      <span class="req-note-label">Note</span>
-      <input
-        type="text"
-        name="req_note"
-        maxlength="255"
-        value="{{ req_note }}"
-        placeholder="What this requisition is for — optional"
-        autocomplete="off"
-      >
-    </label>
-  </div>
-
-  <div class="req-add" data-req-add-bar>
-    <label class="store-stock-input-wrap req-add-field">
-      <i data-lucide="search" aria-hidden="true"></i>
-      <input
-        type="text"
-        class="req-add-input"
-        placeholder="Search shelf items or type a new item name…"
-        autocomplete="off"
-        list="req-shelf-options"
-        data-req-add-input
-        aria-label="Add an item to the requisition"
-      >
-    </label>
-    <datalist id="req-shelf-options">
-      {% for opt in req_options %}
-      <option
-        value="{{ opt.name }}{% if req_show_shop %} · {{ opt.shop_name }}{% endif %}"
-        data-req-id="{{ opt.id }}"
-      >{% if opt.unit %}{{ opt.unit }} · {% endif %}{{ opt.on_hand_display }} on shelf</option>
-      {% endfor %}
-    </datalist>
-    <button type="button" class="store-stock-btn store-stock-btn--primary" data-req-add>
-      <i data-lucide="plus" aria-hidden="true"></i> Add item
-    </button>
-    <button type="button" class="store-stock-btn store-stock-btn--ghost" data-req-add-custom>
-      <i data-lucide="pen-line" aria-hidden="true"></i> Custom line
-    </button>
   </div>
 
   <div class="store-stock-table-wrap">
-    <table class="store-stock-table req-table">
+    <table class="store-stock-table req-table" data-req-table{% if not req_lines %} hidden{% endif %}>
       <thead>
         <tr>
           <th scope="col">Item</th>
-          {% if req_show_shop %}<th scope="col">Shop</th>{% endif %}
-          <th scope="col" class="store-stock-col-qty">On shelf</th>
-          <th scope="col" class="req-col-unit">Unit</th>
-          <th scope="col" class="store-stock-col-input">Req qty</th>
-          <th scope="col" class="store-stock-col-input">Unit price</th>
-          <th scope="col" class="store-stock-col-qty">Total</th>
+          <th scope="col" class="req-col-input">Qty × price</th>
+          <th scope="col" class="req-col-num">Total</th>
           <th scope="col" class="req-col-remove"><span class="visually-hidden">Remove</span></th>
         </tr>
       </thead>
@@ -81,7 +37,7 @@
                 {% if line.image_url %}<img class="item-thumb" src="{{ line.image_url }}" alt="" width="32" height="32" loading="lazy">{% endif %}
                 <span class="req-item-name" data-req-name-label>{{ line.name }}</span>
               </span>
-              {% if line.category %}<span class="req-item-sub" data-req-sub>{{ line.category }}</span>{% else %}<span class="req-item-sub" data-req-sub hidden></span>{% endif %}
+              <span class="req-item-sub" data-req-sub>{% if line.category %}{{ line.category }} · {% endif %}On shelf {{ line.on_hand_display }}{% if req_show_shop and line.shop_name %} · {{ line.shop_name }}{% endif %}</span>
               <input
                 class="req-name-edit"
                 type="text"
@@ -91,86 +47,86 @@
                 data-req-name-edit
                 hidden
               >
+              <span class="req-tag" data-req-tag hidden>Custom</span>
             </div>
             <input type="hidden" name="line_item_id" value="{{ line.item_id }}">
             <input type="hidden" name="line_name" value="{{ line.name }}" data-req-name>
           </td>
-          {% if req_show_shop %}<td data-label="Shop"><span class="req-shop" data-req-shop>{{ line.shop_name }}</span></td>{% endif %}
-          <td class="store-stock-col-qty" data-label="On shelf">
-            <span class="store-stock-balance-pill" data-req-onhand>{{ line.on_hand_display }}</span>
+          <td class="req-col-input" data-label="Qty × price">
+            <div class="req-qty-unit">
+              <input
+                class="store-stock-qty-input"
+                type="number"
+                name="line_qty"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                placeholder="0"
+                required
+                aria-label="Quantity for {{ line.name }}"
+                data-req-qty
+              >
+              <span class="req-unit-chip" data-req-unit-chip{% if not line.unit %} hidden{% endif %}>{{ line.unit }}</span>
+              <input
+                class="store-stock-qty-input req-unit-input"
+                type="text"
+                name="line_unit"
+                value="{{ line.unit }}"
+                maxlength="40"
+                list="req-unit-list"
+                placeholder="Unit"
+                aria-label="Unit for {{ line.name }}"
+                hidden
+              >
+              <span class="req-qty-sep" aria-hidden="true">×</span>
+              <input
+                class="store-stock-qty-input"
+                type="number"
+                name="line_price"
+                min="0"
+                step="any"
+                inputmode="decimal"
+                placeholder="{{ line.last_buying_price_display|default:'0.00' }}"
+                required
+                aria-label="Unit price for {{ line.name }}"
+                data-req-price
+              >
+            </div>
           </td>
-          <td data-label="Unit">
-            <input
-              class="store-stock-qty-input req-unit-input"
-              type="text"
-              name="line_unit"
-              value="{{ line.unit }}"
-              maxlength="40"
-              list="req-unit-list"
-              placeholder="PCS"
-              aria-label="Unit for {{ line.name }}"
-            >
-          </td>
-          <td class="store-stock-col-input" data-label="Req qty">
-            <input
-              class="store-stock-qty-input"
-              type="number"
-              name="line_qty"
-              min="0"
-              step="any"
-              inputmode="decimal"
-              placeholder="0"
-              required
-              aria-label="Quantity for {{ line.name }}"
-              data-req-qty
-            >
-          </td>
-          <td class="store-stock-col-input" data-label="Unit price">
-            <input
-              class="store-stock-qty-input"
-              type="number"
-              name="line_price"
-              min="0"
-              step="any"
-              inputmode="decimal"
-              placeholder="0.00"
-              required
-              aria-label="Unit price for {{ line.name }}"
-              data-req-price
-            >
-          </td>
-          <td class="store-stock-col-qty" data-label="Total">
+          <td class="req-col-num" data-label="Total">
             <span class="req-line-total" data-req-total>—</span>
           </td>
           <td class="req-col-remove" data-label="">
             <button type="button" class="req-remove" data-req-remove aria-label="Remove {{ line.name }}">
-              <i data-lucide="x" aria-hidden="true"></i>
+              <i data-lucide="x" aria-hidden="true"></i><span class="req-remove-label">Remove</span>
             </button>
           </td>
         </tr>
         {% endfor %}
       </tbody>
-      <tfoot>
-        <tr>
-          <td data-label="Item"{% if req_show_shop %} colspan="2"{% endif %}><strong>Total</strong></td>
-          <td class="store-stock-col-qty" data-label="On shelf"></td>
-          <td data-label="Unit"></td>
-          <td class="store-stock-col-input" data-label="Req qty"></td>
-          <td class="store-stock-col-input" data-label="Unit price"></td>
-          <td class="store-stock-col-qty" data-label="Total"><strong class="req-grand" data-req-grand>0.00</strong></td>
-          <td class="req-col-remove"></td>
-        </tr>
-      </tfoot>
     </table>
   </div>
   <div class="store-stock-empty req-empty" data-req-empty{% if req_lines %} hidden{% endif %}>
-    <i data-lucide="clipboard-pen" aria-hidden="true"></i>
-    <p><strong>No items yet.</strong> Tick items on the Shelf stock list, search above, or add a custom line.</p>
+    <span class="req-empty-icon" aria-hidden="true"><i data-lucide="clipboard-pen"></i></span>
+    <p class="req-empty-title"><strong>No items yet.</strong> Search above and pick an item — or type a new name for a custom line.</p>
   </div>
 
   <datalist id="req-unit-list">
     {% for unit in shelf_unit_choices %}<option value="{{ unit }}">{% endfor %}
   </datalist>
+
+  <label class="req-note">
+    <i data-lucide="notebook-pen" aria-hidden="true"></i>
+    <span class="req-note-label">Note</span>
+    <input
+      type="text"
+      name="req_note"
+      maxlength="255"
+      value="{{ req_note }}"
+      placeholder="What this requisition is for — optional"
+      autocomplete="off"
+    >
+  </label>
 
   <template data-req-template>
     <tr class="store-stock-row req-row" data-req-line>
@@ -189,60 +145,58 @@
             data-req-name-edit
             hidden
           >
+          <span class="req-tag" data-req-tag hidden>Custom</span>
         </div>
         <input type="hidden" name="line_item_id" value="" data-req-id-field>
         <input type="hidden" name="line_name" value="" data-req-name>
       </td>
-      {% if req_show_shop %}<td data-label="Shop"><span class="req-shop" data-req-shop>—</span></td>{% endif %}
-      <td class="store-stock-col-qty" data-label="On shelf">
-        <span class="store-stock-balance-pill" data-req-onhand>—</span>
+      <td class="req-col-input" data-label="Qty × price">
+        <div class="req-qty-unit">
+          <input
+            class="store-stock-qty-input"
+            type="number"
+            name="line_qty"
+            min="0"
+            step="any"
+            inputmode="decimal"
+            placeholder="0"
+            required
+            aria-label="Quantity"
+            data-req-qty
+          >
+          <span class="req-unit-chip" data-req-unit-chip hidden></span>
+          <input
+            class="store-stock-qty-input req-unit-input"
+            type="text"
+            name="line_unit"
+            value=""
+            maxlength="40"
+            list="req-unit-list"
+            placeholder="Unit"
+            aria-label="Unit"
+            hidden
+          >
+          <span class="req-qty-sep" aria-hidden="true">×</span>
+          <input
+            class="store-stock-qty-input"
+            type="number"
+            name="line_price"
+            min="0"
+            step="any"
+            inputmode="decimal"
+            placeholder="0.00"
+            required
+            aria-label="Unit price"
+            data-req-price
+          >
+        </div>
       </td>
-      <td data-label="Unit">
-        <input
-          class="store-stock-qty-input req-unit-input"
-          type="text"
-          name="line_unit"
-          value=""
-          maxlength="40"
-          list="req-unit-list"
-          placeholder="PCS"
-          aria-label="Unit"
-        >
-      </td>
-      <td class="store-stock-col-input" data-label="Req qty">
-        <input
-          class="store-stock-qty-input"
-          type="number"
-          name="line_qty"
-          min="0"
-          step="any"
-          inputmode="decimal"
-          placeholder="0"
-          required
-          aria-label="Quantity"
-          data-req-qty
-        >
-      </td>
-      <td class="store-stock-col-input" data-label="Unit price">
-        <input
-          class="store-stock-qty-input"
-          type="number"
-          name="line_price"
-          min="0"
-          step="any"
-          inputmode="decimal"
-          placeholder="0.00"
-          required
-          aria-label="Unit price"
-          data-req-price
-        >
-      </td>
-      <td class="store-stock-col-qty" data-label="Total">
+      <td class="req-col-num" data-label="Total">
         <span class="req-line-total" data-req-total>—</span>
       </td>
       <td class="req-col-remove" data-label="">
         <button type="button" class="req-remove" data-req-remove aria-label="Remove line">
-          <i data-lucide="x" aria-hidden="true"></i>
+          <i data-lucide="x" aria-hidden="true"></i><span class="req-remove-label">Remove</span>
         </button>
       </td>
     </tr>
@@ -250,11 +204,106 @@
 </section>
 
 <div class="store-stock-footer req-footer">
-  <p class="store-stock-footer-summary"><span data-req-count>{{ req_lines|length }} item{{ req_lines|length|pluralize }}</span> · <span class="req-grand-label" data-req-grand-label>Total 0.00</span></p>
-  <div class="store-stock-actions">
-    {% if req_back_url %}<a class="store-stock-btn store-stock-btn--ghost" href="{{ req_back_url }}">Back</a>{% endif %}
-    <button type="submit" class="store-stock-btn store-stock-btn--primary" data-req-submit>
+  <p class="req-footer-summary">
+    <strong data-req-count>{{ req_lines|length }} item{{ req_lines|length|pluralize }}</strong>
+    <span class="req-footer-sep" aria-hidden="true">·</span>
+    <span class="req-footer-total">Total <strong data-req-grand>KSh 0</strong></span>
+  </p>
+  <div class="store-stock-actions req-footer-actions">
+    {% if req_back_url %}
+    <a class="store-stock-btn store-stock-btn--ghost" href="{{ req_back_url }}">
+      <i data-lucide="arrow-left" aria-hidden="true"></i> Back
+    </a>
+    {% endif %}
+    <button type="submit" class="store-stock-btn store-stock-btn--primary req-submit" data-req-submit disabled>
       <i data-lucide="send" aria-hidden="true"></i> Submit requisition
     </button>
+  </div>
+</div>
+
+<div class="req-approve-pop" data-req-approve-pop hidden>
+  <div class="req-approve-pop-backdrop" data-req-approve-close></div>
+  <div
+    class="req-approve-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="req-approve-title"
+  >
+    <span class="req-approve-icon" aria-hidden="true"><i data-lucide="badge-check"></i></span>
+    <h4 id="req-approve-title">Approve requisition</h4>
+    <p class="req-approve-lead">Enter the approver's staff ID — any active employee except yours.</p>
+    <label class="req-approve-field">
+      <span>Approver staff ID</span>
+      <input
+        type="text"
+        inputmode="numeric"
+        maxlength="6"
+        autocomplete="off"
+        placeholder="6-digit ID"
+        data-req-approver-input
+      >
+    </label>
+    <p class="req-approve-status" data-req-approve-status hidden></p>
+    <div class="req-approve-actions">
+      <button type="button" class="store-stock-btn store-stock-btn--ghost" data-req-approve-close>
+        Cancel
+      </button>
+      <button type="button" class="store-stock-btn store-stock-btn--primary" data-req-approve-btn>
+        <i data-lucide="check" aria-hidden="true"></i> Approve &amp; submit
+      </button>
+    </div>
+  </div>
+  <input type="hidden" name="req_approver_code" value="" data-req-approver-code>
+</div>
+
+<div class="req-approve-pop" data-req-register-pop hidden>
+  <div class="req-approve-pop-backdrop" data-req-register-close></div>
+  <div
+    class="req-approve-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="req-register-title"
+  >
+    <span class="req-approve-icon" aria-hidden="true"><i data-lucide="package-plus"></i></span>
+    <h4 id="req-register-title">Register shelf item</h4>
+    <p class="req-approve-lead">Save this item to the shelf list, then it goes straight onto the requisition.</p>
+    <label class="req-approve-field">
+      <span>Item name</span>
+      <input
+        type="text"
+        maxlength="200"
+        autocomplete="off"
+        placeholder="Item name"
+        data-req-reg-name
+      >
+    </label>
+    <label class="req-approve-field">
+      <span>Unit</span>
+      <input
+        type="text"
+        maxlength="40"
+        autocomplete="off"
+        list="req-unit-list"
+        placeholder="PCS"
+        data-req-reg-unit
+      >
+    </label>
+    <label class="req-approve-field"{% if req_scope_shops|length <= 1 %} hidden{% endif %}>
+      <span>Shop</span>
+      <select data-req-reg-shop>
+        {% for shop in req_scope_shops %}
+        <option value="{{ shop.pk }}"{% if req_selected_shop and shop.pk == req_selected_shop.pk %} selected{% endif %}>{{ shop.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <p class="req-approve-status" data-req-reg-status hidden></p>
+    <div class="req-approve-actions">
+      <button type="button" class="store-stock-btn store-stock-btn--ghost" data-req-register-close>
+        Cancel
+      </button>
+      <button type="button" class="store-stock-btn store-stock-btn--primary" data-req-register-btn>
+        <i data-lucide="package-plus" aria-hidden="true"></i> Register &amp; add
+      </button>
+    </div>
   </div>
 </div>

@@ -1685,6 +1685,74 @@ def _stock_shelf_post(
         if not lines:
             messages.error(request, "Enter a quantity on at least one item.")
             return _next(shelf_shop)
+        details = {}
+        # The floating card posts shelf_-prefixed detail fields; the both-mode
+        # in-panel bulk button doesn't render them, so only enforce when they
+        # post. Item-tab rows use the bare names, so the prefix keeps the two
+        # flows apart.
+        if action == "in_bulk" and (
+            "shelf_supplier_name" in request.POST
+            or "shelf_supplier_phone_number" in request.POST
+        ):
+            from shops.services import get_company_stock_settings
+
+            from .store_stock_services import parse_supplier_payment_details
+
+            try:
+                details = parse_supplier_payment_details(
+                    {
+                        "supplier_name": request.POST.get(
+                            "shelf_supplier_name"
+                        ),
+                        "supplier_phone_country_code": request.POST.get(
+                            "shelf_supplier_phone_country_code"
+                        ),
+                        "supplier_phone_number": request.POST.get(
+                            "shelf_supplier_phone_number"
+                        ),
+                        "payment_status": request.POST.get(
+                            "shelf_payment_status"
+                        ),
+                    },
+                    stock_req=get_company_stock_settings(),
+                    field_prefix="shelf_",
+                )
+            except ValidationError as exc:
+                for message in exc.messages:
+                    messages.error(request, message)
+                return _next(shelf_shop)
+        elif action == "out_bulk" and "shelf_reason" in request.POST:
+            from shops.services import get_company_stock_settings
+
+            from .store_stock_services import parse_stock_out_details
+
+            try:
+                details = parse_stock_out_details(
+                    {
+                        "reason": request.POST.get("shelf_reason"),
+                        "note": request.POST.get("shelf_note"),
+                        "refund": request.POST.get("shelf_refund"),
+                        "refund_amount": request.POST.get(
+                            "shelf_refund_amount"
+                        ),
+                    },
+                    stock_req=get_company_stock_settings(),
+                    field_prefix="shelf_",
+                )
+            except ValidationError as exc:
+                for message in exc.messages:
+                    messages.error(request, message)
+                return _next(shelf_shop)
+            # The parsed note carries the custom reason — merge it into any
+            # line notes instead of passing it as a movement kwarg.
+            out_note = details.pop("note", "")
+            if out_note:
+                for line in lines:
+                    line["note"] = " · ".join(
+                        part
+                        for part in (out_note, line.get("note"))
+                        if part
+                    )
         move_mode = (
             ShelfStockMovementType.IN
             if action == "in_bulk"
@@ -1696,6 +1764,7 @@ def _stock_shelf_post(
             mode=move_mode,
             lines=lines,
             allowed_shop_ids=shelf_scope_ids,
+            details=details,
         )
         for error in result["errors"]:
             messages.error(request, error)
@@ -1888,6 +1957,83 @@ def _stock_shelf_post(
             print_ids=movement_ids,
             print_to=to_shop.name if to_shop is not None else "",
         )
+
+    if action in ("edit", "suspend"):
+        # Manage buttons on the Shelf stock view — a row can merge the same
+        # item across shops (suspend:12,15), so each id's own shop applies.
+        from .models import ShelfItem
+        from .shelf_stock_services import (
+            set_shelf_item_suspended,
+            update_shelf_item,
+        )
+
+        ids = [
+            part.strip() for part in row_id.split(",") if part.strip().isdigit()
+        ]
+        targets = list(
+            ShelfItem.objects.filter(
+                pk__in=ids, shop_id__in=shelf_scope_ids, is_archived=False
+            ).select_related("shop")
+        )
+        if not targets:
+            messages.error(request, "Pick a shelf item first.")
+            return _next()
+        if action == "suspend":
+            done = 0
+            for item in targets:
+                try:
+                    set_shelf_item_suspended(
+                        shop=item.shop, shelf_item_id=item.pk, suspended=True
+                    )
+                except ValidationError as exc:
+                    for message in getattr(exc, "messages", [str(exc)]):
+                        messages.error(request, f"{item.shop.name}: {message}")
+                else:
+                    done += 1
+            if done:
+                messages.success(
+                    request,
+                    f"“{targets[0].name}” suspended — find it under "
+                    f"Suspended items."
+                    + (f" ({done} shops)" if done > 1 else ""),
+                )
+            return _next()
+        portion_given = any(
+            key in request.POST
+            for key in ("portion_item_id", "portion_qty", "portion_links")
+        )
+        edit_kwargs = {
+            "name": request.POST.get("name"),
+            "category": request.POST.get("category"),
+            "unit": request.POST.get("unit"),
+            "low_stock_threshold": request.POST.get("low_stock_threshold"),
+            "image": request.FILES.get("image"),
+            "clear_image": (request.POST.get("clear_image") or "").strip()
+            in ("1", "on"),
+        }
+        if portion_given:
+            edit_kwargs["portion_item_ids"] = request.POST.getlist(
+                "portion_item_id"
+            )
+            edit_kwargs["portion_qtys"] = request.POST.getlist("portion_qty")
+        done = 0
+        name = targets[0].name
+        for item in targets:
+            try:
+                name = update_shelf_item(
+                    shop=item.shop, shelf_item_id=item.pk, **edit_kwargs
+                ).name
+            except ValidationError as exc:
+                for message in getattr(exc, "messages", [str(exc)]):
+                    messages.error(request, f"{item.shop.name}: {message}")
+            else:
+                done += 1
+        if done:
+            messages.success(
+                request,
+                f"“{name}” updated." + (f" ({done} shops)" if done > 1 else ""),
+            )
+        return _next()
 
     if shelf_shop is None:
         shelf_shop = _resolve_post_shop()
@@ -7044,11 +7190,29 @@ def _stock_report_download(**kwargs):
 
 
 def _build_shelf_report(shops, *, day_start, day_end, type_filter=""):
-    """Shelf-stock report data for the in-scope shops over a period."""
+    """Shelf-stock report data for the in-scope shops over a period.
+
+    Rows split the period's movements by kind — start / in / traded in /
+    transferred in / stocked out / traded out / transferred out / close.
+    Start and close come from each item's ``balance_after`` trail (last
+    balance before the period start, last before the period end). Trades
+    and transfers share the plain in/out movement types, so the reason —
+    with the auto "Sent to"/"Received from" note fallback for pre-stamp
+    rows — splits them, mirroring ``build_shelf_stock_report``. Only
+    items that moved inside the period are listed.
+    """
     from decimal import Decimal
 
-    from .models import ShelfItem, ShelfStockMovement
+    from shops.services import get_company_pos_settings
 
+    from .models import (
+        ShelfItem,
+        ShelfStockMovement,
+        ShelfStockMovementType,
+        StockOutReason,
+    )
+
+    pos = get_company_pos_settings()
     shops = [shop for shop in shops if shop is not None]
     mvs = list(
         ShelfStockMovement.objects.filter(
@@ -7060,31 +7224,97 @@ def _build_shelf_report(shops, *, day_start, day_end, type_filter=""):
         .order_by("-created_at", "-id")
     )
 
-    sums = {}
-    for mv in mvs:
-        bucket = sums.setdefault(mv.shelf_item_id, {})
-        bucket[mv.movement_type] = bucket.get(mv.movement_type, Decimal("0")) + (
-            mv.quantity
+    bucket_keys = (
+        "in",
+        "trade_in",
+        "transfer_in",
+        "stocked_out",
+        "trade_out",
+        "transfer_out",
+    )
+    bounds = {}  # shelf_item_id -> [balance before day_start, before day_end]
+    buckets = {}  # shelf_item_id -> per-kind period sums
+    for mv in (
+        ShelfStockMovement.objects.filter(
+            shelf_item__shop__in=shops,
+            created_at__lt=day_end,
         )
+        .order_by("shelf_item_id", "created_at", "id")
+        .only(
+            "shelf_item_id",
+            "movement_type",
+            "reason",
+            "note",
+            "quantity",
+            "balance_after",
+            "created_at",
+        )
+        .iterator()
+    ):
+        slot = bounds.setdefault(mv.shelf_item_id, [None, None])
+        slot[1] = mv.balance_after
+        if mv.created_at < day_start:
+            slot[0] = mv.balance_after
+            continue
+        bucket = buckets.setdefault(
+            mv.shelf_item_id, {key: Decimal("0") for key in bucket_keys}
+        )
+        reason = (mv.reason or "").strip().lower()
+        note = (mv.note or "").strip().lower()
+        if mv.movement_type == ShelfStockMovementType.OUT:
+            if reason == StockOutReason.TRADE_OUT:
+                bucket["trade_out"] += mv.quantity
+            elif (
+                reason == StockOutReason.TRANSFER
+                or note.startswith("sent to ")
+            ):
+                bucket["transfer_out"] += mv.quantity
+            else:
+                bucket["stocked_out"] += mv.quantity
+        elif mv.movement_type == ShelfStockMovementType.IN:
+            if reason == StockOutReason.TRADE_IN:
+                bucket["trade_in"] += mv.quantity
+            elif (
+                reason == StockOutReason.TRANSFER
+                or note.startswith("received from ")
+            ):
+                bucket["transfer_in"] += mv.quantity
+            else:
+                bucket["in"] += mv.quantity
+        else:
+            bucket["in"] += mv.quantity  # registers count as stock in
 
     rows = []
+    totals = {key: Decimal("0") for key in ("start", "close") + bucket_keys}
     units_on_hand = Decimal("0")
     for item in (
         ShelfItem.objects.filter(shop__in=shops)
         .select_related("shop")
         .order_by("shop__name", "name")
     ):
-        agg = sums.get(item.pk) or {}
-        if not any(agg.values()):
+        bucket = buckets.get(item.pk)
+        if bucket is None or not any(bucket.values()):
             continue  # untouched in the filtered period
+        slot = bounds.get(item.pk) or [None, None]
+        start = slot[0] if slot[0] is not None else Decimal("0")
+        close = slot[1] if slot[1] is not None else Decimal("0")
         rows.append(
             {
                 "item": item,
-                "register_qty": agg.get("register", Decimal("0")),
-                "in_qty": agg.get("in", Decimal("0")),
-                "out_qty": agg.get("out", Decimal("0")),
+                "start_qty": start,
+                "in_qty": bucket["in"],
+                "trade_in_qty": bucket["trade_in"],
+                "transfer_in_qty": bucket["transfer_in"],
+                "stocked_out_qty": bucket["stocked_out"],
+                "trade_out_qty": bucket["trade_out"],
+                "transfer_out_qty": bucket["transfer_out"],
+                "close_qty": close,
             }
         )
+        totals["start"] += start
+        totals["close"] += close
+        for key in bucket_keys:
+            totals[key] += bucket[key]
         if not item.is_archived:
             units_on_hand += item.quantity
 
@@ -7113,6 +7343,7 @@ def _build_shelf_report(shops, *, day_start, day_end, type_filter=""):
 
     return {
         "rows": rows,
+        "totals": totals,
         "events": events,
         "item_count": len(rows),
         "units_on_hand": units_on_hand,
@@ -7127,15 +7358,21 @@ def _build_shelf_report(shops, *, day_start, day_end, type_filter=""):
         "movement_count": len(mvs),
         "type_filter": type_filter,
         "multi_shop": len(shops) > 1,
+        "show_trade_in": bool(getattr(pos, "enable_trade_in", True)),
+        "show_trade_out": bool(getattr(pos, "enable_trade_out", True)),
+        "show_transfers": bool(
+            getattr(pos, "enable_sidebar_stock_transfers", True)
+        ),
     }
 
 
 def _shelf_report_document(*, shelf_report, shelf_shop, filter_context):
     """Shelf-report tables + ``build_stock_report_pdf`` kwargs.
 
-    Mirrors the on-screen shelf report (Shelf item / Shop / On shelf /
-    Registered / In / Out) so the same rows feed the A4 PDF download and
-    the a4/80mm/58mm print sheet.
+    Mirrors the on-screen shelf report (Shelf item / Shop / Start / In /
+    Traded in / Transferred in / Stocked out / Traded out / Transferred
+    out / Close) so the same rows feed the A4 PDF download and the
+    a4/80mm/58mm print sheet.
     """
     from django.utils import timezone as dj_timezone
 
@@ -7151,16 +7388,38 @@ def _shelf_report_document(*, shelf_report, shelf_shop, filter_context):
             logo_path = ""
 
     multi_shop = bool(shelf_report.get("multi_shop"))
+    show_trade_in = shelf_report.get("show_trade_in", True)
+    show_trade_out = shelf_report.get("show_trade_out", True)
+    show_transfers = shelf_report.get("show_transfers", True)
+
     headers = ["Shelf item"]
     if multi_shop:
         headers.append("Shop")
-    headers.extend(["On shelf", "Registered", "In", "Out"])
+    headers.extend(["Start", "In"])
+    if show_trade_in:
+        headers.append("Traded in")
+    if show_transfers:
+        headers.append("T-in")
+    headers.append("Out")
+    if show_trade_out:
+        headers.append("Traded out")
+    if show_transfers:
+        headers.append("T-out")
+    headers.append("Close")
     numeric_from = 2 if multi_shop else 1
 
+    bucket_keys = ["in"]
+    if show_trade_in:
+        bucket_keys.append("trade_in")
+    if show_transfers:
+        bucket_keys.append("transfer_in")
+    bucket_keys.append("stocked_out")
+    if show_trade_out:
+        bucket_keys.append("trade_out")
+    if show_transfers:
+        bucket_keys.append("transfer_out")
+
     rows = []
-    total_register = Decimal("0")
-    total_in = Decimal("0")
-    total_out = Decimal("0")
     for row in shelf_report.get("rows") or []:
         item = row["item"]
         label = (item.name or "").strip()
@@ -7169,35 +7428,24 @@ def _shelf_report_document(*, shelf_report, shelf_shop, filter_context):
             label = f"{label} · {unit}"
         if getattr(item, "is_archived", False):
             label = f"{label} (archived)"
-        register_qty = row.get("register_qty") or Decimal("0")
-        in_qty = row.get("in_qty") or Decimal("0")
-        out_qty = row.get("out_qty") or Decimal("0")
-        total_register += register_qty
-        total_in += in_qty
-        total_out += out_qty
         line = [label]
         if multi_shop:
             line.append(getattr(item.shop, "name", "") or "")
+        line.append(_qty_num(row.get("start_qty") or 0))
         line.extend(
-            [
-                _qty_num(item.quantity),
-                _qty_num(register_qty),
-                _qty_num(in_qty),
-                _qty_num(out_qty),
-            ]
+            _qty_num(row.get(f"{key}_qty") or 0) for key in bucket_keys
         )
+        line.append(_qty_num(row.get("close_qty") or 0))
         rows.append(line)
     if rows:
+        totals = shelf_report.get("totals") or {}
         total_line = ["Total"]
         if multi_shop:
             total_line.append("")
         total_line.extend(
-            [
-                _qty_num(shelf_report.get("units_on_hand") or 0),
-                _qty_num(total_register),
-                _qty_num(total_in),
-                _qty_num(total_out),
-            ]
+            [_qty_num(totals.get("start") or 0)]
+            + [_qty_num(totals.get(key) or 0) for key in bucket_keys]
+            + [_qty_num(totals.get("close") or 0)]
         )
         rows.append(total_line)
 
@@ -7225,7 +7473,8 @@ def _shelf_report_document(*, shelf_report, shelf_shop, filter_context):
         "item_count": shelf_report.get("item_count") or 0,
         "report_table_title": "Shelf items",
         "report_table_subtitle": (
-            "On-shelf qty and the period's register / in / out changes."
+            "Start/close balances and the period's shelf movements "
+            "per shelf item."
         ),
         "report_numeric_from": numeric_from,
         "report_headers": headers,
@@ -7302,6 +7551,7 @@ def _stock_shelf_report(
                     report_params=context.get("report_params"),
                     profile=profile,
                     shelf_tab=shelf_tab,
+                    minimal=True,
                 ),
             }
         )
@@ -7327,6 +7577,7 @@ def _stock_shelf_report(
         report_params=report_params,
         profile=profile,
         shelf_tab=shelf_tab,
+        minimal=True,
     )
     shops_by_id = {shop.pk: shop for shop in filter_shops}
     report_shops = [
@@ -8055,6 +8306,7 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
         active_mode=page_mode,
         report_params=report_params,
         profile=profile,
+        minimal=True,
     )
 
     range_labels = {
@@ -10036,6 +10288,7 @@ def stock_activity_audits(request, profile, meta, module):
         profile.role,
         active_mode="activity-audits",
         profile=profile,
+        minimal=True,
     )
     meta = {
         **meta,
@@ -10484,6 +10737,7 @@ def stock_shop_analytics(request, profile, meta, module):
         active_mode="shop-analytics",
         shop_ids=[shop_filter_id] if shop_filter_id else [],
         profile=profile,
+        minimal=True,
     )
     meta = {
         **meta,
@@ -10699,7 +10953,10 @@ def _shelf_view_matrix(shops):
     if not shops:
         return []
     items = (
-        ShelfItem.objects.filter(shop__in=shops, is_archived=False)
+        ShelfItem.objects.filter(
+            shop__in=shops, is_archived=False, is_suspended=False
+        )
+        .prefetch_related("portion_targets__item")
         .order_by("category", "name", "pk")
     )
     last_price = {}
@@ -10754,6 +11011,9 @@ def _shelf_view_matrix(shops):
                 "cells": [None] * len(shops),
                 "item_ids": [],
                 "total": Decimal("0"),
+                "threshold_display": "",
+                "portion_targets_json": "",
+                "portion_hint": "",
             }
         if item.pk not in entry["item_ids"]:
             entry["item_ids"].append(item.pk)
@@ -10764,6 +11024,25 @@ def _shelf_view_matrix(shops):
         if not entry["unit"] and item.unit:
             entry["unit"] = item.unit
         threshold = item.low_stock_threshold or Decimal("0")
+        if threshold > 0 and not entry["threshold_display"]:
+            entry["threshold_display"] = _qty_display(threshold)
+        if not entry["portion_targets_json"]:
+            targets = [
+                {
+                    "id": target.item_id,
+                    "name": target.item.name,
+                    "portions": _qty_display(target.portions),
+                    "suspended": bool(target.item.is_suspended),
+                }
+                for target in item.portion_targets.all()
+            ]
+            if targets:
+                entry["portion_targets_json"] = json.dumps(targets)
+                entry["portion_hint"] = " · ".join(
+                    f"+{target['portions']} {target['name']}"
+                    + (" (suspended)" if target["suspended"] else "")
+                    for target in targets
+                )
         price = last_price.get(item.pk)
         unit_cost = _fifo_unit_cost(movement_map.get(item.pk, []))
         entry["cells"][shop_index[item.shop_id]] = {
@@ -10860,31 +11139,44 @@ def _shelf_requisition_dispatch(
     page_sidebar,
     can_shelf_stock,
 ):
-    """Shelf requisitions: the editor (GET) / submit (POST), the submitted
-    list, and the standalone printable doc with issue / cancel actions.
+    """Shelf requisitions: the submitted list and the standalone printable
+    doc with issue / cancel actions.
 
     Scope is the shelf-mode shops the profile can see; ``selected_shop``
     narrows it to one. Stock never moves — the printed sheet is the record.
+    The multi-shop editor was removed (``mode=requisition`` redirects to the
+    list); requisitions are raised on each shop's Shelf stock page.
     """
-    import json as _json
-
     from django.contrib import messages
     from django.core.exceptions import ValidationError
+    from django.http import JsonResponse
     from django.shortcuts import redirect, render
 
     from shops.services import get_company_profile
 
-    from .models import ShelfRequisition
+    from .models import ShelfRequisition, ShelfRequisitionStatus
+    from employees.store_stock_views import _actor_label
+
     from .shelf_requisition import (
         apply_requisition_action,
+        approve_requisition,
         create_requisition,
         document_from_requisition,
         list_requisitions,
         parse_requisition_lines,
+        posted_pending_draft,
         requisition_in_scope,
+        requisition_pdf_filename,
+        requisition_pdf_response,
+        requisition_row_share_text,
+        requisition_share_text,
+        resolve_requisition_approver,
+        shelf_option_for_item,
         shelf_requisition_context,
+        submit_requisition,
+        update_requisition_draft,
+        whatsapp_share_url,
     )
-    from .shelf_stock_services import SHELF_UNIT_CHOICES
 
     scope = (
         [selected_shop]
@@ -10892,13 +11184,6 @@ def _shelf_requisition_dispatch(
         else list(shops)
     )
     req_shop = scope[0] if len(scope) == 1 else None
-    shop_label = req_shop.name if req_shop else "All shelf shops"
-
-    def _edit_url():
-        url = f"{request.path}?mode=requisition&tab=shelf"
-        if req_shop is not None:
-            url += f"&shop_id={req_shop.pk}"
-        return url
 
     def _doc_url(req):
         return (
@@ -10909,10 +11194,8 @@ def _shelf_requisition_dispatch(
     if req_shop is not None:
         list_url += f"&shop_id={req_shop.pk}"
 
-    requested_by = ""
-    if profile is not None:
-        name = profile.user.get_full_name() or profile.user.username
-        requested_by = f"{profile.employee_id} — {name}"
+    if mode == "requisition":
+        return redirect(list_url)
 
     # ── Submitted document: printable page + issue / cancel actions ──
     if mode == "requisition-doc":
@@ -10934,20 +11217,42 @@ def _shelf_requisition_dispatch(
                     "You do not have permission to action requisitions.",
                 )
                 return redirect(_doc_url(req))
+            action = (request.POST.get("req_action") or "").strip().lower()
             try:
-                messages.success(
-                    request,
-                    apply_requisition_action(
-                        req,
-                        action=request.POST.get("req_action"),
-                        actor=profile,
-                    ),
-                )
+                if action == "approve":
+                    messages.success(
+                        request,
+                        approve_requisition(
+                            req,
+                            actor=profile,
+                            code=(
+                                request.POST.get("req_approver_code") or ""
+                            ),
+                        ),
+                    )
+                else:
+                    messages.success(
+                        request,
+                        apply_requisition_action(
+                            req,
+                            action=request.POST.get("req_action"),
+                            actor=profile,
+                        ),
+                    )
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
             return redirect(_doc_url(req))
         document = document_from_requisition(req, get_company_profile())
+        if (request.GET.get("download") or "").strip():
+            return requisition_pdf_response(document, get_company_profile())
+        share_text = requisition_share_text(
+            document, request.build_absolute_uri(_doc_url(req))
+        )
+        document["share_text"] = share_text
+        document["whatsapp_url"] = whatsapp_share_url(share_text)
+        document["pdf_url"] = f"{_doc_url(req)}&download=1"
+        document["pdf_filename"] = requisition_pdf_filename(document)
         return render(
             request,
             "items/shelf_requisition_print.html",
@@ -10956,6 +11261,7 @@ def _shelf_requisition_dispatch(
                 "company_name": document["company_name"],
                 "back_url": list_url,
                 "can_action": can_shelf_stock,
+                "approve_self": req.requested_by_id != profile.pk,
                 "action_url": _doc_url(req),
             },
         )
@@ -10963,7 +11269,230 @@ def _shelf_requisition_dispatch(
     # ── Submitted list: the shared inbox ──
     if mode == "requisitions":
         if request.method == "POST":
-            return redirect(list_url)
+            # Verify the approver's staff ID — modal step before submit.
+            if (request.POST.get("req_verify") or "").strip():
+                code = (
+                    request.POST.get("login_code")
+                    or request.POST.get("req_approver_code")
+                    or request.POST.get("employee_code")
+                    or ""
+                ).strip()
+                draft = posted_pending_draft(request.POST, profile=profile)
+                try:
+                    approver = resolve_requisition_approver(
+                        code,
+                        requested_by_id=(
+                            draft.requested_by_id if draft else profile.pk
+                        ),
+                    )
+                except ValidationError as exc:
+                    return JsonResponse(
+                        {"ok": False, "error": " ".join(exc.messages)},
+                        status=400,
+                    )
+                name = (
+                    approver.user.get_full_name() or approver.user.username
+                )
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "employee_id": approver.employee_id,
+                        "name": name,
+                        "message": (
+                            f"Approved by {name} ({approver.employee_id})."
+                        ),
+                    }
+                )
+
+            # Generate link: save a pending draft, return the doc URL.
+            if (request.POST.get("req_generate") or "").strip():
+                if not can_shelf_stock:
+                    return JsonResponse(
+                        {
+                            "ok": False,
+                            "error": (
+                                "You do not have permission to raise "
+                                "requisitions."
+                            ),
+                        },
+                        status=403,
+                    )
+                try:
+                    lines = parse_requisition_lines(request.POST, scope)
+                except ValidationError as exc:
+                    return JsonResponse(
+                        {"ok": False, "error": " ".join(exc.messages)},
+                        status=400,
+                    )
+                draft = posted_pending_draft(request.POST, profile=profile)
+                note = request.POST.get("req_note") or ""
+                if draft is not None:
+                    req = update_requisition_draft(
+                        draft, lines=lines, note=note
+                    )
+                else:
+                    line_shops = sorted(
+                        {
+                            line["shop_name"]
+                            for line in lines
+                            if line["shop_name"]
+                        }
+                    )
+                    req = create_requisition(
+                        lines=lines,
+                        shop=req_shop,
+                        shop_label=(
+                            req_shop.name
+                            if req_shop
+                            else ", ".join(line_shops)
+                        )
+                        or "Shelf shops",
+                        note=note,
+                        requested_by=profile,
+                        requested_by_label=_actor_label(profile),
+                        status=ShelfRequisitionStatus.PENDING,
+                    )
+                doc_url = request.build_absolute_uri(_doc_url(req))
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "pk": req.pk,
+                        "number": req.number,
+                        "doc_url": doc_url,
+                        "pdf_url": f"{doc_url}&download=1",
+                        "pdf_filename": (
+                            f"{req.number or 'requisition'}.pdf"
+                        ),
+                        "whatsapp_url": whatsapp_share_url(
+                            requisition_row_share_text(req, doc_url)
+                        ),
+                    }
+                )
+
+            # Register a shelf item from the editor — the picker offers
+            # it when the typed name isn't on the shelf list.
+            if (request.POST.get("req_register") or "").strip():
+                if not can_shelf_stock:
+                    return JsonResponse(
+                        {
+                            "ok": False,
+                            "error": (
+                                "You do not have permission to register "
+                                "shelf items."
+                            ),
+                        },
+                        status=403,
+                    )
+                from .shelf_stock_services import register_shelf_item
+
+                shops_by_id = {str(s.pk): s for s in scope}
+                target = shops_by_id.get(
+                    (request.POST.get("req_reg_shop") or "").strip()
+                )
+                if target is None:
+                    target = req_shop
+                if target is None:
+                    return JsonResponse(
+                        {
+                            "ok": False,
+                            "error": (
+                                "Pick the shop the item belongs to."
+                            ),
+                        },
+                        status=400,
+                    )
+                try:
+                    item = register_shelf_item(
+                        shop=target,
+                        actor=profile,
+                        name=request.POST.get("req_reg_name"),
+                        unit=request.POST.get("req_reg_unit"),
+                    )
+                except ValidationError as exc:
+                    return JsonResponse(
+                        {"ok": False, "error": " ".join(exc.messages)},
+                        status=400,
+                    )
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "item": shelf_option_for_item(item),
+                        "message": (
+                            f"“{item.name}” added to the shelf list."
+                        ),
+                    }
+                )
+
+            if not (request.POST.get("req_submit") or "").strip():
+                return redirect(list_url)
+            if not can_shelf_stock:
+                messages.error(
+                    request,
+                    "You do not have permission to raise requisitions.",
+                )
+                return redirect(list_url)
+            try:
+                lines = parse_requisition_lines(request.POST, scope)
+                draft = posted_pending_draft(request.POST, profile=profile)
+                approver = resolve_requisition_approver(
+                    request.POST.get("req_approver_code") or "",
+                    requested_by_id=(
+                        draft.requested_by_id if draft else profile.pk
+                    ),
+                )
+            except ValidationError as exc:
+                for message in exc.messages:
+                    messages.error(request, message)
+                return redirect(list_url)
+            note = request.POST.get("req_note") or ""
+            if draft is not None:
+                req = submit_requisition(
+                    draft, approver=approver, lines=lines, note=note
+                )
+            else:
+                line_shops = sorted(
+                    {line["shop_name"] for line in lines if line["shop_name"]}
+                )
+                req = create_requisition(
+                    lines=lines,
+                    shop=req_shop,
+                    shop_label=(
+                        req_shop.name if req_shop else ", ".join(line_shops)
+                    )
+                    or "Shelf shops",
+                    note=note,
+                    requested_by=profile,
+                    requested_by_label=_actor_label(profile),
+                )
+                submit_requisition(req, approver=approver)
+            messages.success(
+                request,
+                f"Requisition {req.number} approved and submitted to the "
+                "store managers and accounts.",
+            )
+            return redirect(_doc_url(req))
+        req_ctx = {}
+        if can_shelf_stock:
+            # The register popup composes the requisition inline — same
+            # editor as the shop page, seeded with the scope's shelf items.
+            from .shelf_stock_services import SHELF_UNIT_CHOICES
+
+            req_ctx = shelf_requisition_context(
+                shops=scope, selected_shop=req_shop
+            )
+            req_ctx.update(
+                {
+                    "req_options_json": json.dumps(req_ctx["req_options"]),
+                    "req_actor": _actor_label(profile),
+                    "req_shop_label": (
+                        req_shop.name if req_shop else "your shelf shops"
+                    ),
+                    "req_back_url": "",
+                    "req_note": "",
+                    "shelf_unit_choices": SHELF_UNIT_CHOICES,
+                    "requisition_modal": True,
+                }
+            )
         return render(
             request,
             "items/stock_management.html",
@@ -10991,79 +11520,10 @@ def _shelf_requisition_dispatch(
                     only_shop=req_shop,
                     url_for=_doc_url,
                 ),
-                "requisition_url": _edit_url(),
+                "can_shelf_stock": can_shelf_stock,
+                **req_ctx,
             },
         )
-
-    # ── Editor: POST submits the requisition ──
-    if request.method == "POST":
-        try:
-            lines = parse_requisition_lines(request.POST, scope)
-        except ValidationError as exc:
-            for message in exc.messages:
-                messages.error(request, message)
-            return redirect(_edit_url())
-        req = create_requisition(
-            lines=lines,
-            shop=req_shop,
-            shop_label=shop_label,
-            note=request.POST.get("req_note") or "",
-            requested_by=profile,
-            requested_by_label=requested_by,
-        )
-        messages.success(
-            request,
-            f"Requisition {req.number} submitted to the store "
-            "managers and accounts.",
-        )
-        return redirect(_doc_url(req))
-
-    ctx = shelf_requisition_context(
-        shops=scope,
-        selected_shop=None,
-        raw_items=request.GET.get("items"),
-    )
-    return render(
-        request,
-        "items/stock_management.html",
-        {
-            "profile": profile,
-            "meta": {
-                "title": "Shelf requisition",
-                "headline": "Shelf requisition",
-                "summary": (
-                    "Pick the shelf items to request, set quantities and "
-                    "prices, then generate a printable requisition."
-                ),
-                "icon": "clipboard-pen",
-            },
-            "module": module,
-            "page_sidebar": page_sidebar,
-            "stock_mode": "requisition",
-            "stock_tab": "shelf",
-            "shelf_action_tabs": _shelf_stock_action_tabs(
-                request,
-                profile,
-                mode="requisition",
-                selected_shop=(
-                    selected_shop if selected_shop in shops else None
-                ),
-            ),
-            "shops": shops,
-            "all_shops": shops,
-            "selected_shop": (
-                selected_shop if selected_shop in shops else None
-            ),
-            "shelf_unit_choices": SHELF_UNIT_CHOICES,
-            "req_lines": ctx["req_lines"],
-            "req_options": ctx["req_options"],
-            "req_options_json": _json.dumps(ctx["req_options"]),
-            "req_show_shop": len(scope) > 1,
-            "req_actor": requested_by,
-            "req_shop_label": shop_label,
-            "req_back_url": f"{request.path}?mode=view&tab=shelf",
-        },
-    )
 
 
 def _shelf_stock_action_tabs(

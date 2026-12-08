@@ -13,6 +13,105 @@
   // the popup scroll with the page.
   if (modal) document.body.appendChild(modal);
 
+  /* --- Edit shelf item popup (stock-management Shelf stock view). The row
+   * may merge the same item across shops, so the button carries every id —
+   * the post applies to each. The store-manager shelf page wires its own
+   * single-id buttons inline — only bind the multi-id variant here. */
+  const editModal = document.querySelector("[data-modal='shelf-edit']");
+  const editForm =
+    editModal && editModal.querySelector("[data-shelf-edit-form]");
+  const editButtons = document.querySelectorAll(
+    "[data-shelf-edit][data-item-ids]"
+  );
+  if (editModal && editForm && editButtons.length) {
+    document.body.appendChild(editModal);
+    const closeEdit = () => {
+      editModal.hidden = true;
+      editModal.setAttribute("aria-hidden", "true");
+      const anyOpen = document.querySelector(
+        ".workspace-modal:not([hidden])"
+      );
+      document.body.classList.toggle(
+        "workspace-modal-open",
+        Boolean(anyOpen)
+      );
+    };
+    editButtons.forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        editForm.reset();
+        const ids = btn.getAttribute("data-item-ids") || "";
+        const actionField = editForm.querySelector(
+          "[data-shelf-edit-action]"
+        );
+        if (actionField) actionField.value = `edit:${ids}`;
+        const shopsNote = editForm.querySelector("[data-shelf-edit-shops]");
+        if (shopsNote) shopsNote.hidden = !ids.includes(",");
+        editForm.querySelector("[data-shelf-edit-name]").value =
+          btn.getAttribute("data-name") || "";
+        editForm.querySelector("[data-shelf-edit-category]").value =
+          btn.getAttribute("data-category") || "";
+        const unitSel = editForm.querySelector("[data-shelf-edit-unit]");
+        const unit = btn.getAttribute("data-unit") || "";
+        if (
+          unit &&
+          ![...unitSel.options].some((opt) => opt.value === unit)
+        ) {
+          const extra = document.createElement("option");
+          extra.value = unit;
+          extra.textContent = unit;
+          unitSel.appendChild(extra);
+        }
+        unitSel.value = unit;
+        editForm.querySelector("[data-shelf-edit-threshold]").value =
+          btn.getAttribute("data-threshold") || "";
+        if (window.shelfPortionPicker) {
+          let portionTargets = [];
+          try {
+            portionTargets = JSON.parse(
+              btn.getAttribute("data-portion-targets") || "[]"
+            );
+          } catch (_err) {
+            portionTargets = [];
+          }
+          window.shelfPortionPicker.fill(editForm, portionTargets);
+        }
+        const clearWrap = editForm.querySelector(
+          "[data-shelf-edit-clear-wrap]"
+        );
+        const thumb = editForm.querySelector("[data-shelf-edit-thumb]");
+        const imageUrl = btn.getAttribute("data-image-url") || "";
+        if (clearWrap && thumb) {
+          clearWrap.hidden = !imageUrl;
+          if (imageUrl) thumb.src = imageUrl;
+          else thumb.removeAttribute("src");
+        }
+        editModal.hidden = false;
+        editModal.setAttribute("aria-hidden", "false");
+        document.body.classList.add("workspace-modal-open");
+        try {
+          window.lucide?.createIcons?.();
+        } catch (_err) {
+          /* ignore */
+        }
+        window.setTimeout(() => {
+          editForm.querySelector("[data-shelf-edit-name]")?.focus();
+        }, 40);
+      });
+    });
+    editModal
+      .querySelectorAll("[data-shelf-edit-close]")
+      .forEach((el) => {
+        el.addEventListener("click", (event) => {
+          event.preventDefault();
+          closeEdit();
+        });
+      });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !editModal.hidden) closeEdit();
+    });
+  }
+
   // No modal on this page: sidebar action carries a data-href to navigate.
   if (!modal) {
     document.querySelectorAll('[data-modal-open="shelf-stock"]').forEach((trigger) => {
@@ -399,6 +498,20 @@
       maximumFractionDigits: 2,
     });
 
+  // Pulse a shelf cell/row after a float-line click jumps to it.
+  const flashShelfTarget = (el) => {
+    if (!el) return;
+    const row = el.closest?.("tr");
+    const nodes = row && row !== el ? [el, row] : [el];
+    nodes.forEach((node) => {
+      if (!node?.classList) return;
+      node.classList.remove("is-jump-flash");
+      void node.offsetWidth;
+      node.classList.add("is-jump-flash");
+      window.setTimeout(() => node.classList.remove("is-jump-flash"), 1600);
+    });
+  };
+
   const unitsLabel = (units) =>
     `${numLabel(units)} unit${units === 1 ? "" : "s"}`;
 
@@ -408,100 +521,56 @@
     floatEmpty.hidden = lines.length > 0;
     floatLines.hidden = lines.length === 0;
 
-    // One card per item name — its per-shop cells nest underneath.
-    const groups = [];
-    lines.forEach((line) => {
-      let group = groups.find((g) => g.name === line.name);
-      if (!group) {
-        group = { name: line.name, lines: [] };
-        groups.push(group);
-      }
-      group.lines.push(line);
-    });
+    // One flat line per filled cell: NAME  qty × price = total.
+    const multiShop =
+      new Set(lines.map((l) => l.shopName).filter(Boolean)).size > 1;
 
     let grandUnits = 0;
     let grandAmount = 0;
     let anyPrice = false;
     let anyEstimated = false;
 
-    floatLines.innerHTML = groups
-      .map((group) => {
-        const units = group.lines.reduce((sum, l) => sum + l.qty, 0);
-        let amount = 0;
-        let estimated = false;
-        group.lines.forEach((l) => {
-          const typed = Number(l.price);
-          const cost = Number(l.cost);
-          if (Number.isFinite(typed) && typed > 0) {
-            anyPrice = true;
-            amount += typed * l.qty;
-          } else if (Number.isFinite(cost) && cost > 0) {
-            estimated = true;
-            anyEstimated = true;
-            amount += cost * l.qty;
-          }
-        });
-        grandUnits += units;
-        grandAmount += amount;
-        const rows = group.lines
-          .map((line) => {
-            const typed = Number(line.price);
-            const cost = Number(line.cost);
-            const hasTyped = Number.isFinite(typed) && typed > 0;
-            const hasEst =
-              !hasTyped && Number.isFinite(cost) && cost > 0;
-            const lineTotal = hasTyped
-              ? typed * line.qty
-              : hasEst
-                ? cost * line.qty
-                : 0;
-            const unitPrice = line.price || line.cost;
-            return `<li>
-                <span class="stock-float-line-meta">${esc(line.shopName)}${
-                  unitPrice ? ` · @ ${esc(unitPrice)}` : ""
-                }</span>
-                <span class="stock-float-line-amount"><strong>×${esc(
-                  line.qty
-                )}</strong>${
-                  lineTotal > 0
-                    ? ` ${hasEst ? "≈" : "="} KSh ${numLabel(lineTotal)}`
-                    : ""
-                }</span>
-                <button type="button" data-shelf-float-remove data-shelf-id="${esc(
-                  line.id
-                )}" aria-label="Clear ${esc(line.name)} at ${esc(
-                  line.shopName
-                )}">×</button>
-              </li>`;
-          })
-          .join("");
-        return `<li class="stock-float-group">
-            <div class="stock-float-group-head">
-              <span class="stock-float-line-label">
-                <span class="stock-float-line-title">${esc(group.name)}</span>
-                <span class="stock-float-line-meta">${
-                  group.lines.length
-                } shop${group.lines.length === 1 ? "" : "s"} · ${unitsLabel(
-                  units
-                )}</span>
-              </span>
+    floatLines.innerHTML = lines
+      .map((line) => {
+        const typed = Number(line.price);
+        const cost = Number(line.cost);
+        const hasTyped = Number.isFinite(typed) && typed > 0;
+        const hasEst = !hasTyped && Number.isFinite(cost) && cost > 0;
+        const lineTotal = hasTyped
+          ? typed * line.qty
+          : hasEst
+            ? cost * line.qty
+            : 0;
+        if (hasTyped) anyPrice = true;
+        if (hasEst) anyEstimated = true;
+        grandUnits += line.qty;
+        grandAmount += lineTotal;
+        const calc =
+          lineTotal > 0
+            ? `${numLabel(line.qty)} × ${numLabel(hasTyped ? typed : cost)}`
+            : `×${numLabel(line.qty)}`;
+        const amount = `<span class="stock-float-line-calc">${calc}</span>${
+          lineTotal > 0
+            ? `<strong>${hasEst ? "≈ " : ""}KSh ${numLabel(lineTotal)}</strong>`
+            : ""
+        }`;
+        return `<li data-float-jump data-shelf-id="${esc(
+          line.id
+        )}" role="button" tabindex="0" title="Edit ${esc(line.name)}">
+            <span class="stock-float-line-label">
+              <span class="stock-float-line-title">${esc(line.name)}</span>
               ${
-                amount > 0
-                  ? `<strong class="stock-float-group-total">${
-                      estimated ? "≈ " : ""
-                    }KSh ${numLabel(amount)}</strong>`
+                multiShop
+                  ? `<span class="stock-float-line-meta">${esc(line.shopName)}</span>`
                   : ""
               }
-              <button
-                type="button"
-                data-shelf-float-remove-item
-                data-shelf-ids="${group.lines
-                  .map((l) => esc(l.id))
-                  .join(",")}"
-                aria-label="Clear ${esc(group.name)} from all shops"
-              >×</button>
-            </div>
-            <ul class="stock-float-group-lines">${rows}</ul>
+            </span>
+            <span class="stock-float-line-amount">${amount}</span>
+            <button type="button" data-shelf-float-remove data-shelf-id="${esc(
+              line.id
+            )}" aria-label="Clear ${esc(line.name)}${
+              multiShop ? ` at ${esc(line.shopName)}` : ""
+            }">×</button>
           </li>`;
       })
       .join("");
@@ -553,9 +622,47 @@
         return;
       }
       const btn = event.target.closest("[data-shelf-float-remove]");
-      if (!btn) return;
-      clearLine(btn.getAttribute("data-shelf-id"));
-      renderShelfFloat();
+      if (btn) {
+        clearLine(btn.getAttribute("data-shelf-id"));
+        renderShelfFloat();
+        return;
+      }
+      // Click a float line to jump to its shelf cell and edit it there.
+      const jumpLi = event.target.closest("[data-float-jump]");
+      if (!jumpLi) return;
+      const cell = document.querySelector(
+        `[data-shelf-cell][data-shelf-id="${jumpLi.getAttribute("data-shelf-id")}"]`
+      );
+      if (!cell) return;
+      flashShelfTarget(cell);
+      try {
+        cell.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+          inline: "nearest",
+        });
+      } catch (_err) {
+        /* ignore */
+      }
+      window.setTimeout(() => {
+        try {
+          (
+            cell.querySelector('input[name^="shelf_qty_"]:not([disabled])') ||
+            cell.querySelector('input[name^="shelf_price_"]:not([disabled])') ||
+            cell.querySelector("input:not([disabled])")
+          )?.focus({ preventScroll: true });
+        } catch (_err) {
+          /* ignore */
+        }
+      }, 180);
+    });
+
+    floatLines.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const jumpLi = event.target.closest?.("[data-float-jump]");
+      if (!jumpLi) return;
+      event.preventDefault();
+      jumpLi.click();
     });
     floatClear?.addEventListener("click", () => {
       document

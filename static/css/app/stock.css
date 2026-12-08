@@ -2419,42 +2419,15 @@
   background: color-mix(in srgb, var(--teal) 8%, var(--surface));
 }
 
-/* Requisition pick column — sticky to the left, ahead of the item column. */
-.stock-matrix--list .stock-matrix-pick-col {
-  position: sticky;
-  left: 0;
-  z-index: 2;
-  width: 2.4rem;
-  min-width: 2.4rem;
-  padding-right: 0;
-  text-align: center;
-  background: var(--surface);
-  box-shadow: 1px 0 0 var(--line);
+/* Manage column — compact icon buttons (edit / suspend) on the shelf view. */
+.stock-matrix--list .stock-matrix-manage-col {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
 }
 
-.stock-matrix--list thead .stock-matrix-pick-col {
-  z-index: 3;
-  background: color-mix(in srgb, var(--teal) 6%, var(--surface));
-}
-
-.stock-matrix--list tbody tr:nth-child(even) .stock-matrix-pick-col {
-  background: color-mix(in srgb, var(--line) 35%, var(--surface));
-}
-
-.stock-matrix--list tbody tr:hover .stock-matrix-pick-col {
-  background: color-mix(in srgb, var(--teal) 8%, var(--surface));
-}
-
-.stock-matrix--list .stock-matrix-pick-col ~ .stock-matrix-item-col {
-  left: 2.4rem;
-}
-
-.stock-matrix-pick-col input[type="checkbox"] {
-  width: 0.95rem;
-  height: 0.95rem;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
+.stock-matrix-manage-col .shelf-stock-manage {
+  display: inline-flex;
 }
 
 .stock-matrix--list tbody tr:last-child th,
@@ -3022,10 +2995,56 @@
   font-variant-numeric: tabular-nums;
   font-size: 0.74rem;
   color: var(--mist-dim);
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 0.55rem;
+}
+
+.stock-float-lines li .stock-float-line-calc {
+  color: var(--mist-dim);
+  font-variant-numeric: tabular-nums;
 }
 
 .stock-float-lines li .stock-float-line-amount strong {
   color: var(--text-strong);
+  min-width: 4.2rem;
+  text-align: right;
+}
+
+.stock-float-lines li[data-float-jump] {
+  cursor: pointer;
+}
+
+.stock-float-lines li[data-float-jump]:hover {
+  background: color-mix(in srgb, var(--accent-deep) 7%, transparent);
+}
+
+.stock-float-lines li[data-float-jump]:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent-deep) 45%, transparent);
+  outline-offset: -2px;
+}
+
+@keyframes stock-jump-flash {
+  0% {
+    box-shadow: inset 0 0 0 0
+      color-mix(in srgb, var(--accent-deep) 0%, transparent);
+    background-color: transparent;
+  }
+  20% {
+    box-shadow: inset 0 0 0 2px
+      color-mix(in srgb, var(--accent-deep) 45%, transparent);
+    background-color: color-mix(in srgb, var(--accent-deep) 10%, transparent);
+  }
+  100% {
+    box-shadow: inset 0 0 0 0
+      color-mix(in srgb, var(--accent-deep) 0%, transparent);
+    background-color: transparent;
+  }
+}
+
+.is-jump-flash {
+  animation: stock-jump-flash 1.5s ease-out;
 }
 
 .stock-float-total {
@@ -3296,6 +3315,27 @@
   border-color: rgba(217, 149, 31, 0.55);
   background: var(--surface);
   box-shadow: 0 0 0 3px rgba(217, 149, 31, 0.12);
+}
+
+.stock-view-toolbar .stock-action-pick {
+  flex: 0 1 auto;
+  min-width: min(100%, 13rem);
+}
+
+.stock-view-toolbar .stock-action-pick span {
+  color: var(--teal);
+}
+
+.stock-view-toolbar .stock-action-pick select {
+  border-color: color-mix(in srgb, var(--teal) 50%, var(--line));
+  background: color-mix(in srgb, var(--teal) 10%, var(--surface));
+  color: var(--text-strong);
+  font-weight: 700;
+}
+
+.stock-view-toolbar .stock-action-pick select:focus {
+  border-color: color-mix(in srgb, var(--teal) 70%, var(--line));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 14%, transparent);
 }
 
 .stock-shop-filter {
@@ -4931,6 +4971,18 @@
   color: #1f6b5c;
 }
 
+/* Shelf report: trades get a color per direction so every column reads
+   differently — teal in, violet out (transfers keep amber/cyan). */
+.stock-report-qty--trade-in:not(.is-empty) {
+  background: rgba(46, 125, 110, 0.14);
+  color: #1f6b5c;
+}
+
+.stock-report-qty--trade-out:not(.is-empty) {
+  background: rgba(124, 92, 191, 0.14);
+  color: #5c3f9a;
+}
+
 .stock-report-type--transfer_fulfilled {
   background: rgba(217, 149, 31, 0.16);
   color: #9a6a12;
@@ -4956,6 +5008,212 @@
 .stock-report-qty--register:not(.is-empty) {
   background: rgba(46, 125, 110, 0.14);
   color: #1f6b5c;
+}
+
+/* Stock-management shelf report (?mode=report&tab=shelf). The block sits
+   inside the outer .stock-panel--report card, so it stays chromeless —
+   one slim toolbar row (title + metric chips + filter) above the table. */
+.stock-panel--shelf-report {
+  padding: 0.55rem 0.65rem 0.7rem;
+}
+
+.stock-panel--shelf-report .stock-panel-head {
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+  padding-bottom: 0.45rem;
+}
+
+.stock-panel--shelf-report .stock-report-filters {
+  margin-top: 0.25rem;
+  padding: 0.45rem 0.55rem;
+  gap: 0.35rem 0.45rem;
+}
+
+.stock-shelf-report {
+  --ss-accent: var(--accent, #0f766e);
+  --ss-accent-soft: color-mix(in srgb, var(--ss-accent) 14%, transparent);
+  --ss-accent-ink: color-mix(in srgb, var(--ss-accent) 88%, var(--text-strong, #111));
+  margin-top: 0.55rem;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.shelf-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 1rem;
+  padding: 0 0.1rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.shelf-report-head-copy h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 750;
+  color: var(--text-strong);
+}
+
+.shelf-report-head-copy p {
+  margin: 0.15rem 0 0;
+  font-size: 0.78rem;
+  color: var(--mist-dim);
+}
+
+.shelf-report-side {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.shelf-report-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shelf-report-metrics li {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.26rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 88%, var(--ss-accent-soft));
+  white-space: nowrap;
+}
+
+.shelf-report-metrics li span {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.shelf-report-metrics li strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+}
+
+.shelf-report-metrics li.is-in strong {
+  color: #157a4f;
+}
+
+.shelf-report-metrics li.is-out strong {
+  color: #a33a2c;
+}
+
+.shelf-report-filter {
+  min-width: 0;
+  min-height: 2.1rem;
+  flex: 0 1 13rem;
+  max-width: 13rem;
+  padding: 0 0.65rem;
+}
+
+.shelf-report-filter input {
+  padding: 0.35rem 0;
+  font-size: 0.85rem;
+}
+
+.stock-shelf-report .stock-report-table-wrap {
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.stock-panel--report .stock-report-table--shelf thead th {
+  padding: 0.4rem 0.35rem;
+}
+
+.stock-panel--report .stock-report-table--shelf tbody td,
+.stock-panel--report .stock-report-table--shelf tfoot td {
+  padding: 0.42rem 0.35rem;
+  font-size: 0.78rem;
+}
+
+.stock-panel--report .stock-report-table--shelf th[data-col="item"],
+.stock-panel--report .stock-report-table--shelf td[data-label="Item"] {
+  width: 19%;
+}
+
+.stock-shelf-report .stock-report-table--shelf tr.is-suspended td {
+  color: var(--mist-soft);
+}
+
+.stock-shelf-report .stock-report-table--shelf tr.is-suspended td strong {
+  opacity: 0.55;
+}
+
+/* Divider between the in-flow and out-flow column groups. */
+.stock-panel--report .stock-report-table--shelf td[data-label="Stocked out"],
+.stock-panel--report .stock-report-table--shelf th[title^="Stocked out"] {
+  border-left: 1px dashed color-mix(in srgb, var(--text-strong) 14%, var(--line));
+}
+
+.stock-shelf-report .shelf-report-noresults td {
+  text-align: center;
+  color: var(--mist-dim);
+  font-size: 0.85rem;
+}
+
+.stock-shelf-report .stock-report-table--shelf-events th[data-col="when"] {
+  width: 7.4rem;
+}
+
+.stock-shelf-report .stock-report-table--shelf-events th[data-col="qty"],
+.stock-shelf-report .stock-report-table--shelf-events th[data-col="left"] {
+  width: 5rem;
+}
+
+.stock-shelf-report .stock-report-table--shelf-events th[data-col="by"] {
+  width: 7.5rem;
+}
+
+.stock-shelf-report .stock-report-table--shelf-events th.is-center,
+.stock-shelf-report .stock-report-table--shelf-events td[data-label="Qty"],
+.stock-shelf-report .stock-report-table--shelf-events td[data-label="Left"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-shelf-report .stock-report-table tbody tr[hidden] {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  .shelf-report-head {
+    align-items: flex-start;
+  }
+
+  .shelf-report-side {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .shelf-report-filter {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .stock-panel--report .stock-report-table--shelf td[data-label="Item"],
+  .stock-panel--report .stock-report-table--shelf td[data-label="Stocked out"] {
+    border-left: 0;
+    width: auto;
+  }
 }
 
 .stock-report-table--timeline {
@@ -6659,8 +6917,8 @@
 .stock-float {
   position: sticky;
   top: 5.5rem;
-  flex: 0 0 20.5rem;
-  width: 20.5rem;
+  flex: 0 0 24rem;
+  width: 24rem;
   z-index: 5;
   align-self: flex-start;
 }

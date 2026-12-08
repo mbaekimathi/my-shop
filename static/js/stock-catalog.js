@@ -1232,6 +1232,7 @@
           <input type="hidden" name="quantity" value="" data-stock-qty data-stock-field disabled>
         </div>
       </div>
+      <input type="hidden" name="note" value="" data-stock-note data-stock-field disabled>
       ${buildSerialBlock(item)}`;
     }
     return `
@@ -1239,7 +1240,8 @@
       <span>Qty to transfer</span>
       <input type="text" name="quantity" min="0.001" step="0.001" placeholder="0" inputmode="decimal" data-stock-qty data-stock-field disabled>
     </label>
-    <input type="hidden" name="serial_numbers" value="" data-stock-field disabled>`;
+    <input type="hidden" name="serial_numbers" value="" data-stock-field disabled>
+    <input type="hidden" name="note" value="" data-stock-note data-stock-field disabled>`;
   };
 
   const sellingPriceFor = (item, index) => {
@@ -1307,7 +1309,9 @@
            <input type="hidden" name="note" value="" data-stock-custom-reason data-stock-field disabled>
            <input type="hidden" name="refund" value="" data-stock-refund data-stock-field disabled>
            <input type="hidden" name="refund_amount" value="" data-stock-refund-amount data-stock-field disabled>`
-          : "";
+          : mode === "request"
+            ? `<input type="hidden" name="note" value="" data-stock-note data-stock-field disabled>`
+            : "";
     const supplierHidden =
       mode === "in"
         ? `<input type="hidden" name="supplier_id" value="" data-stock-supplier-id data-stock-field disabled>

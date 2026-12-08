@@ -776,7 +776,17 @@ def record_shelf_movement(
 
 @transaction.atomic
 def stock_in_shelf_item_by_name(
-    *, shop, actor=None, name, unit="", qty, buying_price=None, note=""
+    *,
+    shop,
+    actor=None,
+    name,
+    unit="",
+    qty,
+    buying_price=None,
+    note="",
+    supplier_name: str = "",
+    supplier_phone: str = "",
+    payment_status: str = "",
 ) -> tuple[ShelfItem, ShelfStockMovement, bool]:
     """Stock in by name: reuse the matching shelf item, else register it."""
     amount = parse_shelf_qty(qty)
@@ -808,6 +818,9 @@ def stock_in_shelf_item_by_name(
         qty=amount,
         actor=actor,
         note=note,
+        supplier_name=supplier_name,
+        supplier_phone=supplier_phone,
+        payment_status=payment_status,
         buying_price=buying_price,
     )
     return item, movement, registered
@@ -815,7 +828,15 @@ def stock_in_shelf_item_by_name(
 
 @transaction.atomic
 def stock_out_shelf_item_by_name(
-    *, shop, actor=None, name, qty, note=""
+    *,
+    shop,
+    actor=None,
+    name,
+    qty,
+    note="",
+    reason: str = "",
+    refund: str = "",
+    refund_amount=None,
 ) -> tuple[ShelfItem, ShelfStockMovement]:
     """Stock out by name: the item must already be on the shop's shelf list."""
     amount = parse_shelf_qty(qty)
@@ -841,6 +862,9 @@ def stock_out_shelf_item_by_name(
         qty=amount,
         actor=actor,
         note=note,
+        reason=reason,
+        refund=refund,
+        refund_amount=refund_amount,
     )
     return item, movement
 
@@ -1211,7 +1235,7 @@ def apply_shelf_action(
 
 
 def apply_shelf_stock_lines(
-    *, shop=None, actor, mode, lines, allowed_shop_ids=None
+    *, shop=None, actor, mode, lines, allowed_shop_ids=None, details=None
 ) -> dict:
     """Stock in/out many shelf lines in one post.
 
@@ -1224,6 +1248,7 @@ def apply_shelf_stock_lines(
     """
     if mode not in (ShelfStockMovementType.IN, ShelfStockMovementType.OUT):
         raise ValidationError("Choose stock in or stock out.")
+    extra = dict(details or {})
     done = 0
     total = Decimal("0")
     errors: list[str] = []
@@ -1259,6 +1284,7 @@ def apply_shelf_stock_lines(
                             line.get("price"), label
                         ),
                         note=line.get("note") or "",
+                        **extra,
                     )
                 else:
                     _item, movement = stock_out_shelf_item_by_name(
@@ -1267,6 +1293,7 @@ def apply_shelf_stock_lines(
                         name=name,
                         qty=line.get("qty"),
                         note=line.get("note") or "",
+                        **extra,
                     )
             elif not str(line.get("shelf_item_id") or "").strip():
                 raise ValidationError("Enter the shelf item name.")
@@ -1301,6 +1328,7 @@ def apply_shelf_stock_lines(
                         if mode == ShelfStockMovementType.IN
                         else None
                     ),
+                    **extra,
                 )
         except ValidationError as exc:
             for message in getattr(exc, "messages", [str(exc)]):

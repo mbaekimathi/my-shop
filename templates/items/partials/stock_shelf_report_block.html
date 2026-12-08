@@ -3,50 +3,70 @@ Shelf-stock report block. Used by the dedicated shelf report/movements page
 and appended to the catalog report for "both"-mode shops.
 Expects: shelf_report, shelf_report_shop (optional), is_movements_page.
 {% endcomment %}
-<section class="store-stock-panel store-stock-panel--list stock-shelf-report" aria-labelledby="shelf-report-title">
-  <div class="store-stock-panel-head store-stock-panel-head--list">
-    <div>
+<section class="store-stock-panel store-stock-panel--list stock-shelf-report" aria-labelledby="shelf-report-title" data-shelf-report>
+  <div class="shelf-report-head">
+    <div class="shelf-report-head-copy">
       <h3 id="shelf-report-title">
         Shelf items{% if shelf_report_shop %} — {{ shelf_report_shop.name }}{% endif %}
       </h3>
       <p>
-        Shelf stock is tracked separately — it is never sold at the POS.
+        Tracked separately — never sold at the POS.
         {% if shelf_report.type_filter %}Filtered to “{{ shelf_report.type_filter }}” changes.{% endif %}
       </p>
     </div>
-    <div class="store-stock-stats">
-      <span><strong>{{ shelf_report.item_count }}</strong> items</span>
-      <span><strong>{{ shelf_report.units_on_hand|floatformat:"-3" }}</strong> on shelf</span>
-      <span><strong>+{{ shelf_report.units_in|floatformat:"-3" }}</strong> in</span>
-      <span><strong>−{{ shelf_report.units_out|floatformat:"-3" }}</strong> out</span>
+    <div class="shelf-report-side">
+      <ul class="shelf-report-metrics">
+        <li><span>Items</span><strong data-shelf-report-count>{{ shelf_report.item_count }}</strong></li>
+        <li><span>On shelf</span><strong>{{ shelf_report.units_on_hand|floatformat:"-3" }}</strong></li>
+        <li class="is-in"><span>In</span><strong>+{{ shelf_report.units_in|floatformat:"-3" }}</strong></li>
+        <li class="is-out"><span>Out</span><strong>−{{ shelf_report.units_out|floatformat:"-3" }}</strong></li>
+      </ul>
+      {% if not is_movements_page and shelf_report.rows %}
+      <label class="store-stock-filter shelf-report-filter">
+        <i data-lucide="search" aria-hidden="true"></i>
+        <input
+          type="search"
+          placeholder="Filter items…"
+          autocomplete="off"
+          data-shelf-report-filter
+          aria-label="Filter shelf items"
+        >
+      </label>
+      {% endif %}
     </div>
   </div>
 
   {% if is_movements_page %}
   {% if shelf_report.events %}
-  <div class="store-stock-table-wrap">
-    <table class="store-stock-table">
+  <div class="staff-table-wrap stock-report-table-wrap">
+    <table class="staff-table stock-report-table stock-report-table--shelf-events">
       <thead>
         <tr>
-          <th scope="col">When</th>
-          <th scope="col">Shelf item</th>
-          {% if shelf_report.multi_shop %}<th scope="col">Shop</th>{% endif %}
-          <th scope="col">Change</th>
-          <th scope="col" class="store-stock-col-qty">Qty</th>
-          <th scope="col" class="store-stock-col-qty">Left</th>
-          <th scope="col">By</th>
-          <th scope="col">Note</th>
+          <th scope="col" data-col="when">When</th>
+          <th scope="col" data-col="item">Shelf item</th>
+          {% if shelf_report.multi_shop %}<th scope="col" data-col="shop">Shop</th>{% endif %}
+          <th scope="col" data-col="change">Change</th>
+          <th scope="col" data-col="qty" class="is-center">Qty</th>
+          <th scope="col" data-col="left" class="is-center">Left</th>
+          <th scope="col" data-col="by">By</th>
+          <th scope="col" data-col="note">Note</th>
         </tr>
       </thead>
       <tbody>
         {% for ev in shelf_report.events %}
-        <tr class="store-stock-row">
+        <tr>
           <td data-label="When">{{ ev.created_at|date:"d M Y H:i" }}</td>
-          <td data-label="Shelf item">{{ ev.name }}</td>
+          <td data-label="Item">{{ ev.name }}</td>
           {% if shelf_report.multi_shop %}<td data-label="Shop">{{ ev.shop_name }}</td>{% endif %}
-          <td data-label="Change">{{ ev.type_label }}</td>
-          <td class="store-stock-col-qty" data-label="Qty">{% if ev.type == "out" %}−{% else %}+{% endif %}{{ ev.qty|floatformat:"-3" }}</td>
-          <td class="store-stock-col-qty" data-label="Left">{{ ev.balance_after|floatformat:"-3" }}</td>
+          <td data-label="Change">
+            <span class="stock-report-type stock-report-type--{{ ev.type }}">{{ ev.type_label }}</span>
+          </td>
+          <td data-label="Qty">
+            <span class="stock-matrix-qty stock-report-qty--{% if ev.type == "out" %}out{% else %}in{% endif %}">{% if ev.type == "out" %}−{% else %}+{% endif %}{{ ev.qty|floatformat:"-3" }}</span>
+          </td>
+          <td data-label="Left">
+            <span class="stock-matrix-qty">{{ ev.balance_after|floatformat:"-3" }}</span>
+          </td>
           <td data-label="By">{{ ev.by }}</td>
           <td data-label="Note">{{ ev.note }}</td>
         </tr>
@@ -65,36 +85,112 @@ Expects: shelf_report, shelf_report_shop (optional), is_movements_page.
   {% endif %}
   {% else %}
   {% if shelf_report.rows %}
-  <div class="store-stock-table-wrap">
-    <table class="store-stock-table">
+  <div class="staff-table-wrap stock-report-table-wrap stock-report-table-wrap--items">
+    <table class="staff-table stock-report-table stock-report-table--items stock-report-table--shelf">
       <thead>
         <tr>
-          <th scope="col">Shelf item</th>
-          {% if shelf_report.multi_shop %}<th scope="col">Shop</th>{% endif %}
-          <th scope="col" class="store-stock-col-qty">On shelf</th>
-          <th scope="col" class="store-stock-col-qty">Registered</th>
-          <th scope="col" class="store-stock-col-qty">In</th>
-          <th scope="col" class="store-stock-col-qty">Out</th>
+          <th scope="col" data-col="item">Shelf item</th>
+          {% if shelf_report.multi_shop %}<th scope="col" data-col="shop">Shop</th>{% endif %}
+          <th scope="col" data-col="num" class="is-center" title="On the shelf at the period start">Start</th>
+          <th scope="col" data-col="num" class="is-center" title="Stocked in — registrations count as in">In</th>
+          {% if shelf_report.show_trade_in %}<th scope="col" data-col="num" class="is-center" title="Traded in">Traded in</th>{% endif %}
+          {% if shelf_report.show_transfers %}<th scope="col" data-col="num" class="is-center" title="Transferred in from another shop">T-in</th>{% endif %}
+          <th scope="col" data-col="num" class="is-center" title="Stocked out — waste, display, supplier return, gift or custom">Out</th>
+          {% if shelf_report.show_trade_out %}<th scope="col" data-col="num" class="is-center" title="Traded out">Traded out</th>{% endif %}
+          {% if shelf_report.show_transfers %}<th scope="col" data-col="num" class="is-center" title="Transferred out to another shop">T-out</th>{% endif %}
+          <th scope="col" data-col="num" class="is-center" title="On the shelf at the period end">Close</th>
         </tr>
       </thead>
       <tbody>
         {% for row in shelf_report.rows %}
-        <tr class="store-stock-row">
-          <td data-label="Shelf item">
-            <div class="store-stock-item-cell">
-              <span class="store-stock-item-name">{{ row.item.name }}</span>
-              {% if row.item.unit %}<span class="store-stock-item-cat-mobile">{{ row.item.unit }}</span>{% endif %}
-              {% if row.item.is_archived %}<span class="stock-item-badge">Archived</span>{% endif %}
-            </div>
+        <tr
+          class="{% if row.item.is_suspended %}is-suspended{% endif %}"
+          data-shelf-report-row
+          data-search="{{ row.item.name|lower }} {{ row.item.unit|lower }}{% if shelf_report.multi_shop %} {{ row.item.shop.name|lower }}{% endif %}"
+        >
+          <td data-label="Item">
+            <strong>{{ row.item.name }}</strong>
+            {% if row.item.is_suspended %}<span class="stock-item-badge">Suspended</span>{% endif %}
+            {% if row.item.is_archived %}<span class="stock-item-badge">Archived</span>{% endif %}
+            {% if row.item.unit %}<span class="stock-report-from">{{ row.item.unit }}</span>{% endif %}
           </td>
           {% if shelf_report.multi_shop %}<td data-label="Shop">{{ row.item.shop.name }}</td>{% endif %}
-          <td class="store-stock-col-qty" data-label="On shelf">{{ row.item.quantity|floatformat:"-3" }}</td>
-          <td class="store-stock-col-qty" data-label="Registered">{{ row.register_qty|floatformat:"-3" }}</td>
-          <td class="store-stock-col-qty" data-label="In">+{{ row.in_qty|floatformat:"-3" }}</td>
-          <td class="store-stock-col-qty" data-label="Out">−{{ row.out_qty|floatformat:"-3" }}</td>
+          <td data-label="Start">
+            <span class="stock-matrix-qty{% if row.start_qty == 0 %} is-empty{% endif %}">{{ row.start_qty|floatformat:"-3" }}</span>
+          </td>
+          <td data-label="In">
+            <span class="stock-matrix-qty stock-report-qty--in{% if row.in_qty == 0 %} is-empty{% endif %}">{{ row.in_qty|floatformat:"-3" }}</span>
+          </td>
+          {% if shelf_report.show_trade_in %}
+          <td data-label="Traded in">
+            <span class="stock-matrix-qty stock-report-qty--trade-in{% if row.trade_in_qty == 0 %} is-empty{% endif %}">{{ row.trade_in_qty|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          {% if shelf_report.show_transfers %}
+          <td data-label="Transferred in">
+            <span class="stock-matrix-qty stock-report-qty--transfer-in{% if row.transfer_in_qty == 0 %} is-empty{% endif %}">{{ row.transfer_in_qty|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          <td data-label="Stocked out">
+            <span class="stock-matrix-qty stock-report-qty--out{% if row.stocked_out_qty == 0 %} is-empty{% endif %}">{{ row.stocked_out_qty|floatformat:"-3" }}</span>
+          </td>
+          {% if shelf_report.show_trade_out %}
+          <td data-label="Traded out">
+            <span class="stock-matrix-qty stock-report-qty--trade-out{% if row.trade_out_qty == 0 %} is-empty{% endif %}">{{ row.trade_out_qty|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          {% if shelf_report.show_transfers %}
+          <td data-label="Transferred out">
+            <span class="stock-matrix-qty stock-report-qty--transfer-out{% if row.transfer_out_qty == 0 %} is-empty{% endif %}">{{ row.transfer_out_qty|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          <td data-label="Close">
+            <span class="stock-matrix-qty stock-matrix-qty--total{% if row.close_qty == 0 %} is-empty{% endif %}">{{ row.close_qty|floatformat:"-3" }}</span>
+          </td>
         </tr>
         {% endfor %}
+        <tr class="shelf-report-noresults" data-shelf-report-no-results hidden>
+          <td colspan="9">No shelf items match this filter.</td>
+        </tr>
       </tbody>
+      <tfoot>
+        <tr>
+          <td data-label="Item"><strong>Total</strong></td>
+          {% if shelf_report.multi_shop %}<td data-label="Shop"></td>{% endif %}
+          <td data-label="Start">
+            <span class="stock-matrix-qty">{{ shelf_report.totals.start|floatformat:"-3" }}</span>
+          </td>
+          <td data-label="In">
+            <span class="stock-matrix-qty stock-report-qty--in{% if shelf_report.totals.in == 0 %} is-empty{% endif %}">{{ shelf_report.totals.in|floatformat:"-3" }}</span>
+          </td>
+          {% if shelf_report.show_trade_in %}
+          <td data-label="Traded in">
+            <span class="stock-matrix-qty stock-report-qty--trade-in{% if shelf_report.totals.trade_in == 0 %} is-empty{% endif %}">{{ shelf_report.totals.trade_in|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          {% if shelf_report.show_transfers %}
+          <td data-label="Transferred in">
+            <span class="stock-matrix-qty stock-report-qty--transfer-in{% if shelf_report.totals.transfer_in == 0 %} is-empty{% endif %}">{{ shelf_report.totals.transfer_in|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          <td data-label="Stocked out">
+            <span class="stock-matrix-qty stock-report-qty--out{% if shelf_report.totals.stocked_out == 0 %} is-empty{% endif %}">{{ shelf_report.totals.stocked_out|floatformat:"-3" }}</span>
+          </td>
+          {% if shelf_report.show_trade_out %}
+          <td data-label="Traded out">
+            <span class="stock-matrix-qty stock-report-qty--trade-out{% if shelf_report.totals.trade_out == 0 %} is-empty{% endif %}">{{ shelf_report.totals.trade_out|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          {% if shelf_report.show_transfers %}
+          <td data-label="Transferred out">
+            <span class="stock-matrix-qty stock-report-qty--transfer-out{% if shelf_report.totals.transfer_out == 0 %} is-empty{% endif %}">{{ shelf_report.totals.transfer_out|floatformat:"-3" }}</span>
+          </td>
+          {% endif %}
+          <td data-label="Close">
+            <span class="stock-matrix-qty stock-matrix-qty--total">{{ shelf_report.totals.close|floatformat:"-3" }}</span>
+          </td>
+        </tr>
+      </tfoot>
     </table>
   </div>
   {% else %}
@@ -105,3 +201,27 @@ Expects: shelf_report, shelf_report_shop (optional), is_movements_page.
   {% endif %}
   {% endif %}
 </section>
+<script>
+(() => {
+  document.querySelectorAll("[data-shelf-report]").forEach((root) => {
+    if (root.dataset.shelfReportBound === "1") return;
+    root.dataset.shelfReportBound = "1";
+    const input = root.querySelector("[data-shelf-report-filter]");
+    if (!input) return;
+    const rows = [...root.querySelectorAll("[data-shelf-report-row]")];
+    const empty = root.querySelector("[data-shelf-report-no-results]");
+    const count = root.querySelector("[data-shelf-report-count]");
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      let shown = 0;
+      rows.forEach((row) => {
+        const show = !q || (row.getAttribute("data-search") || "").includes(q);
+        row.hidden = !show;
+        if (show) shown += 1;
+      });
+      if (empty) empty.hidden = shown > 0;
+      if (count) count.textContent = String(shown);
+    });
+  });
+})();
+</script>

@@ -584,9 +584,12 @@ def store_shelf_stock(request):
 
     if request.method == "POST":
         if mode == "requisition-doc":
-            # Issue / cancel a submitted requisition — no shop needed.
+            # Approve / issue / cancel a requisition — no shop needed.
             from items.models import ShelfRequisition
-            from items.shelf_requisition import apply_requisition_action
+            from items.shelf_requisition import (
+                apply_requisition_action,
+                approve_requisition,
+            )
 
             raw_req = (request.POST.get("req") or "").strip()
             req = (
@@ -598,15 +601,28 @@ def store_shelf_stock(request):
             if req is None:
                 messages.error(request, "That requisition was not found.")
                 return redirect(f"{base}?mode=requisitions")
+            action = (request.POST.get("req_action") or "").strip().lower()
             try:
-                messages.success(
-                    request,
-                    apply_requisition_action(
-                        req,
-                        action=request.POST.get("req_action"),
-                        actor=profile,
-                    ),
-                )
+                if action == "approve":
+                    messages.success(
+                        request,
+                        approve_requisition(
+                            req,
+                            actor=profile,
+                            code=(
+                                request.POST.get("req_approver_code") or ""
+                            ),
+                        ),
+                    )
+                else:
+                    messages.success(
+                        request,
+                        apply_requisition_action(
+                            req,
+                            action=request.POST.get("req_action"),
+                            actor=profile,
+                        ),
+                    )
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
@@ -755,29 +771,163 @@ def store_shelf_stock(request):
                 )
             return _back(keep_mode=False, print_ids=movement_ids)
         if mode == "requisition":
+            from items.models import ShelfRequisitionStatus
             from items.shelf_requisition import (
                 create_requisition,
                 parse_requisition_lines,
+                posted_pending_draft,
+                requisition_row_share_text,
+                resolve_requisition_approver,
+                submit_requisition,
+                update_requisition_draft,
+                whatsapp_share_url,
             )
+
+            def _req_doc_url(req):
+                return request.build_absolute_uri(
+                    f"{reverse('employees:store_shelf_stock')}"
+                    f"?mode=requisition-doc&req={req.pk}"
+                )
+
+            # Verify the approver's staff ID — editor step before submit.
+            if (request.POST.get("req_verify") or "").strip():
+                code = (
+                    request.POST.get("login_code")
+                    or request.POST.get("req_approver_code")
+                    or request.POST.get("employee_code")
+                    or ""
+                ).strip()
+                draft = posted_pending_draft(request.POST, profile=profile)
+                try:
+                    approver = resolve_requisition_approver(
+                        code,
+                        requested_by_id=(
+                            draft.requested_by_id if draft else profile.pk
+                        ),
+                    )
+                except ValidationError as exc:
+                    return JsonResponse(
+                        {"ok": False, "error": " ".join(exc.messages)},
+                        status=400,
+                    )
+                name = (
+                    approver.user.get_full_name() or approver.user.username
+                )
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "employee_id": approver.employee_id,
+                        "name": name,
+                        "message": (
+                            f"Approved by {name} ({approver.employee_id})."
+                        ),
+                    }
+                )
+
+            # Register a shelf item from the editor — the picker offers
+            # it when the typed name isn't on the shelf list.
+            if (request.POST.get("req_register") or "").strip():
+                from items.shelf_requisition import shelf_option_for_item
+                from items.shelf_stock_services import register_shelf_item
+
+                try:
+                    item = register_shelf_item(
+                        shop=shop,
+                        actor=profile,
+                        name=request.POST.get("req_reg_name"),
+                        unit=request.POST.get("req_reg_unit"),
+                    )
+                except ValidationError as exc:
+                    return JsonResponse(
+                        {"ok": False, "error": " ".join(exc.messages)},
+                        status=400,
+                    )
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "item": shelf_option_for_item(item),
+                        "message": (
+                            f"“{item.name}” added to the shelf list."
+                        ),
+                    }
+                )
+
+            # Generate link: save a pending draft, return the doc URL.
+            if (request.POST.get("req_generate") or "").strip():
+                try:
+                    lines = parse_requisition_lines(request.POST, [shop])
+                except ValidationError as exc:
+                    return JsonResponse(
+                        {"ok": False, "error": " ".join(exc.messages)},
+                        status=400,
+                    )
+                note = request.POST.get("req_note") or ""
+                draft = posted_pending_draft(request.POST, profile=profile)
+                if draft is not None:
+                    req = update_requisition_draft(
+                        draft, lines=lines, note=note
+                    )
+                else:
+                    req = create_requisition(
+                        lines=lines,
+                        shop=shop,
+                        shop_label=shop.name,
+                        note=note,
+                        requested_by=profile,
+                        requested_by_label=_actor_label(profile),
+                        status=ShelfRequisitionStatus.PENDING,
+                    )
+                doc_url = _req_doc_url(req)
+                return JsonResponse(
+                    {
+                        "ok": True,
+                        "pk": req.pk,
+                        "number": req.number,
+                        "doc_url": doc_url,
+                        "pdf_url": f"{doc_url}&download=1",
+                        "pdf_filename": (
+                            f"{req.number or 'requisition'}.pdf"
+                        ),
+                        "whatsapp_url": whatsapp_share_url(
+                            requisition_row_share_text(req, doc_url)
+                        ),
+                    }
+                )
 
             try:
                 lines = parse_requisition_lines(request.POST, [shop])
+                draft = posted_pending_draft(request.POST, profile=profile)
+                approver = resolve_requisition_approver(
+                    request.POST.get("req_approver_code") or "",
+                    requested_by_id=(
+                        draft.requested_by_id if draft else profile.pk
+                    ),
+                )
             except ValidationError as exc:
                 for message in exc.messages:
                     messages.error(request, message)
                 return _back()
-            req = create_requisition(
-                lines=lines,
-                shop=shop,
-                shop_label=shop.name,
-                note=request.POST.get("req_note") or "",
-                requested_by=profile,
-                requested_by_label=_actor_label(profile),
-            )
+            if draft is not None:
+                req = submit_requisition(
+                    draft,
+                    approver=approver,
+                    lines=lines,
+                    note=request.POST.get("req_note") or "",
+                )
+            else:
+                req = create_requisition(
+                    lines=lines,
+                    shop=shop,
+                    shop_label=shop.name,
+                    note=request.POST.get("req_note") or "",
+                    requested_by=profile,
+                    requested_by_label=_actor_label(profile),
+                )
+                submit_requisition(req, approver=approver)
             messages.success(
                 request,
-                f"Requisition {req.number} submitted to the store "
-                "managers and accounts.",
+                f"Requisition {req.number} approved and submitted to the "
+                "store managers and accounts.",
             )
             return redirect(
                 f"{reverse('employees:store_shelf_stock')}"
@@ -806,7 +956,13 @@ def store_shelf_stock(request):
     if mode == "requisition-doc":
         # Standalone printable document — no workspace chrome.
         from items.models import ShelfRequisition
-        from items.shelf_requisition import document_from_requisition
+        from items.shelf_requisition import (
+            document_from_requisition,
+            requisition_pdf_filename,
+            requisition_pdf_response,
+            requisition_share_text,
+            whatsapp_share_url,
+        )
         from shops.services import get_company_profile
 
         raw_req = (request.GET.get("req") or "").strip()
@@ -820,6 +976,16 @@ def store_shelf_stock(request):
             messages.error(request, "That requisition was not found.")
             return redirect(f"{base}?mode=requisitions")
         document = document_from_requisition(req, get_company_profile())
+        doc_url = f"{base}?mode=requisition-doc&req={req.pk}"
+        if (request.GET.get("download") or "").strip():
+            return requisition_pdf_response(document, get_company_profile())
+        share_text = requisition_share_text(
+            document, request.build_absolute_uri(doc_url)
+        )
+        document["share_text"] = share_text
+        document["whatsapp_url"] = whatsapp_share_url(share_text)
+        document["pdf_url"] = f"{doc_url}&download=1"
+        document["pdf_filename"] = requisition_pdf_filename(document)
         return render(
             request,
             "items/shelf_requisition_print.html",
@@ -828,7 +994,10 @@ def store_shelf_stock(request):
                 "company_name": document["company_name"],
                 "back_url": f"{base}?mode=requisitions",
                 "can_action": True,
-                "action_url": f"{base}?mode=requisition-doc&req={req.pk}",
+                "approve_self": (
+                    req.requested_by_id != getattr(profile, "pk", None)
+                ),
+                "action_url": doc_url,
             },
         )
 

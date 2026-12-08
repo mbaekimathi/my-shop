@@ -45,6 +45,7 @@ def _line_from_row(row) -> dict:
         "unit": row["unit"],
         "on_hand_display": row["quantity_display"],
         "image_url": row["image_url"],
+        "last_buying_price_display": row["last_buying_price_display"],
         "qty": None,
         "unit_price": None,
         "custom": False,
@@ -61,7 +62,27 @@ def _option_from_row(row) -> dict:
         "shop_name": row["shop_name"],
         "on_hand_display": row["quantity_display"],
         "image_url": row["image_url"],
+        "last_buying_price_display": row["last_buying_price_display"],
         "search_text": row["search_text"],
+    }
+
+
+def shelf_option_for_item(item) -> dict:
+    """Picker option for a freshly registered ShelfItem — same shape as
+    ``_option_from_row`` so the editor can add it to a line straight
+    away (no buying-price history yet)."""
+    return {
+        "id": item.pk,
+        "name": item.name,
+        "category": item.category or "",
+        "unit": item.unit or "",
+        "shop_name": item.shop.name if item.shop_id else "",
+        "on_hand_display": _qty_display(item.quantity),
+        "image_url": item.public_image_url(),
+        "last_buying_price_display": "",
+        "search_text": (
+            f"{item.name} {item.category or ''} {item.unit or ''}".lower()
+        ),
     }
 
 
@@ -211,29 +232,11 @@ def requisition_number(seq) -> str:
     return format_simple_doc_number(DOC_NUMBER_PREFIX["shelf_requisition"], seq)
 
 
-def create_requisition(
-    *,
-    lines,
-    shop=None,
-    shop_label: str,
-    note: str = "",
-    requested_by=None,
-    requested_by_label: str = "",
-):
-    """Persist a submitted requisition + its lines."""
-    from .models import ShelfRequisition, ShelfRequisitionLine
+def _write_lines(requisition, lines):
+    """Replace a requisition's lines and recompute count / grand total."""
+    from .models import ShelfRequisitionLine
 
-    requisition = ShelfRequisition.objects.create(
-        shop=shop,
-        shop_label=(shop_label or "").strip()[:200],
-        note=(note or "").strip()[:255],
-        item_count=len(lines),
-        grand_total=sum((line["total"] for line in lines), Decimal("0")),
-        requested_by=requested_by,
-        requested_by_label=(requested_by_label or "").strip()[:200],
-    )
-    requisition.number = requisition_number(requisition.pk)
-    requisition.save(update_fields=["number"])
+    requisition.lines.all().delete()
     ShelfRequisitionLine.objects.bulk_create(
         [
             ShelfRequisitionLine(
@@ -254,6 +257,135 @@ def create_requisition(
             for idx, line in enumerate(lines, start=1)
         ]
     )
+    requisition.item_count = len(lines)
+    requisition.grand_total = sum(
+        (line["total"] for line in lines), Decimal("0")
+    )
+
+
+def create_requisition(
+    *,
+    lines,
+    shop=None,
+    shop_label: str,
+    note: str = "",
+    requested_by=None,
+    requested_by_label: str = "",
+    status=None,
+):
+    """Persist a requisition + its lines (pending draft or submitted)."""
+    from .models import ShelfRequisition, ShelfRequisitionStatus
+
+    requisition = ShelfRequisition.objects.create(
+        shop=shop,
+        shop_label=(shop_label or "").strip()[:200],
+        note=(note or "").strip()[:255],
+        status=status or ShelfRequisitionStatus.SUBMITTED,
+        item_count=len(lines),
+        grand_total=sum((line["total"] for line in lines), Decimal("0")),
+        requested_by=requested_by,
+        requested_by_label=(requested_by_label or "").strip()[:200],
+    )
+    requisition.number = requisition_number(requisition.pk)
+    requisition.save(update_fields=["number"])
+    _write_lines(requisition, lines)
+    return requisition
+
+
+def update_requisition_draft(requisition, *, lines, note: str = ""):
+    """Rewrite a pending draft's lines — the shared link stays current."""
+    from .models import ShelfRequisitionStatus
+
+    if requisition.status != ShelfRequisitionStatus.PENDING:
+        raise ValidationError(
+            f"Requisition {requisition.number} is already "
+            f"{requisition.get_status_display().lower()} — it can't be "
+            "edited."
+        )
+    _write_lines(requisition, lines)
+    requisition.note = (note or "").strip()[:255]
+    requisition.save(
+        update_fields=[
+            "note",
+            "item_count",
+            "grand_total",
+            "updated_at",
+        ]
+    )
+    return requisition
+
+
+def posted_pending_draft(data, *, profile):
+    """`req_pk` → the raiser's own pending draft, or None."""
+    from .models import ShelfRequisition, ShelfRequisitionStatus
+
+    raw = ""
+    if hasattr(data, "get"):
+        raw = (data.get("req_pk") or "").strip()
+    if not raw.isdigit():
+        return None
+    return ShelfRequisition.objects.filter(
+        pk=int(raw),
+        status=ShelfRequisitionStatus.PENDING,
+        requested_by=profile,
+    ).first()
+
+
+def _employee_label(profile) -> str:
+    name = profile.user.get_full_name() or profile.user.username
+    return f"{profile.employee_id} — {name}"
+
+
+def resolve_requisition_approver(code, *, requested_by_id=None):
+    """Approve-by-code: any active employee except the raiser."""
+    from employees.services import (
+        invalid_staff_code_message,
+        verify_active_employee_code,
+    )
+
+    approver = verify_active_employee_code(code)
+    if approver is None:
+        raise ValidationError(invalid_staff_code_message(code))
+    if requested_by_id and approver.pk == requested_by_id:
+        raise ValidationError(
+            "The approver can't be the person who raised the "
+            "requisition — ask another staff member for their ID."
+        )
+    return approver
+
+
+def submit_requisition(requisition, *, approver, lines=None, note=None):
+    """Approve + submit: stamp the approver, flip pending → submitted."""
+    from django.utils import timezone
+
+    from .models import ShelfRequisitionStatus
+
+    if requisition.status not in (
+        ShelfRequisitionStatus.PENDING,
+        ShelfRequisitionStatus.SUBMITTED,
+    ):
+        raise ValidationError(
+            f"Requisition {requisition.number} is already "
+            f"{requisition.get_status_display().lower()}."
+        )
+    update_fields = [
+        "approved_by",
+        "approved_by_label",
+        "approved_at",
+        "status",
+        "updated_at",
+    ]
+    if lines is not None:
+        _write_lines(requisition, lines)
+        update_fields += ["item_count", "grand_total"]
+    if note is not None:
+        requisition.note = (note or "").strip()[:255]
+        update_fields.append("note")
+    requisition.approved_by = approver
+    requisition.approved_by_label = _employee_label(approver)
+    requisition.approved_at = timezone.now()
+    requisition.status = ShelfRequisitionStatus.SUBMITTED
+    requisition.save(update_fields=update_fields)
     return requisition
 
 
@@ -293,8 +425,62 @@ def requisition_in_scope(requisition, shops, profile) -> bool:
     return requisition.lines.filter(shop_id__in=scope).exists()
 
 
-def list_requisitions(*, shops, profile, url_for, only_shop=None) -> list[dict]:
-    """Rows for the Requisitions list, newest first."""
+def whatsapp_share_url(text: str) -> str:
+    """wa.me share link — no recipient, WhatsApp's own picker opens."""
+    from urllib.parse import quote
+
+    return f"https://wa.me/?text={quote(text or '')}"
+
+
+def requisition_share_text(document: dict, url: str = "") -> str:
+    """Plain-text requisition for WhatsApp — mirrors the printed sheet."""
+    lines = [
+        f"{document['title']} {document['number']} — {document['company_name']}",
+        (
+            f"Shop: {document.get('shop_label') or '—'} · "
+            f"Requested by: {document.get('requested_by') or '—'}"
+        ),
+        document.get("generated_display") or "",
+        "",
+    ]
+    for row in document.get("rows") or []:
+        unit = f" {row['unit']}" if row.get("unit") else ""
+        lines.append(
+            f"{row['no']}. {row['name']} — {row['qty_display']}{unit} "
+            f"@ {row['unit_price_display']} = {row['total_display']}"
+        )
+    lines.append(f"Total: {document.get('grand_total_display') or '—'}")
+    if document.get("status_label"):
+        lines.append(f"Status: {document['status_label']}")
+    if url:
+        lines += ["", url]
+    return "\n".join(lines)
+
+
+def requisition_row_share_text(requisition, url: str = "") -> str:
+    """Compact one-line summary for sharing from the requisitions list."""
+    count = requisition.item_count
+    text = (
+        f"Shelf stock requisition {requisition.number}\n"
+        f"{requisition.shop_label or 'Shelf shops'} · "
+        f"{requisition.requested_by_label or '—'} · "
+        f"{count} item{'s' if count != 1 else ''} · "
+        f"{_money_display(requisition.grand_total)} · "
+        f"{requisition.get_status_display()}"
+    )
+    if url:
+        text += f"\n{url}"
+    return text
+
+
+def list_requisitions(
+    *, shops, profile, url_for, only_shop=None
+) -> list[dict]:
+    """Rows for the Requisitions list, newest first.
+
+    ``url_for`` returns each row's printable doc URL — the doc page owns
+    the share / print / action links.
+    """
     from django.db.models import Q
 
     from .models import ShelfRequisition
@@ -317,14 +503,17 @@ def list_requisitions(*, shops, profile, url_for, only_shop=None) -> list[dict]:
             {
                 "pk": req.pk,
                 "number": req.number,
-                "created_display": req.created_at.strftime("%d %b %Y · %H:%M"),
+                "created_display": req.created_at.strftime(
+                    "%d %b %Y · %H:%M"
+                ),
                 "requested_by": req.requested_by_label or "—",
                 "shop_label": req.shop_label or "—",
                 "item_count": req.item_count,
                 "grand_total_display": _money_display(req.grand_total),
                 "status": req.status,
                 "status_label": req.get_status_display(),
-                "mine": req.requested_by_id == getattr(profile, "pk", None),
+                "mine": req.requested_by_id
+                == getattr(profile, "pk", None),
                 "doc_url": url_for(req),
             }
         )
@@ -384,6 +573,32 @@ def apply_requisition_action(requisition, *, action, actor):
     )
 
 
+def approve_requisition(requisition, *, actor, code=""):
+    """Approve a pending requisition from the printable doc page.
+
+    A viewer other than the raiser approves as themselves; anyone else —
+    typically the raiser holding the doc open for the approver — keys in
+    the approver's staff ID, the same rule the register modal applies.
+    """
+    code = (code or "").strip()
+    if code:
+        approver = resolve_requisition_approver(
+            code, requested_by_id=requisition.requested_by_id
+        )
+    elif actor is not None and requisition.requested_by_id != actor.pk:
+        approver = actor
+    else:
+        raise ValidationError(
+            "The approver can't be the person who raised the "
+            "requisition — ask another staff member for their ID."
+        )
+    submit_requisition(requisition, approver=approver)
+    return (
+        f"Requisition {requisition.number} approved and submitted to the "
+        "store managers and accounts."
+    )
+
+
 def document_from_requisition(requisition, company) -> dict:
     """Printable document dict built from the persisted requisition."""
     lines = [
@@ -414,16 +629,29 @@ def document_from_requisition(requisition, company) -> dict:
     document["status"] = requisition.status
     document["status_label"] = requisition.get_status_display()
     document["pk"] = requisition.pk
-    if requisition.actioned_by_id is not None:
-        actor = requisition.actioned_by
-        name = actor.user.get_full_name() or actor.user.username
-        label = f"{actor.employee_id} — {name}"
+    if (
+        requisition.approved_by_id is not None
+        or requisition.actioned_by_id is not None
+    ):
+        overrides = {}
+        if requisition.approved_by_id is not None:
+            overrides["Checked / approved by"] = (
+                requisition.approved_by_label
+                or _employee_label(requisition.approved_by)
+            )
+            document["approved_display"] = requisition.approved_at.strftime(
+                "%d %b %Y · %H:%M"
+            )
+        if requisition.actioned_by_id is not None:
+            actor = requisition.actioned_by
+            name = actor.user.get_full_name() or actor.user.username
+            overrides["Issued by"] = f"{actor.employee_id} — {name}"
+            document["actioned_display"] = requisition.actioned_at.strftime(
+                "%d %b %Y · %H:%M"
+            )
         document["signatures"] = tuple(
-            (role, label if role == "Issued by" else value)
+            (role, overrides.get(role, value))
             for role, value in document["signatures"]
-        )
-        document["actioned_display"] = requisition.actioned_at.strftime(
-            "%d %b %Y · %H:%M"
         )
     return document
 
@@ -481,3 +709,464 @@ def build_requisition_document(
             ("Received by", ""),
         ),
     }
+
+
+def requisition_pdf_filename(document: dict) -> str:
+    number = (document.get("number") or "requisition").strip() or "requisition"
+    return f"{number}.pdf"
+
+
+def build_requisition_pdf(document: dict, company=None) -> bytes:
+    """Branded A4 PDF mirroring the printable requisition sheet."""
+    from io import BytesIO
+    from pathlib import Path
+
+    from reportlab.lib import colors
+    from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import (
+        Image,
+        Paragraph,
+        SimpleDocTemplate,
+        Spacer,
+        Table,
+        TableStyle,
+    )
+
+    from core.pdf_fonts import (
+        MANROPE_PDF,
+        MANROPE_PDF_BOLD,
+        register_manrope_pdf_fonts,
+    )
+
+    register_manrope_pdf_fonts()
+
+    accent = colors.HexColor("#0f766e")
+    accent_deep = colors.HexColor("#115e59")
+    amber = colors.HexColor("#b54708")
+    red = colors.HexColor("#b42318")
+    ink = colors.HexColor("#101828")
+    muted = colors.HexColor("#475467")
+    line_soft = colors.HexColor("#d0d5dd")
+    head_fill = colors.HexColor("#f2f4f7")
+    row_alt = colors.HexColor("#f9fafb")
+
+    company_name = (
+        (document.get("company_name") or "MY-SHOP").strip() or "MY-SHOP"
+    )
+    logo_path = ""
+    if company is not None and getattr(company, "logo", None):
+        try:
+            logo_path = company.logo.path
+        except Exception:
+            logo_path = ""
+    if logo_path and not Path(logo_path).is_file():
+        logo_path = ""
+
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=13 * mm,
+        bottomMargin=13 * mm,
+        title=(
+            f"{document.get('title') or 'Requisition'} "
+            f"{document.get('number') or ''} — {company_name}"
+        ),
+        author=company_name,
+    )
+
+    base = getSampleStyleSheet()["Normal"]
+
+    def _esc(value) -> str:
+        return (
+            str(value if value is not None else "")
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        )
+
+    def _style(name, **kw):
+        kw.setdefault("parent", base)
+        return ParagraphStyle(name, **kw)
+
+    p_company = _style(
+        "ReqCompany", fontName=MANROPE_PDF_BOLD, fontSize=13, leading=15,
+        textColor=ink,
+    )
+    p_contacts = _style(
+        "ReqContacts", fontName=MANROPE_PDF, fontSize=7, leading=9,
+        textColor=muted,
+    )
+    p_kicker = _style(
+        "ReqKicker", fontName=MANROPE_PDF_BOLD, fontSize=6, leading=7.5,
+        textColor=accent, alignment=TA_RIGHT,
+    )
+    p_title = _style(
+        "ReqTitle", fontName=MANROPE_PDF_BOLD, fontSize=11.5, leading=14,
+        textColor=ink, alignment=TA_RIGHT,
+    )
+    p_number = _style(
+        "ReqNumber", fontName=MANROPE_PDF_BOLD, fontSize=8.5, leading=10.5,
+        textColor=ink, alignment=TA_RIGHT,
+    )
+    p_meta = _style(
+        "ReqMeta", fontName=MANROPE_PDF, fontSize=7.5, leading=9.5,
+        textColor=muted, alignment=TA_RIGHT,
+    )
+    p_cell = _style(
+        "ReqCell", fontName=MANROPE_PDF, fontSize=7.2, leading=9,
+        textColor=ink,
+    )
+    p_cell_c = _style("ReqCellC", parent=p_cell, alignment=TA_CENTER)
+    p_cell_b = _style("ReqCellB", parent=p_cell, fontName=MANROPE_PDF_BOLD)
+    p_cell_r = _style("ReqCellR", parent=p_cell_b, alignment=TA_RIGHT)
+    p_head = _style(
+        "ReqHead", fontName=MANROPE_PDF_BOLD, fontSize=6.2, leading=8,
+        textColor=muted,
+    )
+    p_head_c = _style("ReqHeadC", parent=p_head, alignment=TA_CENTER)
+    p_head_r = _style("ReqHeadR", parent=p_head, alignment=TA_RIGHT)
+    p_sub = _style(
+        "ReqSub", fontName=MANROPE_PDF, fontSize=6.2, leading=8,
+        textColor=muted,
+    )
+    p_fact_label = _style(
+        "ReqFactLabel", fontName=MANROPE_PDF_BOLD, fontSize=5.8, leading=7,
+        textColor=muted,
+    )
+    p_fact_value = _style(
+        "ReqFactValue", fontName=MANROPE_PDF_BOLD, fontSize=9, leading=11,
+        textColor=ink,
+    )
+    p_note = _style(
+        "ReqNote", fontName=MANROPE_PDF, fontSize=7.5, leading=10,
+        textColor=ink,
+    )
+    p_sig_name = _style(
+        "ReqSigName", fontName=MANROPE_PDF_BOLD, fontSize=7.2, leading=9,
+        textColor=ink,
+    )
+    p_sig_role = _style(
+        "ReqSigRole", fontName=MANROPE_PDF_BOLD, fontSize=6, leading=8,
+        textColor=ink,
+    )
+    p_sig_hint = _style(
+        "ReqSigHint", fontName=MANROPE_PDF, fontSize=5.8, leading=7.5,
+        textColor=muted,
+    )
+    p_foot = _style(
+        "ReqFoot", fontName=MANROPE_PDF, fontSize=6.2, leading=8,
+        textColor=muted,
+    )
+
+    story = []
+
+    # ── Header: brand left, doc meta right ──
+    contacts = " · ".join(
+        bit
+        for bit in (
+            document.get("company_location"),
+            document.get("company_phone"),
+            document.get("company_email"),
+        )
+        if bit
+    )
+    left_cell = [Paragraph(_esc(company_name), p_company)]
+    if contacts:
+        left_cell.append(Paragraph(_esc(contacts), p_contacts))
+    if logo_path:
+        try:
+            logo = Image(
+                logo_path, width=11 * mm, height=11 * mm,
+                kind="proportional",
+            )
+            left_cell = Table(
+                [[logo, left_cell]],
+                colWidths=[14 * mm, None],
+                style=TableStyle(
+                    [
+                        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                        ("TOPPADDING", (0, 0), (-1, -1), 0),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                    ]
+                ),
+            )
+        except Exception:
+            pass
+
+    status_label = (document.get("status_label") or "").strip()
+    status_color = {
+        "pending": muted,
+        "submitted": amber,
+        "issued": accent_deep,
+        "cancelled": red,
+    }.get(document.get("status"), accent_deep)
+    right_cell = [
+        Paragraph("STOCK DOCUMENT", p_kicker),
+        Paragraph(
+            _esc(document.get("title") or "Shelf stock requisition"), p_title
+        ),
+        Paragraph(_esc(document.get("number") or ""), p_number),
+    ]
+    if status_label:
+        right_cell.append(
+            Paragraph(
+                _esc(status_label.upper()),
+                ParagraphStyle(
+                    "ReqStatus", parent=p_head_r,
+                    fontSize=6.8, textColor=status_color,
+                ),
+            )
+        )
+    right_cell.append(
+        Paragraph(_esc(document.get("generated_display") or ""), p_meta)
+    )
+
+    head = Table(
+        [[left_cell, right_cell]],
+        colWidths=[doc.width * 0.55, doc.width * 0.45],
+    )
+    head.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LINEBELOW", (0, 0), (-1, -1), 1.2, ink),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
+    story.append(head)
+    story.append(Spacer(1, 5 * mm))
+
+    # ── Fact boxes ──
+    facts = [
+        ("SHOP / SECTION", document.get("shop_label") or "—"),
+        ("REQUESTED BY", document.get("requested_by") or "—"),
+        ("ITEMS", str(document.get("item_count") or 0)),
+        ("TOTAL VALUE", document.get("grand_total_display") or "—"),
+    ]
+    fact_cells = [
+        [Paragraph(_esc(label), p_fact_label),
+         Paragraph(_esc(value), p_fact_value)]
+        for label, value in facts
+    ]
+    fact_row = Table([fact_cells], colWidths=[doc.width / 4.0] * 4)
+    fact_row.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), head_fill),
+                ("BOX", (0, 0), (-1, -1), 0.6, line_soft),
+                ("INNERGRID", (0, 0), (-1, -1), 0.6, line_soft),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    story.append(fact_row)
+    story.append(Spacer(1, 4 * mm))
+
+    # ── Lines grid ──
+    show_shop = bool(document.get("show_shop"))
+    headers = ["#", "Item"]
+    if show_shop:
+        headers.append("Shop")
+    headers += ["Unit", "On shelf", "Qty req.", "Unit price", "Total"]
+    numeric_idx = len(headers) - 4  # On shelf onward right-aligns
+
+    head_paras = [
+        Paragraph(
+            _esc(h),
+            p_head_c
+            if idx == 0
+            else (p_head_r if idx >= numeric_idx else p_head),
+        )
+        for idx, h in enumerate(headers)
+    ]
+    table_data = [head_paras]
+    for row in document.get("rows") or []:
+        item_cell = [Paragraph(_esc(row.get("name") or ""), p_cell_b)]
+        if row.get("category"):
+            item_cell.append(Paragraph(_esc(row["category"]), p_sub))
+        cells = [
+            Paragraph(_esc(row.get("no") or ""), p_cell_c),
+            item_cell,
+        ]
+        if show_shop:
+            cells.append(
+                Paragraph(_esc(row.get("shop_name") or "—"), p_cell)
+            )
+        cells += [
+            Paragraph(_esc(row.get("unit") or "—"), p_cell),
+            Paragraph(_esc(row.get("on_hand_display") or "—"), p_cell_r),
+            Paragraph(_esc(row.get("qty_display") or ""), p_cell_r),
+            Paragraph(_esc(row.get("unit_price_display") or ""), p_cell_r),
+            Paragraph(_esc(row.get("total_display") or ""), p_cell_r),
+        ]
+        table_data.append(cells)
+
+    footer = [Paragraph("", p_cell), Paragraph("Grand total", p_cell_b)]
+    if show_shop:
+        footer.append(Paragraph("", p_cell))
+    footer += [
+        Paragraph("", p_cell),
+        Paragraph("", p_cell_r),
+        Paragraph("", p_cell_r),
+        Paragraph("", p_cell_r),
+        Paragraph(_esc(document.get("grand_total_display") or "—"), p_cell_r),
+    ]
+    table_data.append(footer)
+
+    if show_shop:
+        widths = [0.05, 0.28, 0.12, 0.08, 0.12, 0.12, 0.12, 0.11]
+    else:
+        widths = [0.05, 0.37, 0.09, 0.14, 0.13, 0.11, 0.11]
+    grid = Table(
+        table_data,
+        colWidths=[doc.width * w for w in widths],
+        repeatRows=1,
+    )
+    grid.setStyle(
+        TableStyle(
+            [
+                ("GRID", (0, 0), (-1, -1), 0.5, ink),
+                ("BACKGROUND", (0, 0), (-1, 0), head_fill),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -2),
+                 [colors.white, row_alt]),
+                ("BACKGROUND", (0, -1), (-1, -1), head_fill),
+                ("LINEABOVE", (0, -1), (-1, -1), 1.0, ink),
+            ]
+        )
+    )
+    story.append(grid)
+
+    if document.get("note"):
+        story.append(Spacer(1, 3 * mm))
+        note = Table(
+            [[
+                Paragraph(
+                    f"<b>Note:</b> {_esc(document['note'])}", p_note
+                )
+            ]],
+            colWidths=[doc.width],
+        )
+        note.setStyle(
+            TableStyle(
+                [
+                    ("BOX", (0, 0), (-1, -1), 0.6, line_soft),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ]
+            )
+        )
+        story.append(note)
+
+    # ── Signatures ──
+    signatures = document.get("signatures") or []
+    if signatures:
+        story.append(Spacer(1, 8 * mm))
+        sig_w = (doc.width - 9 * mm) / len(signatures)
+        sig_cells = []
+        for role, name in signatures:
+            inner = Table(
+                [
+                    [Paragraph(_esc(name or ""), p_sig_name)],
+                    [Paragraph(_esc(role or ""), p_sig_role)],
+                    [Paragraph("Name / signature / date", p_sig_hint)],
+                ],
+                colWidths=[sig_w],
+            )
+            inner.setStyle(
+                TableStyle(
+                    [
+                        ("LINEBELOW", (0, 0), (-1, 0), 0.8, ink),
+                        ("TOPPADDING", (0, 0), (0, 0), 16),
+                        ("BOTTOMPADDING", (0, 0), (0, 0), 2),
+                        ("TOPPADDING", (0, 1), (-1, -1), 2),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ]
+                )
+            )
+            sig_cells.append(inner)
+        sig_table = Table(
+            [sig_cells],
+            colWidths=[sig_w + 3 * mm] * len(signatures),
+        )
+        sig_table.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 3 * mm),
+                ]
+            )
+        )
+        story.append(sig_table)
+
+    # ── Footer ──
+    story.append(Spacer(1, 5 * mm))
+    foot = Table(
+        [[
+            Paragraph(
+                _esc(
+                    f"{company_name} — generated "
+                    f"{document.get('generated_display') or ''}"
+                ),
+                p_foot,
+            ),
+            Paragraph(
+                _esc(document.get("shop_label") or "Shelf stock"),
+                ParagraphStyle(
+                    "ReqFootR", parent=p_foot, alignment=TA_RIGHT
+                ),
+            ),
+        ]],
+        colWidths=[doc.width * 0.6, doc.width * 0.4],
+    )
+    foot.setStyle(
+        TableStyle(
+            [
+                ("LINEABOVE", (0, 0), (-1, -1), 0.5, line_soft),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
+    story.append(foot)
+
+    doc.build(story)
+    return buffer.getvalue()
+
+
+def requisition_pdf_response(document: dict, company=None):
+    """Attachment response streaming the requisition's A4 PDF."""
+    from django.http import HttpResponse
+
+    response = HttpResponse(
+        build_requisition_pdf(document, company),
+        content_type="application/pdf",
+    )
+    response["Content-Disposition"] = (
+        f'attachment; filename="{requisition_pdf_filename(document)}"'
+    )
+    return response

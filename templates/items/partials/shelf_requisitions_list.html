@@ -1,12 +1,18 @@
-{# Submitted shelf requisitions — the shared inbox for store managers and
-   accounts. Rendered on both shelf stock pages. #}
+{% comment %}
+  Submitted shelf requisitions — the shared inbox for store managers and
+  accounts. Rendered on both shelf stock pages.
+{% endcomment %}
 <section class="store-stock-panel store-stock-panel--list req-panel" aria-labelledby="req-list-title">
   <div class="store-stock-panel-head store-stock-panel-head--list">
     <div>
       <h3 id="req-list-title">Submitted requisitions</h3>
-      <p>Requisitions raised on the shelf stock pages — open one to print it or mark it issued.</p>
+      <p>Open one to print it or mark it issued.</p>
     </div>
-    {% if requisition_url %}
+    {% if requisition_modal %}
+    <button type="button" class="store-stock-btn store-stock-btn--primary" data-modal-open="shelf-requisition">
+      <i data-lucide="clipboard-pen" aria-hidden="true"></i> New requisition
+    </button>
+    {% elif requisition_url %}
     <a class="store-stock-btn store-stock-btn--primary" href="{{ requisition_url }}">
       <i data-lucide="clipboard-pen" aria-hidden="true"></i> New requisition
     </a>
@@ -19,13 +25,9 @@
       <thead>
         <tr>
           <th scope="col">Requisition</th>
-          <th scope="col">Submitted</th>
           <th scope="col">Requested by</th>
-          <th scope="col">Shop</th>
-          <th scope="col" class="store-stock-col-qty">Items</th>
           <th scope="col" class="store-stock-col-qty">Total</th>
           <th scope="col">Status</th>
-          <th scope="col" class="req-col-open"><span class="visually-hidden">Open</span></th>
         </tr>
       </thead>
       <tbody>
@@ -33,23 +35,18 @@
         <tr class="store-stock-row">
           <td data-label="Requisition">
             <a class="req-list-link" href="{{ row.doc_url }}"><strong>{{ row.number }}</strong></a>
+            <span class="req-sub">{{ row.created_display }}</span>
           </td>
-          <td data-label="Submitted">{{ row.created_display }}</td>
-          <td data-label="Requested by">{{ row.requested_by }}{% if row.mine %} <em class="req-mine">you</em>{% endif %}</td>
-          <td data-label="Shop">{{ row.shop_label }}</td>
-          <td class="store-stock-col-qty" data-label="Items">
-            <span class="store-stock-balance-pill">{{ row.item_count }}</span>
+          <td data-label="Requested by">
+            {{ row.requested_by }}{% if row.mine %} <em class="req-mine">you</em>{% endif %}
+            <span class="req-sub">{{ row.shop_label }}</span>
           </td>
           <td class="store-stock-col-qty" data-label="Total">
             <span class="req-line-total">{{ row.grand_total_display }}</span>
+            <span class="req-sub">{{ row.item_count }} item{{ row.item_count|pluralize }}</span>
           </td>
           <td data-label="Status">
             <span class="req-status req-status--{{ row.status }}">{{ row.status_label }}</span>
-          </td>
-          <td class="req-col-open" data-label="">
-            <a class="store-stock-btn store-stock-btn--ghost req-open" href="{{ row.doc_url }}">
-              <i data-lucide="printer" aria-hidden="true"></i> Open
-            </a>
           </td>
         </tr>
         {% endfor %}
@@ -59,8 +56,12 @@
   {% else %}
   <div class="store-stock-empty req-empty">
     <i data-lucide="files" aria-hidden="true"></i>
-    <p><strong>No requisitions yet.</strong> Requisitions submitted on the shelf stock pages land here for the store managers and accounts.</p>
-    {% if requisition_url %}
+    <p><strong>No requisitions yet.</strong> Requisitions submitted on the shelf stock pages land here.</p>
+    {% if requisition_modal %}
+    <button type="button" class="store-stock-btn store-stock-btn--primary" data-modal-open="shelf-requisition">
+      <i data-lucide="clipboard-pen" aria-hidden="true"></i> New requisition
+    </button>
+    {% elif requisition_url %}
     <a class="store-stock-btn store-stock-btn--primary" href="{{ requisition_url }}">
       <i data-lucide="clipboard-pen" aria-hidden="true"></i> New requisition
     </a>

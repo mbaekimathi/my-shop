@@ -3,8 +3,8 @@
 
   const moneyLabel = (value) => {
     const n = Number(value || 0);
-    if (!Number.isFinite(n)) return "0";
-    return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    if (!Number.isFinite(n)) return "KSh 0";
+    return `KSh ${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   };
 
   const refreshIcons = () => {
@@ -45,6 +45,46 @@
     });
   });
 
+  // ── Register popup: the sidebar action opens the editor modal ──
+  const reqModal = document.querySelector("[data-modal='shelf-requisition']");
+  if (reqModal) {
+    document.body.appendChild(reqModal);
+    const setReqModalOpen = (open) => {
+      reqModal.hidden = !open;
+      reqModal.setAttribute("aria-hidden", open ? "false" : "true");
+      const anyOpen = document.querySelector(
+        ".workspace-modal:not([hidden])"
+      );
+      document.body.classList.toggle(
+        "workspace-modal-open",
+        Boolean(anyOpen)
+      );
+      if (open) {
+        refreshIcons();
+        window.setTimeout(() => {
+          reqModal.querySelector("[data-req-add-input]")?.focus();
+        }, 40);
+      }
+    };
+    document
+      .querySelectorAll('[data-modal-open="shelf-requisition"]')
+      .forEach((trigger) => {
+        trigger.addEventListener("click", (event) => {
+          event.preventDefault();
+          setReqModalOpen(true);
+        });
+      });
+    reqModal.querySelectorAll("[data-modal-close]").forEach((el) => {
+      el.addEventListener("click", (event) => {
+        event.preventDefault();
+        setReqModalOpen(false);
+      });
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !reqModal.hidden) setReqModalOpen(false);
+    });
+  }
+
   // ── Requisition editor ──
   const root = document.querySelector("[data-req-root]");
   if (!root) return;
@@ -55,16 +95,50 @@
   } catch (_error) {
     options = [];
   }
+  // Shop names only earn a place on the line when the scope spans shops.
+  const multiShop =
+    new Set(options.map((o) => o.shop_name).filter(Boolean)).size > 1;
+
   const tbody = document.querySelector("[data-req-lines]");
   const template = document.querySelector("[data-req-template]");
+  const tableEl = document.querySelector("[data-req-table]");
   const emptyEl = document.querySelector("[data-req-empty]");
   const grandEl = document.querySelector("[data-req-grand]");
   const grandLabelEl = document.querySelector("[data-req-grand-label]");
   const countEl = document.querySelector("[data-req-count]");
-  const addInput = document.querySelector("[data-req-add-input]");
-  const addBtn = document.querySelector("[data-req-add]");
-  const addCustomBtn = document.querySelector("[data-req-add-custom]");
+  const picker = root.querySelector(".req-picker");
+  const addInput = root.querySelector("[data-req-add-input]");
+  const resultsEl = root.querySelector("[data-req-results]");
+  const submitBtn = document.querySelector("[data-req-submit]");
+  const approvePop = document.querySelector("[data-req-approve-pop]");
+  const approverInput = approvePop?.querySelector(
+    "[data-req-approver-input]"
+  );
+  const approveBtn = approvePop?.querySelector("[data-req-approve-btn]");
+  const approveStatus = approvePop?.querySelector(
+    "[data-req-approve-status]"
+  );
+  const codeField = approvePop?.querySelector("[data-req-approver-code]");
+  const registerPop = document.querySelector("[data-req-register-pop]");
+  const regNameInput = registerPop?.querySelector("[data-req-reg-name]");
+  const regUnitInput = registerPop?.querySelector("[data-req-reg-unit]");
+  const regShopSelect = registerPop?.querySelector("[data-req-reg-shop]");
+  const regBtn = registerPop?.querySelector("[data-req-register-btn]");
+  const regStatus = registerPop?.querySelector("[data-req-reg-status]");
   if (!tbody || !template) return;
+
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(
+      /[&<>"']/g,
+      (ch) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        }[ch])
+    );
 
   const rows = () => [...tbody.querySelectorAll("[data-req-line]")];
 
@@ -72,6 +146,7 @@
     const list = rows();
     const count = list.length;
     if (emptyEl) emptyEl.hidden = count > 0;
+    if (tableEl) tableEl.hidden = count === 0;
     if (countEl) {
       countEl.textContent = `${count} item${count === 1 ? "" : "s"}`;
     }
@@ -93,6 +168,7 @@
     if (grandLabelEl) {
       grandLabelEl.textContent = `Total ${moneyLabel(grand)}`;
     }
+    if (submitBtn) submitBtn.disabled = count === 0;
   };
 
   const addLine = (option, { custom = false, name = "" } = {}) => {
@@ -101,11 +177,12 @@
     const nameHidden = row.querySelector("[data-req-name]");
     const nameLabel = row.querySelector("[data-req-name-label]");
     const nameEdit = row.querySelector("[data-req-name-edit]");
+    const tagEl = row.querySelector("[data-req-tag]");
     const subEl = row.querySelector("[data-req-sub]");
-    const shopEl = row.querySelector("[data-req-shop]");
-    const onHandEl = row.querySelector("[data-req-onhand]");
     const unitInput = row.querySelector('input[name="line_unit"]');
+    const unitChip = row.querySelector("[data-req-unit-chip]");
     const qtyInput = row.querySelector("[data-req-qty]");
+    const priceInput = row.querySelector("[data-req-price]");
 
     if (custom) {
       // Free-text line: empty line_item_id + the name input posts line_name.
@@ -119,40 +196,44 @@
         nameEdit.required = true;
         nameEdit.value = name;
       }
+      if (tagEl) tagEl.hidden = false;
+      if (unitChip) unitChip.remove();
+      if (unitInput) unitInput.hidden = false;
     } else if (option) {
       if (idField) idField.value = option.id;
       if (nameHidden) nameHidden.value = option.name;
       if (nameLabel) nameLabel.textContent = option.name;
       if (subEl) {
-        subEl.textContent = option.category || "";
-        subEl.hidden = !option.category;
+        const bits = [];
+        if (option.category) bits.push(option.category);
+        if (option.on_hand_display) {
+          bits.push(`On shelf ${option.on_hand_display}`);
+        }
+        if (multiShop && option.shop_name) bits.push(option.shop_name);
+        subEl.textContent = bits.join(" · ");
+        subEl.hidden = !bits.length;
       }
-      if (shopEl) shopEl.textContent = option.shop_name || "—";
-      if (onHandEl) {
-        onHandEl.textContent = option.on_hand_display || "—";
-      }
+      // Shelf items post their own unit and show it as a chip — only
+      // custom lines get an editable unit input.
       if (unitInput) unitInput.value = option.unit || "";
+      if (unitChip) {
+        unitChip.textContent = option.unit || "";
+        unitChip.hidden = !option.unit;
+      }
+      // Known shelf items ghost their last buying price into the unit
+      // price field — the manager still types the price for this doc.
+      if (priceInput) {
+        priceInput.placeholder = option.last_buying_price_display || "0.00";
+      }
       if (nameEdit) nameEdit.remove();
     } else {
       return;
     }
     tbody.appendChild(row);
     refreshIcons();
+    onLinesChanged();
     syncState();
     (custom ? nameEdit : qtyInput)?.focus();
-  };
-
-  const findOption = (text) => {
-    const needle = (text || "").trim().toLowerCase();
-    if (!needle) return null;
-    return (
-      options.find(
-        (option) =>
-          (option.name || "").trim().toLowerCase() === needle ||
-          `${option.name} · ${option.shop_name}`.trim().toLowerCase() ===
-            needle
-      ) || null
-    );
   };
 
   const existingItemIds = () =>
@@ -162,37 +243,143 @@
         .filter(Boolean)
     );
 
-  const submitAdd = () => {
-    const text = (addInput?.value || "").trim();
-    const option = findOption(text);
-    if (option) {
-      if (existingItemIds().has(String(option.id))) {
-        const row = rows().find(
-          (r) =>
-            r.querySelector('input[name="line_item_id"]')?.value ===
-            String(option.id)
-        );
-        row?.querySelector("[data-req-qty]")?.focus();
-      } else {
-        addLine(option);
-      }
-      if (addInput) addInput.value = "";
-      return;
-    }
-    if (text) {
-      addLine(null, { custom: true, name: text });
-      if (addInput) addInput.value = "";
-    }
+  const hideResults = () => {
+    if (!resultsEl) return;
+    resultsEl.hidden = true;
+    addInput?.setAttribute("aria-expanded", "false");
   };
 
-  addBtn?.addEventListener("click", submitAdd);
-  addCustomBtn?.addEventListener("click", () =>
-    addLine(null, { custom: true, name: (addInput?.value || "").trim() })
-  );
+  const pickOption = (option) => {
+    addLine(option);
+    if (addInput) addInput.value = "";
+    hideResults();
+  };
+
+  const pickCustom = (name) => {
+    addLine(null, { custom: true, name });
+    if (addInput) addInput.value = "";
+    hideResults();
+  };
+
+  // Type-to-search suggestions: they only open once something is typed.
+  // Typed text that isn't an exact item leads the list as a new custom
+  // line; the matching shelf items sit below it.
+  const renderResults = () => {
+    if (!resultsEl || !addInput) return;
+    const needle = addInput.value.trim().toLowerCase();
+    if (!needle) {
+      // Clear stale options so Enter can't pick a hidden result.
+      resultsEl.replaceChildren();
+      hideResults();
+      return;
+    }
+    const picked = existingItemIds();
+    const exact = options.some(
+      (option) => (option.name || "").trim().toLowerCase() === needle
+    );
+    resultsEl.replaceChildren();
+    // Typed text that isn't an exact item leads the list as a custom
+    // line — Enter then commits the name the user typed, and picking a
+    // real item is one click on the matches below.
+    if (!exact) {
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "item-combo-result";
+      addBtn.innerHTML = `
+        <span class="item-combo-result-main">
+          <span class="item-combo-result-name">Add “${escapeHtml(
+            addInput.value.trim()
+          )}”</span>
+          <span class="item-combo-result-cat">New item — not on shelf</span>
+        </span>
+        <span class="item-combo-result-tag">New</span>`;
+      addBtn.addEventListener("click", () =>
+        pickCustom(addInput.value.trim())
+      );
+      resultsEl.appendChild(addBtn);
+      if (registerPop) {
+        const regRow = document.createElement("button");
+        regRow.type = "button";
+        regRow.className = "item-combo-result req-register-row";
+        regRow.innerHTML = `
+          <span class="item-combo-result-main">
+            <span class="item-combo-result-name">Register “${escapeHtml(
+              addInput.value.trim()
+            )}”</span>
+            <span class="item-combo-result-cat">New shelf item — saved to the shelf list</span>
+          </span>
+          <span class="item-combo-result-tag">Register</span>`;
+        regRow.addEventListener("click", () =>
+          openRegisterPop(addInput.value.trim())
+        );
+        resultsEl.appendChild(regRow);
+      }
+    }
+    options
+      .filter((option) => {
+        const hay = `${option.name} ${option.category || ""} ${
+          option.shop_name || ""
+        }`.toLowerCase();
+        return hay.includes(needle);
+      })
+      .slice(0, 8)
+      .forEach((option) => {
+      const taken = picked.has(String(option.id));
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "item-combo-result";
+      btn.disabled = taken;
+      const meta = [
+        option.category,
+        option.on_hand_display ? `On shelf ${option.on_hand_display}` : "",
+        multiShop ? option.shop_name : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      btn.innerHTML = `
+        <span class="item-combo-result-main">
+          <span class="item-combo-result-name">${escapeHtml(option.name)}</span>
+          ${meta ? `<span class="item-combo-result-cat">${escapeHtml(meta)}</span>` : ""}
+        </span>
+        ${
+          taken
+            ? '<span class="item-combo-result-tag">Added</span>'
+            : option.last_buying_price_display
+              ? `<span class="item-combo-result-price">${escapeHtml(option.last_buying_price_display)}</span>`
+              : ""
+        }`;
+      btn.addEventListener("click", () => pickOption(option));
+      resultsEl.appendChild(btn);
+    });
+    if (!resultsEl.children.length) {
+      const empty = document.createElement("p");
+      empty.className = "item-combo-result-empty";
+      empty.textContent = "No matching items.";
+      resultsEl.appendChild(empty);
+    }
+    resultsEl.hidden = false;
+    addInput.setAttribute("aria-expanded", "true");
+  };
+
+  addInput?.addEventListener("focus", renderResults);
+  addInput?.addEventListener("input", renderResults);
   addInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      // Close just the suggestions — don't let it bubble to the modal's
+      // own Escape handler.
+      event.stopPropagation();
+      hideResults();
+      return;
+    }
     if (event.key !== "Enter") return;
     event.preventDefault();
-    submitAdd();
+    renderResults();
+    resultsEl
+      ?.querySelector(".item-combo-result:not(:disabled)")
+      ?.click();
+  });
+  document.addEventListener("click", (event) => {
+    if (!picker?.contains(event.target)) hideResults();
   });
 
   tbody.addEventListener("click", (event) => {
@@ -200,10 +387,12 @@
     if (!btn) return;
     event.preventDefault();
     btn.closest("[data-req-line]")?.remove();
+    onLinesChanged();
     syncState();
   });
 
   tbody.addEventListener("input", (event) => {
+    onLinesChanged();
     if (
       event.target.matches("[data-req-qty]") ||
       event.target.matches("[data-req-price]")
@@ -213,12 +402,182 @@
   });
 
   const form = root.closest("form") || document.querySelector("form");
+
+  // ── Approval popup: submit asks for the approver's staff ID; a valid
+  // code stamps it on the requisition and the form goes through. The doc
+  // link itself is generated automatically when the requisition saves. ──
+  const setApproveStatus = (text, isError = false) => {
+    if (!approveStatus) return;
+    approveStatus.textContent = text || "";
+    approveStatus.classList.toggle("is-error", Boolean(isError));
+    approveStatus.hidden = !text;
+  };
+
+  const setApprovePopOpen = (open) => {
+    if (!approvePop) return;
+    approvePop.hidden = !open;
+    if (open) {
+      refreshIcons();
+      setApproveStatus("");
+      window.setTimeout(() => approverInput?.focus(), 40);
+    }
+  };
+
+  // Editing the lines voids a code already keyed in — the approver signs
+  // off on what they saw.
+  function onLinesChanged() {
+    if (codeField) codeField.value = "";
+  }
+
+  const postForm = async (fields) => {
+    const data = new FormData(form);
+    data.delete("req_submit");
+    Object.entries(fields).forEach(([key, value]) => data.set(key, value));
+    try {
+      const resp = await fetch(
+        form.getAttribute("action") || window.location.href,
+        {
+          method: "POST",
+          body: data,
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+        }
+      );
+      const payload = await resp.json().catch(() => ({}));
+      return { ok: resp.ok && payload.ok !== false, payload };
+    } catch (_error) {
+      return { ok: false, payload: {} };
+    }
+  };
+
+  const verifyApprover = async () => {
+    const code = (approverInput?.value || "").trim();
+    if (!code) {
+      setApproveStatus("Enter the approver's 6-digit staff ID.", true);
+      approverInput?.focus();
+      return;
+    }
+    if (approveBtn) approveBtn.disabled = true;
+    setApproveStatus("Checking the staff ID…");
+    const { ok, payload } = await postForm({
+      req_verify: "1",
+      login_code: code,
+    });
+    if (approveBtn) approveBtn.disabled = false;
+    if (!ok) {
+      setApproveStatus(
+        payload.error || "That staff ID was not accepted.",
+        true
+      );
+      approverInput?.focus();
+      return;
+    }
+    if (codeField) codeField.value = code;
+    setApprovePopOpen(false);
+    form?.requestSubmit(submitBtn || undefined);
+  };
+
+  approveBtn?.addEventListener("click", verifyApprover);
+  approvePop
+    ?.querySelectorAll("[data-req-approve-close]")
+    .forEach((el) =>
+      el.addEventListener("click", () => setApprovePopOpen(false))
+    );
+  approverInput?.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    verifyApprover();
+  });
+  approvePop?.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    // Close just the popup — don't bubble to the modal's Escape handler.
+    event.stopPropagation();
+    setApprovePopOpen(false);
+  });
+
+  // ── Register popup: a typed name that isn't on the shelf can be saved
+  // as a real shelf item, then it joins the requisition like a pick. ──
+  const setRegStatus = (text, isError = false) => {
+    if (!regStatus) return;
+    regStatus.textContent = text || "";
+    regStatus.classList.toggle("is-error", Boolean(isError));
+    regStatus.hidden = !text;
+  };
+
+  const setRegisterPopOpen = (open) => {
+    if (!registerPop) return;
+    registerPop.hidden = !open;
+    if (open) {
+      refreshIcons();
+      setRegStatus("");
+      window.setTimeout(() => regNameInput?.focus(), 40);
+    }
+  };
+
+  const openRegisterPop = (name) => {
+    hideResults();
+    if (regNameInput) regNameInput.value = name || "";
+    setRegisterPopOpen(true);
+  };
+
+  const registerItem = async () => {
+    const name = (regNameInput?.value || "").trim();
+    if (!name) {
+      setRegStatus("Enter the item name.", true);
+      regNameInput?.focus();
+      return;
+    }
+    if (regBtn) regBtn.disabled = true;
+    setRegStatus("Registering the item…");
+    const { ok, payload } = await postForm({
+      req_register: "1",
+      req_reg_name: name,
+      req_reg_unit: (regUnitInput?.value || "").trim(),
+      req_reg_shop: regShopSelect?.value || "",
+    });
+    if (regBtn) regBtn.disabled = false;
+    if (!ok) {
+      setRegStatus(
+        payload.error || "Couldn't register that item.",
+        true
+      );
+      regNameInput?.focus();
+      return;
+    }
+    if (payload.item) options.push(payload.item);
+    setRegisterPopOpen(false);
+    pickOption(payload.item);
+  };
+
+  regBtn?.addEventListener("click", registerItem);
+  registerPop
+    ?.querySelectorAll("[data-req-register-close]")
+    .forEach((el) =>
+      el.addEventListener("click", () => setRegisterPopOpen(false))
+    );
+  [regNameInput, regUnitInput].forEach((input) =>
+    input?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      registerItem();
+    })
+  );
+  registerPop?.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    // Close just the popup — don't bubble to the modal's Escape handler.
+    event.stopPropagation();
+    setRegisterPopOpen(false);
+  });
+
   form?.addEventListener("submit", (event) => {
     if (!rows().length) {
       event.preventDefault();
       if (emptyEl) emptyEl.hidden = false;
       addInput?.focus();
+      return;
     }
+    if (codeField?.value) return;
+    event.preventDefault();
+    setApprovePopOpen(true);
   });
 
   syncState();
