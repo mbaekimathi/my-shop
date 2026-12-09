@@ -11736,6 +11736,7 @@ def _manual_report_output(
         "item_count": document["item_count"],
         "period_label": document["period_label"],
         "sheet_label": sheet_label,
+        "shop_label": shop_label,
         "approved_by": payload.get("approved_by") or "—",
         "approved_at": payload.get("approved_at") or "",
         "requested_by": payload.get("requested_by") or "",
