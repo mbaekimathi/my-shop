@@ -11155,7 +11155,7 @@ def _shelf_manual_report_page(
 
     from django.utils import timezone
 
-    from .models import ShelfManualReportEntry
+    from .models import ShelfManualReportApproval, ShelfManualReportEntry
     from .movement_page import _movement_report_output_flags
     from .shelf_manual_report import (
         build_manual_report_rows,
@@ -11192,25 +11192,22 @@ def _shelf_manual_report_page(
 
     if request.method == "POST":
         next_url = _report_url()
-        if (
-            (request.POST.get("list") or "").strip().lower() == "saved"
-            and selected_shop is not None
-        ):
-            # Inline edits posted from the saved-days archive return to it
-            # (still expanded on the edited day).
+        action = (request.POST.get("manual_action") or "").strip().lower()
+        from_saved = (request.POST.get("list") or "").strip().lower() == "saved"
+        if from_saved and selected_shop is not None:
+            # Inline edits / approvals posted from the saved-days archive
+            # return to it (still expanded on the edited day).
             next_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
             filter_shop = (
                 request.POST.get("filter_shop_id") or ""
             ).strip()
             if filter_shop:
                 next_url += f"&shop_id={filter_shop}"
-            next_url += (
-                f"&edit={selected_shop.pk}-{report_date.isoformat()}"
-            )
-        if (
-            (request.POST.get("manual_action") or "").strip().lower()
-            == "approve"
-        ):
+            if action != "approve":
+                next_url += (
+                    f"&edit={selected_shop.pk}-{report_date.isoformat()}"
+                )
+        if action == "approve":
             return _manual_report_approve(
                 request,
                 profile,
@@ -11220,6 +11217,7 @@ def _shelf_manual_report_page(
                 day_start=day_start,
                 day_end=day_end,
                 next_url=next_url,
+                from_saved=from_saved,
             )
         if not can_edit:
             messages.error(
@@ -11323,6 +11321,20 @@ def _shelf_manual_report_page(
         )
         saved_days = list_saved_report_days(shops=shops, shop=saved_shop)
 
+        # Approvals per listed day (purchases sheet) drive the share
+        # modal's state and the row's Approved badge.
+        approvals = {}
+        day_shops = [day["shop"] for day in saved_days if day["shop"]]
+        if day_shops:
+            for approval in ShelfManualReportApproval.objects.filter(
+                shop__in=day_shops,
+                report_date__in=[day["report_date"] for day in saved_days],
+                sheet="purchases",
+            ):
+                approvals[(approval.shop_id, approval.report_date)] = (
+                    approval
+                )
+
         saved_base = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
         saved_filter_qs = (
             f"&shop_id={saved_shop.pk}" if saved_shop is not None else ""
@@ -11384,6 +11396,16 @@ def _shelf_manual_report_page(
                 day["edit_url"] = (
                     f"{saved_base}{saved_filter_qs}&edit={day['edit_key']}"
                 )
+                day["pdf_name"] = _manual_report_pdf_name(
+                    day["shop"].name, day["report_date"], "purchases"
+                )
+                approval = approvals.get(
+                    (day["shop"].pk, day["report_date"])
+                )
+                if approval is not None:
+                    payload = approval.payload or {}
+                    day["approved_by"] = payload.get("approved_by") or "—"
+                    day["approved_at"] = payload.get("approved_at") or ""
         return render(
             request,
             "items/manual_report_saved.html",
@@ -11504,12 +11526,16 @@ def _manual_report_approve(
     day_start,
     day_end,
     next_url,
+    from_saved=False,
 ):
     """Second-employee sign-off for the manual report print/share.
 
     The approver signs in with their employee ID + password (must be a
     different active employee); on success the saved sheet is frozen into
     ``ShelfManualReportApproval.payload`` — the document that prints.
+    ``from_saved`` posts come from the saved-days archive and return
+    there with ``?approve_day`` / ``?approved_day`` set so its share
+    modal reopens on that day.
     """
     import re
 
@@ -11523,7 +11549,13 @@ def _manual_report_approve(
         build_manual_report_rows,
     )
 
-    retry_url = f"{next_url}&approve=1"
+    if from_saved and shop is not None:
+        day_key = f"{shop.pk}-{report_date.isoformat()}"
+        retry_url = f"{next_url}&approve_day={day_key}"
+        success_url = f"{next_url}&approved_day={day_key}"
+    else:
+        retry_url = f"{next_url}&approve=1"
+        success_url = f"{next_url}&approved=1"
     if shop is None:
         messages.error(request, "Pick a shop first.")
         return redirect(next_url)
@@ -11568,9 +11600,10 @@ def _manual_report_approve(
         day_end=day_end,
         report_date=report_date,
     )
-    if not report.get("rows"):
+    if not any(row.get("saved") for row in report.get("rows") or []):
         messages.error(
-            request, "Nothing to approve — the sheet has no items."
+            request,
+            "Nothing to approve — save the sheet's lines first.",
         )
         return redirect(next_url)
     approval = approve_manual_report(
@@ -11589,7 +11622,7 @@ def _manual_report_approve(
         f"Report approved by {approved_by} — it can now be printed or "
         "shared.",
     )
-    return redirect(f"{next_url}&approved=1")
+    return redirect(success_url)
 
 
 def _manual_report_output(
@@ -11680,30 +11713,38 @@ def _manual_report_output(
         count_unit="item",
         kind_label="Manual shelf report",
     )
-    return render(
-        request,
-        "items/movement_report_print.html",
-        {
-            "document": document,
-            "tables": _movement_print_tables(document),
-            "paper": paper,
-            "kicker": "Stock management · Manual report",
-            "count_unit": "item",
-            "title": "Manual shelf report",
-            "subtitle": (
-                f"{shop_label} · {document['period_label']} · "
-                f"{sheet_label} sheet — {approved_line}"
-            ),
-            "movement_count": document["item_count"],
-            "a4_page_estimate": estimate["a4_page_estimate"],
-            "printed_at": generated_at,
-            "company_name": meta["company_name"],
-            "company_phone": meta["company_phone"],
-            "company_email": meta["company_email"],
-            "company_location": meta["company_location"],
-            "auto_print": auto_print,
-        },
-    )
+    context = {
+        "document": document,
+        "tables": _movement_print_tables(document),
+        "paper": paper,
+        "kicker": "Stock management · Manual report",
+        "count_unit": "item",
+        "title": "Manual shelf report",
+        "subtitle": (
+            f"{shop_label} · {document['period_label']} · "
+            f"{sheet_label} sheet"
+        ),
+        "movement_count": document["item_count"],
+        "a4_page_estimate": estimate["a4_page_estimate"],
+        "printed_at": generated_at,
+        "company_name": meta["company_name"],
+        "company_phone": meta["company_phone"],
+        "company_email": meta["company_email"],
+        "company_location": meta["company_location"],
+        "auto_print": auto_print,
+        # Extras for the branded manual-report sheet
+        "item_count": document["item_count"],
+        "period_label": document["period_label"],
+        "sheet_label": sheet_label,
+        "approved_by": payload.get("approved_by") or "—",
+        "approved_at": payload.get("approved_at") or "",
+        "requested_by": payload.get("requested_by") or "",
+    }
+    # Thermal paper keeps the compact shared sheet; A4 gets the branded one.
+    if paper in ("80", "58"):
+        context["subtitle"] += f" — {approved_line}"
+        return render(request, "items/movement_report_print.html", context)
+    return render(request, "items/manual_report_print.html", context)
 
 
 def _shelf_requisition_dispatch(

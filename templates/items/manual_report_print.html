@@ -1,0 +1,365 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title|default:"Manual shelf report" }} — {{ company_name }}</title>
+  <link rel="stylesheet" href="{% static 'css/fonts.css' %}?v=20261019-assets">
+  <style>
+    :root {
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --line-strong: #cbd5e1;
+      --accent: #0f766e;
+      --accent-ink: #115e59;
+      --accent-soft: #d9f3ee;
+      --accent-mist: #eef8f6;
+      --surface: #ffffff;
+      --page: #eef2f4;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 18px 14px 30px;
+      background: var(--page);
+      color: var(--ink);
+      font: 500 10pt/1.45 "Manrope", system-ui, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .print-toolbar {
+      display: flex;
+      gap: 0.5rem;
+      max-width: 205mm;
+      margin: 0 auto 0.8rem;
+    }
+    .print-toolbar button {
+      min-height: 2.35rem;
+      padding: 0.4rem 0.95rem;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .print-toolbar button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .mrp-sheet {
+      max-width: 205mm;
+      margin: 0 auto;
+      padding: 11mm 12mm 10mm;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 10px 34px rgba(15, 23, 42, 0.09);
+      overflow: hidden;
+    }
+
+    /* ===== Header ===== */
+    .mrp-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      padding-bottom: 0.85rem;
+      border-bottom: 2px solid var(--ink);
+    }
+    .mrp-kicker {
+      margin: 0 0 0.2rem;
+      font-size: 0.66rem;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    .mrp-head h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      line-height: 1.15;
+    }
+    .mrp-sub {
+      margin: 0.3rem 0 0;
+      font-size: 0.84rem;
+      font-weight: 650;
+      color: var(--muted);
+    }
+    .mrp-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 0.3rem;
+      text-align: right;
+      font-size: 0.76rem;
+      white-space: nowrap;
+    }
+    .mrp-meta strong { font-size: 0.85rem; font-weight: 800; }
+    .mrp-chips {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.3rem;
+      margin-top: 0.2rem;
+    }
+    .mrp-chip {
+      padding: 0.16rem 0.55rem;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 750;
+      color: var(--muted);
+      background: #fff;
+    }
+    .mrp-chip.is-accent {
+      border-color: var(--accent);
+      color: var(--accent-ink);
+      background: var(--accent-soft);
+    }
+
+    /* ===== Approval banner ===== */
+    .mrp-approval {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      margin: 0.8rem 0;
+      padding: 0.6rem 0.85rem;
+      border: 1px solid #a7e6d4;
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      background: linear-gradient(90deg, var(--accent-mist), #fff 75%);
+    }
+    .mrp-approval-icon {
+      display: grid;
+      place-items: center;
+      width: 1.9rem;
+      height: 1.9rem;
+      flex: none;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 0.95rem;
+      font-weight: 800;
+    }
+    .mrp-approval strong {
+      display: block;
+      font-size: 0.8rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--accent-ink);
+    }
+    .mrp-approval p {
+      margin: 0.1rem 0 0;
+      font-size: 0.8rem;
+      font-weight: 650;
+      color: var(--ink);
+    }
+    .mrp-approval p span { color: var(--muted); font-weight: 550; }
+
+    /* ===== Table ===== */
+    .mrp-section { margin: 0.4rem 0 0.9rem; }
+    .mrp-section h2 {
+      margin: 0 0 0.45rem;
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    table.mrp-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      border: 1px solid var(--line-strong);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.8rem;
+    }
+    .mrp-table thead th {
+      padding: 0.5rem 0.65rem;
+      background: var(--ink);
+      color: #fff;
+      font-size: 0.66rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      text-align: left;
+    }
+    .mrp-table thead th.num { text-align: right; }
+    .mrp-table td {
+      padding: 0.42rem 0.65rem;
+      border-top: 1px solid var(--line);
+      font-weight: 600;
+      vertical-align: top;
+    }
+    .mrp-table tbody tr:nth-child(even) td { background: #f8fafc; }
+    .mrp-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mrp-table tr.is-total td {
+      background: var(--accent-soft);
+      border-top: 2px solid var(--accent);
+      font-weight: 800;
+      color: var(--accent-ink);
+    }
+
+    /* ===== Sign-off ===== */
+    .mrp-sign {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.8rem;
+      margin: 1.1rem 0 0.5rem;
+    }
+    .mrp-sign-box {
+      padding: 0.65rem 0.8rem 0.55rem;
+      border: 1px dashed var(--line-strong);
+      border-radius: 10px;
+      background: #fbfdfe;
+    }
+    .mrp-sign-box > span {
+      display: block;
+      font-size: 0.62rem;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .mrp-sign-box > p {
+      margin: 0.25rem 0 0;
+      min-height: 1rem;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .mrp-sign-box > em {
+      display: block;
+      margin-top: 0.9rem;
+      border-top: 1px solid var(--ink);
+      padding-top: 0.2rem;
+      font-size: 0.6rem;
+      font-style: normal;
+      color: var(--muted);
+    }
+
+    .mrp-foot {
+      margin-top: 0.8rem;
+      padding-top: 0.55rem;
+      border-top: 1px solid var(--line);
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    @media print {
+      body { padding: 0; background: #fff; }
+      .print-toolbar { display: none !important; }
+      @page { size: A4; margin: 8mm; }
+      .mrp-sheet {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="print-toolbar">
+    <button type="button" class="primary" onclick="window.print()">Print / Save PDF</button>
+    <button type="button" onclick="window.close()">Close</button>
+  </div>
+
+  <div class="mrp-sheet">
+    <header class="mrp-head">
+      <div>
+        <p class="mrp-kicker">{{ kicker|default:"Stock management" }}</p>
+        <h1>{{ title|default:"Manual shelf report" }}</h1>
+        <p class="mrp-sub">{{ subtitle }}</p>
+      </div>
+      <div class="mrp-meta">
+        <strong>{{ company_name }}</strong>
+        <span>Generated {{ printed_at|date:"d M Y · H:i" }}</span>
+        <div class="mrp-chips">
+          <span class="mrp-chip">{{ item_count }} item{{ item_count|pluralize }}</span>
+          <span class="mrp-chip">{{ sheet_label }} sheet</span>
+          <span class="mrp-chip is-accent">Approved</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="mrp-approval">
+      <span class="mrp-approval-icon" aria-hidden="true">✓</span>
+      <div>
+        <strong>Approved document</strong>
+        <p>
+          {{ approved_by }}
+          <span>{% if approved_at %}· {{ approved_at }}{% endif %}{% if requested_by %} · requested by {{ requested_by }}{% endif %}</span>
+        </p>
+      </div>
+    </div>
+
+    {% for table in tables %}
+    <section class="mrp-section">
+      <h2>{{ table.title }}</h2>
+      <table class="mrp-table">
+        <thead>
+          <tr>
+            {% for header in table.headers %}
+            <th{% if forloop.counter0 >= 1 %} class="num"{% endif %}>{{ header }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in table.rows %}
+          <tr{% if row.is_total %} class="is-total"{% endif %}>
+            {% for cell in row.cells %}
+            <td{% if cell.num %} class="num"{% endif %}>{{ cell.value }}</td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endfor %}
+
+    <div class="mrp-sign">
+      <div class="mrp-sign-box">
+        <span>Prepared by</span>
+        <p>{{ requested_by|default:"—" }}</p>
+        <em>Signature</em>
+      </div>
+      <div class="mrp-sign-box">
+        <span>Approved by</span>
+        <p>{{ approved_by }}</p>
+        <em>Signature</em>
+      </div>
+    </div>
+
+    <footer class="mrp-foot">
+      <span>{{ company_name }}{% if company_phone or company_email %} · {{ company_phone }}{% if company_phone and company_email %} · {% endif %}{{ company_email }}{% endif %}</span>
+      <span>Manual shelf report · {{ period_label }}</span>
+    </footer>
+  </div>
+
+  {% if auto_print %}
+  <script>
+    window.addEventListener("load", () => {
+      window.setTimeout(() => window.print(), 120);
+    });
+  </script>
+  {% endif %}
+</body>
+</html>

@@ -308,8 +308,8 @@
           <h2 id="manual-report-print-title">Print manual report</h2>
           <p class="stock-print-lead">
             {{ selected_shop.name }} · {{ manual_date|date:"d M Y" }} ·
-            {{ manual_sheet_label }} sheet ·
-            {{ manual_report.row_count }} item{{ manual_report.row_count|pluralize }}
+            {{ manual_sheet_label }} sheet · the report lists the
+            {{ manual_report.saved_count }} saved line{{ manual_report.saved_count|pluralize }}
           </p>
         </div>
         <button

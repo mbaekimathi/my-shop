@@ -176,9 +176,14 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
     saved sheet into `ShelfManualReportApproval.payload`
     (`approve_manual_report` / `build_manual_report_document` /
     `manual_report_approval_for` in `items/shelf_manual_report.py`;
-    unique per shop·date·sheet, a new approval re-snapshots). Only then
-    do `?print=1&paper=a4` (`_manual_report_output` → the shared
-    `items/movement_report_print.html` sheet) and `?download=1`
+    unique per shop·date·sheet, a new approval re-snapshots). The
+    payload lists **saved lines only** (plus a Total row) — approving
+    with nothing saved is rejected. Only then
+    do `?print=1&paper=a4` (`_manual_report_output` → the branded
+    `items/manual_report_print.html` sheet for A4 — dark table header,
+    approval banner, signature blocks — while `paper=80|58` keeps the
+    shared `items/movement_report_print.html` thermal sheet) and
+    `?download=1`
     (`build_stock_report_pdf` with `title_override` /
     `approval_label` kwargs) render — both redirect to `&approve=1`
     when unapproved, and always output the frozen snapshot, so later
@@ -186,6 +191,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
     `navigator.share` with the fetched PDF file, falling back to a PDF
     download + prefilled wa.me text; `?approved=1` / `?approve=1` in
     the URL auto-reopen the modal.
+  - The **saved-days archive offers the same flow per row**: each day's
+    share icon (`data-saved-share`) opens `manual-saved-share` — the
+    same approve form → print/PDF/WhatsApp actions once that day's
+    purchases sheet is approved (the row shows an `Approved` badge).
+    Posts carry `list=saved` so `_manual_report_approve` redirects back
+    to the archive with `?approve_day=` / `?approved_day=<shop>-<date>`,
+    which the modal JS uses to reopen on the right day.
   Tests:
   `shops/tests/test_shelf_stock.py::ShelfManualReportTests`.
 - The **stock-management item report** (`?mode=report` item tab,

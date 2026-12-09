@@ -2878,10 +2878,24 @@ class ShelfManualReportTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("approve=1", response["Location"])
 
-    def test_manual_report_approve_then_print_and_pdf(self):
+    def test_manual_report_approve_needs_a_saved_line(self):
         from items.models import ShelfManualReportApproval
 
         self._stocked_shelf()
+        self._approver()
+        response = self._approve_post("910011", "approver-pass")
+        self.assertEqual(response.status_code, 302)
+        # Nothing saved → nothing to approve.
+        self.assertNotIn("approved=1", response["Location"])
+        self.assertFalse(ShelfManualReportApproval.objects.exists())
+
+    def test_manual_report_approve_then_print_and_pdf(self):
+        from items.models import ShelfManualReportApproval
+
+        self._saved_day()
+        # A second, unsaved shelf item must stay off the approved report —
+        # the document lists the day's affected (saved) items only.
+        ShelfItem.objects.create(shop=self.shop, name="Extras", unit="pcs")
         approver = self._approver()
         response = self._approve_post("910011", "approver-pass")
         self.assertEqual(response.status_code, 302)
@@ -2890,12 +2904,19 @@ class ShelfManualReportTests(TestCase):
         self.assertEqual(approval.approved_by, approver)
         self.assertEqual(approval.requested_by, self.manager)
         self.assertEqual(approval.sheet, "purchases")
+        # The frozen document: one saved item + the Total row.
+        self.assertEqual(approval.payload["item_count"], 1)
+        self.assertEqual(len(approval.payload["rows"]), 2)
+        self.assertNotIn(
+            "Extras", [row[0] for row in approval.payload["rows"]]
+        )
 
         page = self.client.get(self._page_url(print="1", paper="a4"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Manual shelf report")
         self.assertContains(page, "Crates")
         self.assertContains(page, "Approved by")
+        self.assertNotContains(page, "Extras")
 
         pdf = self.client.get(self._page_url(download="1"))
         self.assertEqual(pdf.status_code, 200)
@@ -2906,7 +2927,7 @@ class ShelfManualReportTests(TestCase):
     def test_manual_report_approve_rejects_self_and_bad_credentials(self):
         from items.models import ShelfManualReportApproval
 
-        self._stocked_shelf()
+        self._saved_day()
         self._approver()
         # The requesting employee can't approve their own report.
         response = self._approve_post("830055", "store-pass")
@@ -2934,16 +2955,15 @@ class ShelfManualReportTests(TestCase):
             ShelfManualReportEntry,
         )
 
-        shelf = self._stocked_shelf()
+        shelf, today, entry = self._saved_day()
         self._approver()
-        today = timezone.localdate()
         self._approve_post("910011", "approver-pass")
         approval = ShelfManualReportApproval.objects.get(shop=self.shop)
         crates_row = next(
             row for row in approval.payload["rows"] if "Crates" in row[0]
         )
-        # Closing column is the last cell — system balance 30 at approve time.
-        self.assertEqual(crates_row[-1], "30")
+        # Closing column is the last cell — the saved 23 at approve time.
+        self.assertEqual(crates_row[-1], "23")
 
         # A later save changes the sheet…
         self.client.post(
@@ -2954,21 +2974,21 @@ class ShelfManualReportTests(TestCase):
                 f"purchases-{shelf.pk}": "10",
                 f"usage-{shelf.pk}": "4",
                 f"sales-{shelf.pk}": "500",
-                f"closing-{shelf.pk}": "23",
+                f"closing-{shelf.pk}": "26",
             },
         )
         self.assertEqual(
             ShelfManualReportEntry.objects.get(
                 shelf_item=shelf
             ).closing,
-            Decimal("23"),
+            Decimal("26"),
         )
         # …but the approved snapshot still prints the frozen figures.
         approval.refresh_from_db()
         crates_row = next(
             row for row in approval.payload["rows"] if "Crates" in row[0]
         )
-        self.assertEqual(crates_row[-1], "30")
+        self.assertEqual(crates_row[-1], "23")
         page = self.client.get(self._page_url(print="1", paper="a4"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Crates")
@@ -3050,3 +3070,40 @@ class ShelfManualReportTests(TestCase):
         self.assertEqual(page.status_code, 200)
         # No saved lines for that day → nothing to edit inline.
         self.assertIsNone(page.context["manual_edit"])
+
+    def test_manual_report_saved_list_approve_and_share(self):
+        """The archive row offers approve → print/PDF/WhatsApp."""
+        from items.models import ShelfManualReportApproval
+
+        _shelf, today, _entry = self._saved_day()
+        self._approver()
+
+        # Before approval: share affordance, no badge.
+        page = self.client.get(self._page_url(list="saved"))
+        self.assertContains(page, "data-saved-share")
+        self.assertNotContains(page, "manual-report-approved-badge")
+
+        # Approving from the archive returns there with the day flagged.
+        response = self._approve_post(
+            "910011",
+            "approver-pass",
+            list="saved",
+            filter_shop_id=str(self.shop.pk),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("list=saved", response["Location"])
+        self.assertIn(
+            f"approved_day={self.shop.pk}-{today.isoformat()}",
+            response["Location"],
+        )
+        self.assertTrue(
+            ShelfManualReportApproval.objects.filter(
+                shop=self.shop, report_date=today
+            ).exists()
+        )
+
+        # The row now carries the badge + the share urls.
+        page = self.client.get(self._page_url(list="saved"))
+        self.assertContains(page, "manual-report-approved-badge")
+        self.assertContains(page, "data-print-url")
+        self.assertContains(page, "data-pdf-url")

@@ -339,7 +339,11 @@ def _profile_label(profile) -> str:
 
 def build_manual_report_document(*, report, shop, report_date, sheet):
     """Frozen print payload for a manual report — the table the approver
-    signs off on (headers + display rows incl. the Total row, all strings)."""
+    signs off on (headers + display rows incl. the Total row, all strings).
+
+    Only items with a saved line are listed — the approved report shows
+    the day's affected items, not every shelf item.
+    """
     expected = sheet == "expected"
     add_label = "Expected" if expected else "Purchases"
     headers = (
@@ -385,27 +389,42 @@ def build_manual_report_document(*, report, shop, report_date, sheet):
             row["closing_display"],
         ]
 
-    rows = [_row_cells(row) for row in report.get("rows") or []]
-    totals = report.get("totals") or {}
+    saved_rows = [
+        row for row in report.get("rows") or [] if row.get("saved")
+    ]
+    rows = [_row_cells(row) for row in saved_rows]
     if rows:
+        add_key = "expected" if expected else "purchases"
+        total_key = "total_expected" if expected else "total_purchases"
+        var_key = (
+            "variation_expected" if expected else "variation_purchases"
+        )
+        sums = {
+            key: sum((row[key] for row in saved_rows), Decimal("0"))
+            for key in (
+                "opening",
+                add_key,
+                total_key,
+                "usage",
+                "total_sales",
+                var_key,
+                "closing",
+            )
+        }
         totals_pair = (
-            [totals["expected_display"], totals["opening_display"]]
+            [_qty_display(sums[add_key]), _qty_display(sums["opening"])]
             if expected
-            else [totals["opening_display"], totals["purchases_display"]]
+            else [_qty_display(sums["opening"]), _qty_display(sums[add_key])]
         )
         rows.append(
             [
                 "Total",
                 *totals_pair,
-                totals["total_expected_display"]
-                if expected
-                else totals["total_purchases_display"],
-                totals["usage_display"],
-                totals["total_sales_display"],
-                totals["variation_expected_display"]
-                if expected
-                else totals["variation_purchases_display"],
-                totals["closing_display"],
+                _qty_display(sums[total_key]),
+                _qty_display(sums["usage"]),
+                _money_display(sums["total_sales"]),
+                _signed_display(sums[var_key]),
+                _qty_display(sums["closing"]),
             ]
         )
     return {
@@ -413,7 +432,7 @@ def build_manual_report_document(*, report, shop, report_date, sheet):
         "sheet_label": add_label,
         "shop_label": (getattr(shop, "name", "") or "").strip(),
         "period_label": f"{report_date:%d %b %Y}",
-        "item_count": report.get("row_count") or 0,
+        "item_count": len(saved_rows),
         "headers": headers,
         "rows": rows,
     }

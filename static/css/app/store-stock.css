@@ -3270,6 +3270,36 @@ tr[data-item-row][hidden] + tr[data-shelf-row-inputs] {
   }
 }
 
+/* Saved-days archive (?list=saved) — approve / share affordances. */
+.manual-report-approved-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: 0.45rem;
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--ss-accent);
+  background: var(--ss-accent-soft);
+  color: var(--ss-accent-ink);
+  font-style: normal;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  vertical-align: 1px;
+}
+
+.manual-report-approved-badge i,
+.manual-report-approved-badge svg {
+  width: 0.72rem;
+  height: 0.72rem;
+}
+
+button.manual-report-open {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
 /* Saved-days inline editor (?list=saved&edit=<shop>-<date>). */
 .manual-report-open.is-active {
   background: var(--ss-accent-soft);
