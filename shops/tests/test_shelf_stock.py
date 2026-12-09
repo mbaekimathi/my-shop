@@ -2972,3 +2972,81 @@ class ShelfManualReportTests(TestCase):
         page = self.client.get(self._page_url(print="1", paper="a4"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Crates")
+
+    def _saved_day(self, **fields):
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()
+        today = timezone.localdate()
+        defaults = {
+            "shelf_item": shelf,
+            "shop": self.shop,
+            "report_date": today,
+            "purchases": 10,
+            "usage": 5,
+            "total_sales": Decimal("500"),
+            "closing": 23,
+            "updated_by": self.manager,
+        }
+        defaults.update(fields)
+        entry = ShelfManualReportEntry.objects.create(**defaults)
+        return shelf, today, entry
+
+    def test_manual_report_saved_list_inline_edit(self):
+        shelf, today, _ = self._saved_day()
+        edit_url = (
+            self._page_url(list="saved")
+            + f"&edit={self.shop.pk}-{today.isoformat()}"
+        )
+        page = self.client.get(edit_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, f'name="usage-{shelf.pk}"')
+        self.assertContains(page, "Editing")
+        # Items without a saved line stay out of the inline editor.
+        unsaved = ShelfItem.objects.create(
+            shop=self.shop, name="Extras", unit="pcs"
+        )
+        page = self.client.get(edit_url)
+        self.assertNotContains(page, f'name="usage-{unsaved.pk}"')
+
+    def test_manual_report_saved_list_inline_edit_saves(self):
+        shelf, today, entry = self._saved_day()
+        response = self.client.post(
+            self._page_url(list="saved"),
+            {
+                "list": "saved",
+                "sheet": "purchases",
+                "shop_id": self.shop.pk,
+                "filter_shop_id": str(self.shop.pk),
+                "date": today.isoformat(),
+                f"purchases-{shelf.pk}": "12",
+                f"usage-{shelf.pk}": "6",
+                f"sales-{shelf.pk}": "600",
+                f"closing-{shelf.pk}": "26",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("list=saved", response["Location"])
+        self.assertIn(
+            f"edit={self.shop.pk}-{today.isoformat()}",
+            response["Location"],
+        )
+        entry.refresh_from_db()
+        self.assertEqual(entry.purchases, Decimal("12"))
+        self.assertEqual(entry.usage, Decimal("6"))
+        self.assertEqual(entry.total_sales, Decimal("600"))
+        self.assertEqual(entry.closing, Decimal("26"))
+
+    def test_manual_report_saved_list_edit_ignores_unsaved_day(self):
+        self._stocked_shelf()
+        from django.utils import timezone
+
+        page = self.client.get(
+            self._page_url(list="saved")
+            + f"&edit={self.shop.pk}-{timezone.localdate().isoformat()}"
+        )
+        self.assertEqual(page.status_code, 200)
+        # No saved lines for that day → nothing to edit inline.
+        self.assertIsNone(page.context["manual_edit"])

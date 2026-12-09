@@ -13,7 +13,7 @@
       <div class="manual-report-title">
         <h2>Saved daily reports</h2>
         <p class="manual-report-sub">
-          {% if manual_saved_shop %}{{ manual_saved_shop.name }} — {% endif %}days with a saved shelf sheet. Open a day to view or update it.
+          {% if manual_saved_shop %}{{ manual_saved_shop.name }} — {% endif %}days with a saved shelf sheet. Open a day to view it, or edit its lines inline.
         </p>
       </div>
     </div>
@@ -59,7 +59,7 @@
       </thead>
       <tbody>
         {% for day in manual_saved_days %}
-        <tr class="store-stock-row">
+        <tr class="store-stock-row{% if manual_edit and manual_edit.key == day.edit_key %} is-editing{% endif %}">
           <td data-label="Day">
             <a class="manual-report-day-link" href="{{ day.url }}">{{ day.report_date|date:"D, d M Y" }}</a>
           </td>
@@ -68,11 +68,96 @@
           <td class="store-stock-col-qty" data-label="Sales">{{ day.sales_total_display }}</td>
           <td data-label="Last saved">{{ day.last_saved|date:"d M Y, H:i" }}</td>
           <td class="manual-report-open-col">
-            <a class="manual-report-open" href="{{ day.url }}" aria-label="Open report for {{ day.report_date|date:'d M Y' }}">
+            {% if manual_can_edit and day.edit_url %}
+            <a
+              class="manual-report-open{% if manual_edit and manual_edit.key == day.edit_key %} is-active{% endif %}"
+              href="{% if manual_edit and manual_edit.key == day.edit_key %}{{ manual_edit_cancel_url }}{% else %}{{ day.edit_url }}{% endif %}"
+              aria-label="Edit saved lines for {{ day.report_date|date:'d M Y' }}"
+              title="{% if manual_edit and manual_edit.key == day.edit_key %}Close editor{% else %}Edit lines inline{% endif %}"
+            >
+              <i data-lucide="pencil-line" aria-hidden="true"></i>
+            </a>
+            {% endif %}
+            <a class="manual-report-open" href="{{ day.url }}" aria-label="Open report for {{ day.report_date|date:'d M Y' }}" title="Open the day sheet">
               <i data-lucide="chevron-right" aria-hidden="true"></i>
             </a>
           </td>
         </tr>
+        {% if manual_edit and manual_edit.key == day.edit_key %}
+        <tr class="manual-report-edit-row">
+          <td colspan="6">
+            <form method="post" class="manual-report-inline-edit">
+              {% csrf_token %}
+              <input type="hidden" name="list" value="saved">
+              <input type="hidden" name="sheet" value="purchases">
+              <input type="hidden" name="shop_id" value="{{ manual_edit.shop.pk }}">
+              <input type="hidden" name="filter_shop_id" value="{% if manual_saved_shop %}{{ manual_saved_shop.pk }}{% endif %}">
+              <input type="hidden" name="date" value="{{ manual_edit.date_value }}">
+              <p class="manual-report-edit-lead">
+                Editing <strong>{{ manual_edit.shop.name }}</strong> ·
+                {{ manual_edit.date|date:"d M Y" }} —
+                {{ manual_edit.rows|length }} saved line{{ manual_edit.rows|length|pluralize }}.
+                Opening is set on the <a href="{{ day.url }}">day sheet</a>.
+              </p>
+              <div class="manual-report-edit-table store-stock-table-wrap">
+                <table class="store-stock-table manual-report-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Item</th>
+                      <th scope="col" class="store-stock-col-qty" title="From the movement trail — edit on the day sheet">Opening</th>
+                      <th scope="col" class="store-stock-col-qty">Purchases</th>
+                      <th scope="col" class="store-stock-col-qty">Usage</th>
+                      <th scope="col" class="store-stock-col-qty">Sales</th>
+                      <th scope="col" class="store-stock-col-qty">Closing</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for row in manual_edit.rows %}
+                    <tr class="store-stock-row">
+                      <td data-label="Item">
+                        <span class="store-stock-item-name">{{ row.name }}</span>
+                        {% if row.is_suspended %}<em class="manual-report-suspended">Suspended</em>{% endif %}
+                      </td>
+                      <td class="store-stock-col-qty" data-label="Opening">{{ row.opening_display }}</td>
+                      <td class="store-stock-col-qty" data-label="Purchases">
+                        <label class="low-stock-threshold-field is-manual">
+                          <span class="visually-hidden">Purchases for {{ row.name }}</span>
+                          <input type="number" name="purchases-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.purchases_display }}">
+                        </label>
+                      </td>
+                      <td class="store-stock-col-qty" data-label="Usage">
+                        <label class="low-stock-threshold-field is-manual">
+                          <span class="visually-hidden">Usage for {{ row.name }}</span>
+                          <input type="number" name="usage-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.usage_display }}">
+                        </label>
+                      </td>
+                      <td class="store-stock-col-qty" data-label="Sales">
+                        <label class="low-stock-threshold-field is-manual">
+                          <span class="visually-hidden">Total sales for {{ row.name }}</span>
+                          <input type="number" name="sales-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.total_sales_display }}">
+                        </label>
+                      </td>
+                      <td class="store-stock-col-qty" data-label="Closing">
+                        <label class="low-stock-threshold-field is-manual">
+                          <span class="visually-hidden">Closing count for {{ row.name }}</span>
+                          <input type="number" name="closing-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.closing_display }}" title="System balance: {{ row.system_close_display }}">
+                        </label>
+                      </td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              <div class="manual-report-edit-actions">
+                <a class="btn btn--ghost" href="{{ manual_edit_cancel_url }}">Cancel</a>
+                <button type="submit" class="store-stock-btn store-stock-btn--primary">
+                  <i data-lucide="save" aria-hidden="true"></i> Save changes
+                </button>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endif %}
         {% endfor %}
       </tbody>
     </table>

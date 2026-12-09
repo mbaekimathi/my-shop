@@ -11193,6 +11193,21 @@ def _shelf_manual_report_page(
     if request.method == "POST":
         next_url = _report_url()
         if (
+            (request.POST.get("list") or "").strip().lower() == "saved"
+            and selected_shop is not None
+        ):
+            # Inline edits posted from the saved-days archive return to it
+            # (still expanded on the edited day).
+            next_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+            filter_shop = (
+                request.POST.get("filter_shop_id") or ""
+            ).strip()
+            if filter_shop:
+                next_url += f"&shop_id={filter_shop}"
+            next_url += (
+                f"&edit={selected_shop.pk}-{report_date.isoformat()}"
+            )
+        if (
             (request.POST.get("manual_action") or "").strip().lower()
             == "approve"
         ):
@@ -11294,6 +11309,8 @@ def _shelf_manual_report_page(
         )
 
     if _manual_report_saved_requested(request):
+        import re as _re
+
         from .shelf_manual_report import list_saved_report_days
 
         # The saved list filters only when a shop was picked — no shop_id
@@ -11305,12 +11322,68 @@ def _shelf_manual_report_page(
             else None
         )
         saved_days = list_saved_report_days(shops=shops, shop=saved_shop)
+
+        saved_base = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+        saved_filter_qs = (
+            f"&shop_id={saved_shop.pk}" if saved_shop is not None else ""
+        )
+
+        # ?edit=<shop_pk>-<YYYY-MM-DD> expands that saved day into an
+        # inline editor under its row — saved lines only.
+        manual_edit = None
+        edit_match = _re.match(
+            r"^(\d+)-(\d{4}-\d{2}-\d{2})$",
+            (request.GET.get("edit") or "").strip(),
+        )
+        if can_edit and edit_match:
+            edit_shop = shops_by_id.get(int(edit_match.group(1)))
+            try:
+                edit_date = datetime.strptime(
+                    edit_match.group(2), "%Y-%m-%d"
+                ).date()
+            except ValueError:
+                edit_date = None
+            if (
+                edit_shop is not None
+                and edit_date is not None
+                and ShelfManualReportEntry.objects.filter(
+                    shop=edit_shop, report_date=edit_date
+                ).exists()
+            ):
+                edit_start = timezone.make_aware(
+                    datetime.combine(edit_date, time.min), tz
+                )
+                edit_report = build_manual_report_rows(
+                    shop=edit_shop,
+                    day_start=edit_start,
+                    day_end=edit_start + timedelta(days=1),
+                    report_date=edit_date,
+                )
+                manual_edit = {
+                    "key": f"{edit_shop.pk}-{edit_date.isoformat()}",
+                    "shop": edit_shop,
+                    "date": edit_date,
+                    "date_value": edit_date.isoformat(),
+                    "rows": [
+                        row
+                        for row in edit_report["rows"]
+                        if row["saved"]
+                    ],
+                }
+
         for day in saved_days:
             day["url"] = (
                 f"{request.path}?mode=manual-report&tab=shelf"
                 f"&shop_id={day['shop'].pk if day['shop'] else ''}"
                 f"&date={day['report_date'].isoformat()}"
             )
+            if day["shop"] is not None:
+                day["edit_key"] = (
+                    f"{day['shop'].pk}-{day['report_date'].isoformat()}"
+                )
+                day["edit_url"] = (
+                    f"{saved_base}{saved_filter_qs}&edit={day['edit_key']}"
+                )
         return render(
             request,
             "items/manual_report_saved.html",
@@ -11322,6 +11395,9 @@ def _shelf_manual_report_page(
                 "manual_shops": shops,
                 "manual_saved_shop": saved_shop,
                 "manual_saved_days": saved_days,
+                "manual_can_edit": can_edit,
+                "manual_edit": manual_edit,
+                "manual_edit_cancel_url": saved_base + saved_filter_qs,
                 "manual_sheet_url": (
                     f"{request.path}?mode=manual-report&tab=shelf"
                     + (

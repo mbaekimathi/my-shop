@@ -3269,3 +3269,60 @@ tr[data-item-row][hidden] + tr[data-shelf-row-inputs] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Saved-days inline editor (?list=saved&edit=<shop>-<date>). */
+.manual-report-open.is-active {
+  background: var(--ss-accent-soft);
+  color: var(--ss-accent-ink);
+}
+
+.manual-report-edit-row > td {
+  padding: 0.7rem 0.85rem 0.9rem;
+  background: color-mix(in srgb, var(--ss-accent) 4%, var(--surface));
+  border-top: 0;
+}
+
+.manual-report-edit-lead {
+  margin: 0 0 0.6rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.manual-report-edit-lead a {
+  color: var(--ss-accent-ink);
+}
+
+.manual-report-edit-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 10px);
+  overflow-x: auto;
+  background: var(--surface);
+}
+
+.manual-report-edit-table .manual-report-table {
+  min-width: 34rem;
+}
+
+.manual-report-edit-table .low-stock-threshold-field input {
+  width: 4.6rem;
+}
+
+.manual-report-suspended {
+  font-style: normal;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-left: 0.35rem;
+}
+
+.manual-report-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 0.7rem;
+}
+
+.manual-report-edit-actions .btn,
+.manual-report-edit-actions .store-stock-btn {
+  min-height: 2.1rem;
+}

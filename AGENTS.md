@@ -159,7 +159,14 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `?list=saved` renders `items/manual_report_saved.html` — the archive
   of saved days (`list_saved_report_days`, one row per shop·day with
   line count / sales total / last saved, each linking back into the
-  sheet at `&shop_id=&date=`).
+  sheet at `&shop_id=&date=`). Days can also be **edited inline**:
+  `&edit=<shop_pk>-<date>` expands that day's row into an editable
+  block (`manual_edit` in the view — saved lines only, Opening stays
+  read-only with a link to the day sheet). The inline form posts the
+  usual `usage-<id>`/`purchases-<id>`/`sales-<id>`/`closing-<id>`
+  fields plus `list=saved` + `filter_shop_id`, and the POST handler
+  redirects back to the archive still expanded (permission-gated by
+  `can_edit` like the sheet).
   - A client-side **search box** (`data-manual-search`) filters rows by
     item/category — hidden rows still post on save.
   - **Print / share needs a second employee's approval**: "Print /
