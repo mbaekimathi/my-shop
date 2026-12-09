@@ -32,7 +32,7 @@ def detect_is_hosted(base_dir: Path) -> bool:
     argv0 = (sys.argv[0] if sys.argv else "").lower().replace("\\", "/")
     if "runserver" in sys.argv or "test" in sys.argv:
         return False
-    if "gunicorn" in argv0 or "uvicorn" in argv0:
+    if "gunicorn" in argv0 or "uvicorn" in argv0 or "waitress" in argv0:
         return True
 
     passenger_signals = (
@@ -148,6 +148,8 @@ def resolve_mysql_host(*, is_hosted: bool) -> str:
     raw = (os.getenv("MYSQL_HOST") or "").strip()
     if not raw:
         return "localhost" if is_hosted else "127.0.0.1"
-    if is_hosted and raw in {"127.0.0.1", "::1"}:
+    # On Windows there is no MySQL Unix socket — "localhost" can resolve to
+    # ::1 first and stall/refuse the TCP connect. Keep explicit TCP hosts.
+    if is_hosted and sys.platform != "win32" and raw in {"127.0.0.1", "::1"}:
         return "localhost"
     return raw
