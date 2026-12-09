@@ -6091,6 +6091,8 @@ def build_stock_report_pdf(
     report_rows: list | None = None,
     report_headers: list | None = None,
     report_numeric_from: int = 2,
+    title_override: str = "",
+    approval_label: str = "",
 ) -> bytes:
     """
     Compact branded A4 PDF for stock movements / stock report downloads.
@@ -6187,6 +6189,8 @@ def build_stock_report_pdf(
         title = "Stock Movement Report"
     else:
         title = "Stock Report"
+    if (title_override or "").strip():
+        title = title_override.strip()
     doc = SimpleDocTemplate(
         buffer,
         pagesize=page_size,
@@ -6520,6 +6524,8 @@ def build_stock_report_pdf(
                 f"Actual report · {event_filter_label} · {view_label} · "
                 f"{shop_label or 'All shops'}"
             )
+            if (approval_label or "").strip():
+                hero_sub_text += f" · Approved by {approval_label.strip()}"
         hero_left = [
             Paragraph(_esc(title), hero_title),
             Paragraph(_esc(hero_sub_text), hero_sub),

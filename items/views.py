@@ -11156,8 +11156,10 @@ def _shelf_manual_report_page(
     from django.utils import timezone
 
     from .models import ShelfManualReportEntry
+    from .movement_page import _movement_report_output_flags
     from .shelf_manual_report import (
         build_manual_report_rows,
+        manual_report_approval_for,
         parse_report_decimal,
         save_manual_report_rows,
     )
@@ -11190,6 +11192,20 @@ def _shelf_manual_report_page(
 
     if request.method == "POST":
         next_url = _report_url()
+        if (
+            (request.POST.get("manual_action") or "").strip().lower()
+            == "approve"
+        ):
+            return _manual_report_approve(
+                request,
+                profile,
+                shop=selected_shop,
+                report_date=report_date,
+                sheet=sheet,
+                day_start=day_start,
+                day_end=day_end,
+                next_url=next_url,
+            )
         if not can_edit:
             messages.error(
                 request,
@@ -11259,6 +11275,24 @@ def _shelf_manual_report_page(
             )
         return redirect(next_url)
 
+    # Print / PDF output renders the approved snapshot — a second employee
+    # must have signed off on the sheet first.
+    paper, _, wants_download = _movement_report_output_flags(request)
+    wants_print = bool(paper) or (
+        request.GET.get("print") or ""
+    ).strip() == "1"
+    if wants_print or wants_download:
+        return _manual_report_output(
+            request,
+            shop=selected_shop,
+            report_date=report_date,
+            sheet=sheet,
+            paper=paper or "a4",
+            download=wants_download,
+            auto_print=(request.GET.get("auto") or "").strip() == "1",
+            report_url=_report_url(),
+        )
+
     if _manual_report_saved_requested(request):
         from .shelf_manual_report import list_saved_report_days
 
@@ -11311,6 +11345,26 @@ def _shelf_manual_report_page(
               "totals": {}}
     )
 
+    approval = manual_report_approval_for(
+        shop=selected_shop, report_date=report_date, sheet=sheet
+    )
+    manual_approval = None
+    if approval is not None:
+        payload = approval.payload or {}
+        shop_label = payload.get("shop_label") or (
+            selected_shop.name if selected_shop else ""
+        )
+        manual_approval = {
+            "approved_by": payload.get("approved_by") or "—",
+            "approved_at": payload.get("approved_at") or "",
+            "requested_by": payload.get("requested_by") or "",
+            "print_url": f"{_report_url()}&print=1&paper=a4&auto=1",
+            "pdf_url": f"{_report_url()}&download=1",
+            "pdf_name": _manual_report_pdf_name(
+                shop_label, report_date, sheet
+            ),
+        }
+
     return render(
         request,
         "items/manual_report.html",
@@ -11324,6 +11378,10 @@ def _shelf_manual_report_page(
             "manual_date": report_date,
             "manual_date_value": report_date.isoformat(),
             "manual_sheet": sheet,
+            "manual_sheet_label": (
+                "Expected" if sheet == "expected" else "Purchases"
+            ),
+            "manual_approval": manual_approval,
             "manual_report": report,
             "manual_can_edit": can_edit,
             "manual_sheet_tabs": [
@@ -11342,6 +11400,232 @@ def _shelf_manual_report_page(
                     "active": sheet == "expected",
                 },
             ],
+        },
+    )
+
+
+def _manual_report_pdf_name(shop_label, report_date, sheet) -> str:
+    import re
+
+    safe_shop = (
+        re.sub(r"[^\w\-]+", "-", shop_label or "", flags=re.UNICODE)
+        .strip("-")
+        .lower()
+        or "shop"
+    )
+    return (
+        f"manual-report-{safe_shop}-{report_date.isoformat()}-{sheet}.pdf"
+    )
+
+
+def _manual_report_approve(
+    request,
+    profile,
+    *,
+    shop,
+    report_date,
+    sheet,
+    day_start,
+    day_end,
+    next_url,
+):
+    """Second-employee sign-off for the manual report print/share.
+
+    The approver signs in with their employee ID + password (must be a
+    different active employee); on success the saved sheet is frozen into
+    ``ShelfManualReportApproval.payload`` — the document that prints.
+    """
+    import re
+
+    from django.contrib.auth import authenticate
+
+    from employees.access import get_profile
+    from employees.throttle import get_client_ip, is_rate_limited
+
+    from .shelf_manual_report import (
+        approve_manual_report,
+        build_manual_report_rows,
+    )
+
+    retry_url = f"{next_url}&approve=1"
+    if shop is None:
+        messages.error(request, "Pick a shop first.")
+        return redirect(next_url)
+
+    approver_id = re.sub(r"\D+", "", request.POST.get("approver_id", ""))[:6]
+    password = request.POST.get("approver_password", "")
+    if len(approver_id) != 6 or not password:
+        messages.error(
+            request,
+            "Approver must enter their 6-digit employee ID and password.",
+        )
+        return redirect(retry_url)
+
+    if is_rate_limited(
+        "login", f"manual-approve:{get_client_ip(request)}:{approver_id}"
+    ):
+        messages.error(
+            request,
+            "Too many approval attempts — wait a moment and try again.",
+        )
+        return redirect(retry_url)
+
+    user = authenticate(request, username=approver_id, password=password)
+    approver = get_profile(user) if user is not None else None
+    if approver is None or not approver.is_active_employee:
+        messages.error(
+            request,
+            "Invalid employee ID or password — approval not recorded.",
+        )
+        return redirect(retry_url)
+    if approver.pk == profile.pk:
+        messages.error(
+            request,
+            "Another employee must approve — you can't approve your own "
+            "report.",
+        )
+        return redirect(retry_url)
+
+    report = build_manual_report_rows(
+        shop=shop,
+        day_start=day_start,
+        day_end=day_end,
+        report_date=report_date,
+    )
+    if not report.get("rows"):
+        messages.error(
+            request, "Nothing to approve — the sheet has no items."
+        )
+        return redirect(next_url)
+    approval = approve_manual_report(
+        shop=shop,
+        report_date=report_date,
+        sheet=sheet,
+        report=report,
+        requester=profile,
+        approver=approver,
+    )
+    approved_by = (approval.payload or {}).get("approved_by") or (
+        approver.employee_id
+    )
+    messages.success(
+        request,
+        f"Report approved by {approved_by} — it can now be printed or "
+        "shared.",
+    )
+    return redirect(f"{next_url}&approved=1")
+
+
+def _manual_report_output(
+    request,
+    *,
+    shop,
+    report_date,
+    sheet,
+    paper,
+    download,
+    auto_print,
+    report_url,
+):
+    """Print sheet / A4 PDF of the approved manual report snapshot."""
+    from .movement_page import (
+        _company_pdf_meta,
+        _movement_estimate_payload,
+        _movement_print_tables,
+    )
+    from .shelf_manual_report import manual_report_approval_for
+
+    approval = manual_report_approval_for(
+        shop=shop, report_date=report_date, sheet=sheet
+    )
+    payload = approval.payload if approval is not None else {}
+    if not payload.get("rows"):
+        messages.error(
+            request,
+            "Another employee must approve this report before it can be "
+            "printed or shared.",
+        )
+        return redirect(f"{report_url}&approve=1")
+
+    shop_label = payload.get("shop_label") or (
+        shop.name if shop is not None else ""
+    )
+    sheet_label = payload.get("sheet_label") or sheet
+    filename = _manual_report_pdf_name(shop_label, report_date, sheet)
+    approved_line = f"Approved by {payload.get('approved_by') or '—'}"
+    if payload.get("approved_at"):
+        approved_line += f" · {payload['approved_at']}"
+    generated_at = approval.updated_at
+
+    document = {
+        "filename": filename,
+        "page_mode": "report",
+        "report_kind": "actual",
+        "period_label": payload.get("period_label") or "",
+        "shop_label": shop_label,
+        "event_filter_label": "Manual report",
+        "view_label": sheet_label,
+        "generated_at": generated_at,
+        "item_count": payload.get("item_count") or 0,
+        "report_table_title": f"Manual shelf report — {sheet_label} sheet",
+        "report_table_subtitle": approved_line,
+        "report_numeric_from": 1,
+        "report_headers": payload.get("headers") or [],
+        "report_rows": payload.get("rows") or [],
+    }
+    meta = _company_pdf_meta()
+    if download:
+        pdf_bytes = build_stock_report_pdf(
+            company_name=meta["company_name"],
+            page_mode="report",
+            period_label=document["period_label"],
+            event_filter_label="Manual report",
+            view_label=sheet_label,
+            shop_label=shop_label,
+            report_kind="actual",
+            generated_at=generated_at,
+            logo_path=meta["logo_path"],
+            company_phone=meta["company_phone"],
+            company_email=meta["company_email"],
+            company_location=meta["company_location"],
+            report_headers=document["report_headers"],
+            report_rows=document["report_rows"],
+            report_numeric_from=1,
+            title_override="Manual Shelf Report",
+            approval_label=payload.get("approved_by") or "",
+        )
+        return _stock_report_pdf_response(
+            filename=filename, pdf_bytes=pdf_bytes
+        )
+
+    estimate = _movement_estimate_payload(
+        document,
+        document["report_rows"],
+        count_unit="item",
+        kind_label="Manual shelf report",
+    )
+    return render(
+        request,
+        "items/movement_report_print.html",
+        {
+            "document": document,
+            "tables": _movement_print_tables(document),
+            "paper": paper,
+            "kicker": "Stock management · Manual report",
+            "count_unit": "item",
+            "title": "Manual shelf report",
+            "subtitle": (
+                f"{shop_label} · {document['period_label']} · "
+                f"{sheet_label} sheet — {approved_line}"
+            ),
+            "movement_count": document["item_count"],
+            "a4_page_estimate": estimate["a4_page_estimate"],
+            "printed_at": generated_at,
+            "company_name": meta["company_name"],
+            "company_phone": meta["company_phone"],
+            "company_email": meta["company_email"],
+            "company_location": meta["company_location"],
+            "auto_print": auto_print,
         },
     )
 

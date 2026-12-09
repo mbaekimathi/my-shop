@@ -1377,6 +1377,55 @@ class ShelfManualReportEntry(models.Model):
         return f"Manual report {self.report_date} · {self.shelf_item_id}"
 
 
+class ShelfManualReportApproval(models.Model):
+    """A second employee's sign-off freezing a manual shelf day sheet.
+
+    ``payload`` is the printable snapshot approved at sign-off — print /
+    PDF / share always render this frozen document, so edits after
+    approval never leak into the approved copy.
+    """
+
+    shop = models.ForeignKey(
+        "shops.Shop",
+        on_delete=models.CASCADE,
+        related_name="shelf_manual_report_approvals",
+    )
+    report_date = models.DateField(db_index=True)
+    sheet = models.CharField(max_length=12, default="purchases")
+    payload = models.JSONField(default=dict)
+    requested_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    approved_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-report_date", "shop_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shop", "report_date", "sheet"],
+                name="uniq_shelf_manual_report_approval",
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"Manual report approval {self.report_date} · "
+            f"{self.shop_id} · {self.sheet}"
+        )
+
+
 class ShelfRequisitionStatus(models.TextChoices):
     PENDING = "pending", "Pending approval"
     SUBMITTED = "submitted", "Submitted"

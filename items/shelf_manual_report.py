@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from items.models import (
     ShelfItem,
+    ShelfManualReportApproval,
     ShelfManualReportEntry,
     ShelfStockMovement,
     ShelfStockMovementType,
@@ -321,3 +322,143 @@ def save_manual_report_rows(*, shop, report_date, posted, actor):
             )
             saved += 1
     return saved
+
+
+# ---------------------------------------------------------------------------
+# Approvals — a second employee freezes the sheet before it can be printed
+# or shared. The approved payload is what prints, never the live rows.
+# ---------------------------------------------------------------------------
+
+
+def _profile_label(profile) -> str:
+    if profile is None:
+        return ""
+    name = profile.user.get_full_name() or profile.user.username
+    return f"{profile.employee_id} — {name}"
+
+
+def build_manual_report_document(*, report, shop, report_date, sheet):
+    """Frozen print payload for a manual report — the table the approver
+    signs off on (headers + display rows incl. the Total row, all strings)."""
+    expected = sheet == "expected"
+    add_label = "Expected" if expected else "Purchases"
+    headers = (
+        ["Item", "Expected", "Opening", "Total", "Usage", "Sales",
+         "Variation", "Closing"]
+        if expected
+        else ["Item", "Opening", "Purchases", "Total", "Usage", "Sales",
+              "Variation", "Closing"]
+    )
+
+    def _row_cells(row):
+        label = row["name"]
+        unit = (row.get("unit") or "").strip()
+        if unit:
+            label = f"{label} · {unit}"
+        if row.get("is_suspended"):
+            label = f"{label} (suspended)"
+        add_qty = (
+            row["expected_display"] if expected else row["purchases_display"]
+        )
+        total = (
+            row["total_expected_display"]
+            if expected
+            else row["total_purchases_display"]
+        )
+        variation = (
+            row["variation_expected_display"]
+            if expected
+            else row["variation_purchases_display"]
+        )
+        pair = (
+            [add_qty, row["opening_display"]]
+            if expected
+            else [row["opening_display"], add_qty]
+        )
+        return [
+            label,
+            *pair,
+            total,
+            row["usage_display"],
+            row["total_sales_display"],
+            variation,
+            row["closing_display"],
+        ]
+
+    rows = [_row_cells(row) for row in report.get("rows") or []]
+    totals = report.get("totals") or {}
+    if rows:
+        totals_pair = (
+            [totals["expected_display"], totals["opening_display"]]
+            if expected
+            else [totals["opening_display"], totals["purchases_display"]]
+        )
+        rows.append(
+            [
+                "Total",
+                *totals_pair,
+                totals["total_expected_display"]
+                if expected
+                else totals["total_purchases_display"],
+                totals["usage_display"],
+                totals["total_sales_display"],
+                totals["variation_expected_display"]
+                if expected
+                else totals["variation_purchases_display"],
+                totals["closing_display"],
+            ]
+        )
+    return {
+        "sheet": sheet,
+        "sheet_label": add_label,
+        "shop_label": (getattr(shop, "name", "") or "").strip(),
+        "period_label": f"{report_date:%d %b %Y}",
+        "item_count": report.get("row_count") or 0,
+        "headers": headers,
+        "rows": rows,
+    }
+
+
+def approve_manual_report(
+    *, shop, report_date, sheet, report, requester, approver
+):
+    """Freeze the current sheet as the approved document for printing.
+
+    One approval per shop·day·sheet — a new approval replaces the
+    snapshot and the approver.
+    """
+    payload = build_manual_report_document(
+        report=report, shop=shop, report_date=report_date, sheet=sheet
+    )
+    now = timezone.localtime(timezone.now())
+    payload.update(
+        {
+            "requested_by": _profile_label(requester),
+            "approved_by": _profile_label(approver),
+            "approved_at": now.strftime("%d %b %Y · %H:%M"),
+        }
+    )
+    approval, _ = ShelfManualReportApproval.objects.update_or_create(
+        shop=shop,
+        report_date=report_date,
+        sheet=sheet,
+        defaults={
+            "payload": payload,
+            "requested_by": requester,
+            "approved_by": approver,
+        },
+    )
+    return approval
+
+
+def manual_report_approval_for(*, shop, report_date, sheet):
+    """The current approval for the shop·day·sheet, or None."""
+    if shop is None:
+        return None
+    return (
+        ShelfManualReportApproval.objects.select_related(
+            "approved_by__user", "requested_by__user"
+        )
+        .filter(shop=shop, report_date=report_date, sheet=sheet)
+        .first()
+    )

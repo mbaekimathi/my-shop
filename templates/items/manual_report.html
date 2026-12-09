@@ -41,6 +41,18 @@
       {% endfor %}
     </nav>
     {% endif %}
+    {% if manual_report.rows %}
+    <label class="manual-report-filter manual-report-search">
+      <span>Search</span>
+      <input
+        type="search"
+        data-manual-search
+        placeholder="Item or category…"
+        autocomplete="off"
+        aria-label="Search report items"
+      >
+    </label>
+    {% endif %}
     <form method="get" class="manual-report-filters">
       <input type="hidden" name="mode" value="manual-report">
       <input type="hidden" name="tab" value="shelf">
@@ -101,6 +113,7 @@
             data-manual-row
             data-opening="{{ row.opening }}"
             data-expected="{{ row.expected }}"
+            data-search-text="{{ row.name }} {{ row.category }}"
           >
             <td data-label="Item">
               <div class="store-stock-item-cell">
@@ -223,6 +236,9 @@
             </td>
           </tr>
           {% endfor %}
+          <tr data-manual-search-empty hidden>
+            <td colspan="9" class="manual-report-empty-search">No items match your search.</td>
+          </tr>
         </tbody>
         <tfoot>
           <tr class="store-stock-row">
@@ -257,18 +273,146 @@
         {% if manual_report.saved_count %}
           {{ manual_report.saved_count }} saved line{{ manual_report.saved_count|pluralize }}
           {% if manual_report.last_saved %}· last saved {{ manual_report.last_saved|date:"d M Y, H:i" }}{% endif %}
+          {% if manual_approval %}· approved by {{ manual_approval.approved_by }}{% endif %}
         {% else %}
           Nothing saved for this day yet — enter the numbers, then save.
         {% endif %}
       </p>
-      {% if manual_can_edit %}
       <div class="store-stock-actions">
+        <button type="button" class="store-stock-btn" data-modal-open="manual-report-print">
+          <i data-lucide="printer" aria-hidden="true"></i> Print / share
+        </button>
+        {% if manual_can_edit %}
         <button type="submit" class="store-stock-btn store-stock-btn--primary">Save report</button>
+        {% endif %}
       </div>
-      {% endif %}
     </div>
     {% endif %}
   </form>
+
+  <div
+    class="workspace-modal stock-print-modal"
+    data-modal="manual-report-print"
+    hidden
+    aria-hidden="true"
+  >
+    <div class="workspace-modal-backdrop" data-modal-close></div>
+    <div
+      class="workspace-modal-dialog stock-print-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="manual-report-print-title"
+    >
+      <div class="workspace-modal-head">
+        <div>
+          <h2 id="manual-report-print-title">Print manual report</h2>
+          <p class="stock-print-lead">
+            {{ selected_shop.name }} · {{ manual_date|date:"d M Y" }} ·
+            {{ manual_sheet_label }} sheet ·
+            {{ manual_report.row_count }} item{{ manual_report.row_count|pluralize }}
+          </p>
+        </div>
+        <button
+          type="button"
+          class="workspace-icon-btn"
+          data-modal-close
+          aria-label="Close"
+        >
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      {% if manual_approval %}
+      <div class="manual-report-approved" data-approval-panel>
+        <p class="manual-report-approved-line">
+          <i data-lucide="badge-check" aria-hidden="true"></i>
+          Approved by <strong>{{ manual_approval.approved_by }}</strong>
+          {% if manual_approval.approved_at %}· {{ manual_approval.approved_at }}{% endif %}
+        </p>
+        <p class="manual-report-approved-note">
+          Prints the sheet exactly as approved — request a new approval
+          after editing the numbers.
+        </p>
+        <div class="workspace-modal-actions">
+          <button type="button" class="btn btn--ghost" data-manual-approve-again>
+            Approve again
+          </button>
+          <a class="btn btn--ghost" href="{{ manual_approval.pdf_url }}">
+            <i data-lucide="download" aria-hidden="true"></i>
+            <span>PDF</span>
+          </a>
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-manual-whatsapp
+            data-pdf-url="{{ manual_approval.pdf_url }}"
+            data-pdf-name="{{ manual_approval.pdf_name }}"
+            data-share-text="Manual shelf report — {{ selected_shop.name }} · {{ manual_date|date:"d M Y" }} · {{ manual_sheet_label }} sheet (approved by {{ manual_approval.approved_by }})"
+          >
+            <i data-lucide="share-2" aria-hidden="true"></i>
+            <span>WhatsApp PDF</span>
+          </button>
+          <button
+            type="button"
+            class="btn btn--primary"
+            data-manual-print
+            data-print-url="{{ manual_approval.print_url }}"
+          >
+            <i data-lucide="printer" aria-hidden="true"></i>
+            <span>Print</span>
+          </button>
+        </div>
+      </div>
+      {% endif %}
+
+      <form
+        method="post"
+        class="manual-report-approve"
+        data-manual-approve-form
+        {% if manual_approval %}hidden{% endif %}
+      >
+        {% csrf_token %}
+        <input type="hidden" name="manual_action" value="approve">
+        <input type="hidden" name="shop_id" value="{{ selected_shop.pk }}">
+        <input type="hidden" name="date" value="{{ manual_date_value }}">
+        <input type="hidden" name="sheet" value="{{ manual_sheet }}">
+        <p class="manual-report-approve-lead">
+          Another employee approves the saved sheet before it can be
+          printed or shared — save your edits first.
+        </p>
+        <div class="manual-report-approve-fields">
+          <label>
+            <span>Employee ID</span>
+            <input
+              name="approver_id"
+              inputmode="numeric"
+              pattern="\d{6}"
+              maxlength="6"
+              autocomplete="off"
+              required
+              placeholder="6-digit ID"
+            >
+          </label>
+          <label>
+            <span>Password</span>
+            <input
+              type="password"
+              name="approver_password"
+              autocomplete="off"
+              required
+            >
+          </label>
+        </div>
+        <div class="workspace-modal-actions">
+          <button type="button" class="btn btn--ghost" data-modal-close>Cancel</button>
+          <button type="submit" class="btn btn--primary">
+            <i data-lucide="badge-check" aria-hidden="true"></i>
+            <span>Approve report</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
   {% endif %}
 </section>
 
@@ -377,6 +521,134 @@
   }
 
   form.addEventListener("input", recalc);
+
+  // ---- Item search (view only — hidden rows still post on save) ----
+  var searchInput = document.querySelector("[data-manual-search]");
+  var emptyRow = form.querySelector("[data-manual-search-empty]");
+  if (searchInput) {
+    searchInput.addEventListener("input", function () {
+      var query = searchInput.value.trim().toLowerCase();
+      var shown = 0;
+      rows.forEach(function (row) {
+        var text = (row.getAttribute("data-search-text") || "").toLowerCase();
+        var hit = !query || text.indexOf(query) !== -1;
+        row.hidden = !hit;
+        if (hit) shown += 1;
+      });
+      if (emptyRow) emptyRow.hidden = shown !== 0;
+    });
+  }
+})();
+
+// ---- Print / share modal: approval then print, PDF or WhatsApp ----
+(function () {
+  var modal = document.querySelector("[data-modal='manual-report-print']");
+  if (!modal) return;
+
+  // workspace_base watches [data-modal] for scroll lock, Esc and focus.
+  function openModal() {
+    modal.hidden = false;
+    modal.setAttribute("aria-hidden", "false");
+    try {
+      if (window.lucide && window.lucide.createIcons) {
+        window.lucide.createIcons();
+      }
+    } catch (err) {}
+  }
+  function closeModal() {
+    modal.hidden = true;
+    modal.setAttribute("aria-hidden", "true");
+  }
+
+  document
+    .querySelectorAll('[data-modal-open="manual-report-print"]')
+    .forEach(function (trigger) {
+      trigger.addEventListener("click", function (event) {
+        event.preventDefault();
+        openModal();
+      });
+    });
+  modal.querySelectorAll("[data-modal-close]").forEach(function (el) {
+    el.addEventListener("click", function (event) {
+      event.preventDefault();
+      closeModal();
+    });
+  });
+
+  var approveAgain = modal.querySelector("[data-manual-approve-again]");
+  if (approveAgain) {
+    approveAgain.addEventListener("click", function () {
+      var approveForm = modal.querySelector("[data-manual-approve-form]");
+      var panel = modal.querySelector("[data-approval-panel]");
+      if (approveForm) approveForm.hidden = false;
+      if (panel) panel.hidden = true;
+      var idInput = approveForm && approveForm.querySelector("[name='approver_id']");
+      if (idInput) idInput.focus();
+    });
+  }
+
+  var printBtn = modal.querySelector("[data-manual-print]");
+  if (printBtn) {
+    printBtn.addEventListener("click", function () {
+      var url = printBtn.getAttribute("data-print-url");
+      if (url) window.open(url, "_blank", "noopener");
+    });
+  }
+
+  var waBtn = modal.querySelector("[data-manual-whatsapp]");
+  if (waBtn) {
+    waBtn.addEventListener("click", async function () {
+      var url = waBtn.getAttribute("data-pdf-url");
+      var name = waBtn.getAttribute("data-pdf-name") || "manual-report.pdf";
+      var text =
+        waBtn.getAttribute("data-share-text") || "Manual shelf report";
+      if (!url) return;
+      waBtn.disabled = true;
+      try {
+        var response = await fetch(url, { credentials: "same-origin" });
+        if (!response.ok) throw new Error("Could not download the PDF.");
+        var blob = await response.blob();
+        var file = new File([blob], name, { type: "application/pdf" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: name, text: text });
+          return;
+        }
+        // Fallback: save the PDF, then open WhatsApp with a prefilled
+        // message — the file is attached by hand from the downloads.
+        var objectUrl = URL.createObjectURL(blob);
+        var link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(function () {
+          URL.revokeObjectURL(objectUrl);
+        }, 1500);
+        window.open(
+          "https://wa.me/?text=" +
+            encodeURIComponent(text + " — attach the downloaded PDF."),
+          "_blank",
+          "noopener"
+        );
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        window.alert(
+          (err && err.message) || "Could not share the PDF."
+        );
+      } finally {
+        waBtn.disabled = false;
+      }
+    });
+  }
+
+  // Reopen the modal after an approval redirect (success or retry).
+  try {
+    var params = new URLSearchParams(window.location.search);
+    if (params.get("approved") === "1" || params.get("approve") === "1") {
+      openModal();
+    }
+  } catch (err) {}
 })();
 </script>
 {% endblock %}

@@ -2841,3 +2841,134 @@ class ShelfManualReportTests(TestCase):
         self.assertFalse(
             ShelfManualReportEntry.objects.filter(shelf_item=shelf).exists()
         )
+
+    def _approver(self, employee_id="910011", password="approver-pass"):
+        user = User.objects.create_user(
+            username=employee_id, password=password, is_active=True
+        )
+        return EmployeeProfile.objects.create(
+            user=user,
+            employee_id=employee_id,
+            phone_country_code="+254",
+            phone_number="700000011",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.EMPLOYEE,
+        )
+
+    def _approve_post(self, approver_id, password, **extra):
+        from django.utils import timezone
+
+        payload = {
+            "manual_action": "approve",
+            "shop_id": self.shop.pk,
+            "date": timezone.localdate().isoformat(),
+            "sheet": "purchases",
+            "approver_id": approver_id,
+            "approver_password": password,
+        }
+        payload.update(extra)
+        return self.client.post(self._page_url(), payload)
+
+    def test_manual_report_print_requires_approval(self):
+        self._stocked_shelf()
+        response = self.client.get(self._page_url(print="1", paper="a4"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("approve=1", response["Location"])
+        response = self.client.get(self._page_url(download="1"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("approve=1", response["Location"])
+
+    def test_manual_report_approve_then_print_and_pdf(self):
+        from items.models import ShelfManualReportApproval
+
+        self._stocked_shelf()
+        approver = self._approver()
+        response = self._approve_post("910011", "approver-pass")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("approved=1", response["Location"])
+        approval = ShelfManualReportApproval.objects.get(shop=self.shop)
+        self.assertEqual(approval.approved_by, approver)
+        self.assertEqual(approval.requested_by, self.manager)
+        self.assertEqual(approval.sheet, "purchases")
+
+        page = self.client.get(self._page_url(print="1", paper="a4"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Manual shelf report")
+        self.assertContains(page, "Crates")
+        self.assertContains(page, "Approved by")
+
+        pdf = self.client.get(self._page_url(download="1"))
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF"))
+        self.assertIn("manual-report", pdf["Content-Disposition"])
+
+    def test_manual_report_approve_rejects_self_and_bad_credentials(self):
+        from items.models import ShelfManualReportApproval
+
+        self._stocked_shelf()
+        self._approver()
+        # The requesting employee can't approve their own report.
+        response = self._approve_post("830055", "store-pass")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("approve=1", response["Location"])
+        self.assertFalse(ShelfManualReportApproval.objects.exists())
+        # Wrong password doesn't approve either.
+        self._approve_post("910011", "not-the-pass")
+        self.assertFalse(ShelfManualReportApproval.objects.exists())
+        # Inactive employees can't approve.
+        suspended = self._approver(
+            employee_id="910022", password="susp-pass"
+        )
+        suspended.status = EmployeeStatus.SUSPENDED
+        suspended.save()
+        self._approve_post("910022", "susp-pass")
+        self.assertFalse(ShelfManualReportApproval.objects.exists())
+
+    def test_manual_report_approval_freezes_the_sheet(self):
+        """Edits after approval don't leak into the printed document."""
+        from django.utils import timezone
+
+        from items.models import (
+            ShelfManualReportApproval,
+            ShelfManualReportEntry,
+        )
+
+        shelf = self._stocked_shelf()
+        self._approver()
+        today = timezone.localdate()
+        self._approve_post("910011", "approver-pass")
+        approval = ShelfManualReportApproval.objects.get(shop=self.shop)
+        crates_row = next(
+            row for row in approval.payload["rows"] if "Crates" in row[0]
+        )
+        # Closing column is the last cell — system balance 30 at approve time.
+        self.assertEqual(crates_row[-1], "30")
+
+        # A later save changes the sheet…
+        self.client.post(
+            self._page_url(),
+            {
+                "date": today.isoformat(),
+                "sheet": "purchases",
+                f"purchases-{shelf.pk}": "10",
+                f"usage-{shelf.pk}": "4",
+                f"sales-{shelf.pk}": "500",
+                f"closing-{shelf.pk}": "23",
+            },
+        )
+        self.assertEqual(
+            ShelfManualReportEntry.objects.get(
+                shelf_item=shelf
+            ).closing,
+            Decimal("23"),
+        )
+        # …but the approved snapshot still prints the frozen figures.
+        approval.refresh_from_db()
+        crates_row = next(
+            row for row in approval.payload["rows"] if "Crates" in row[0]
+        )
+        self.assertEqual(crates_row[-1], "30")
+        page = self.client.get(self._page_url(print="1", paper="a4"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Crates")

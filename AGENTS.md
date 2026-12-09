@@ -159,7 +159,27 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `?list=saved` renders `items/manual_report_saved.html` — the archive
   of saved days (`list_saved_report_days`, one row per shop·day with
   line count / sales total / last saved, each linking back into the
-  sheet at `&shop_id=&date=`). Tests:
+  sheet at `&shop_id=&date=`).
+  - A client-side **search box** (`data-manual-search`) filters rows by
+    item/category — hidden rows still post on save.
+  - **Print / share needs a second employee's approval**: "Print /
+    share" opens a modal where a *different* active employee signs in
+    (6-digit ID + password, POST `manual_action=approve` →
+    `_manual_report_approve`, login-rate-limited). Approval freezes the
+    saved sheet into `ShelfManualReportApproval.payload`
+    (`approve_manual_report` / `build_manual_report_document` /
+    `manual_report_approval_for` in `items/shelf_manual_report.py`;
+    unique per shop·date·sheet, a new approval re-snapshots). Only then
+    do `?print=1&paper=a4` (`_manual_report_output` → the shared
+    `items/movement_report_print.html` sheet) and `?download=1`
+    (`build_stock_report_pdf` with `title_override` /
+    `approval_label` kwargs) render — both redirect to `&approve=1`
+    when unapproved, and always output the frozen snapshot, so later
+    edits need a re-approval to print. The modal's "WhatsApp PDF" uses
+    `navigator.share` with the fetched PDF file, falling back to a PDF
+    download + prefilled wa.me text; `?approved=1` / `?approve=1` in
+    the URL auto-reopen the modal.
+  Tests:
   `shops/tests/test_shelf_stock.py::ShelfManualReportTests`.
 - The **stock-management item report** (`?mode=report` item tab,
   `_build_item_report_rows` in `items/views.py`) follows the same rule:
