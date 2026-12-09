@@ -112,6 +112,91 @@
     });
   }
 
+  /* --- Edit shelf change popup (Recent shelf changes rows). The button
+   * carries the movement id + current values; the price field only applies
+   * to stock-ins, so it hides and disables for register/out rows. */
+  const moveEditModal = document.querySelector(
+    "[data-modal='shelf-move-edit']"
+  );
+  const moveEditForm =
+    moveEditModal &&
+    moveEditModal.querySelector("[data-shelf-move-edit-form]");
+  const moveEditButtons = document.querySelectorAll(
+    "[data-shelf-move-edit]"
+  );
+  if (moveEditModal && moveEditForm && moveEditButtons.length) {
+    document.body.appendChild(moveEditModal);
+    const closeMoveEdit = () => {
+      moveEditModal.hidden = true;
+      moveEditModal.setAttribute("aria-hidden", "true");
+      const anyOpen = document.querySelector(
+        ".workspace-modal:not([hidden])"
+      );
+      document.body.classList.toggle(
+        "workspace-modal-open",
+        Boolean(anyOpen)
+      );
+    };
+    moveEditButtons.forEach((btn) => {
+      btn.addEventListener("click", (event) => {
+        event.preventDefault();
+        moveEditForm.reset();
+        const id = btn.getAttribute("data-movement-id") || "";
+        const actionField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-action]"
+        );
+        if (actionField) actionField.value = `edit_movement:${id}`;
+        const label = moveEditModal.querySelector(
+          "[data-shelf-move-edit-label]"
+        );
+        if (label) {
+          const kind = btn.getAttribute("data-movement-kind") || "";
+          const name = btn.getAttribute("data-movement-name") || "";
+          label.textContent = kind ? `${kind} · ${name}` : name;
+        }
+        moveEditForm.querySelector("[data-shelf-move-edit-qty]").value =
+          btn.getAttribute("data-movement-qty") || "";
+        const isStockIn =
+          (btn.getAttribute("data-movement-type") || "") === "in";
+        const priceWrap = moveEditModal.querySelector(
+          "[data-shelf-move-edit-price-wrap]"
+        );
+        const priceField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-price]"
+        );
+        if (priceWrap) priceWrap.hidden = !isStockIn;
+        if (priceField) {
+          priceField.disabled = !isStockIn;
+          priceField.value = btn.getAttribute("data-movement-price") || "";
+        }
+        moveEditModal.hidden = false;
+        moveEditModal.setAttribute("aria-hidden", "false");
+        document.body.classList.add("workspace-modal-open");
+        try {
+          window.lucide?.createIcons?.();
+        } catch (_err) {
+          /* ignore */
+        }
+        window.setTimeout(() => {
+          moveEditForm
+            .querySelector("[data-shelf-move-edit-qty]")
+            ?.focus();
+        }, 40);
+      });
+    });
+    moveEditModal
+      .querySelectorAll("[data-shelf-move-edit-close]")
+      .forEach((el) => {
+        el.addEventListener("click", (event) => {
+          event.preventDefault();
+          closeMoveEdit();
+        });
+      });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !moveEditModal.hidden) closeMoveEdit();
+    });
+  }
+
   // No modal on this page: sidebar action carries a data-href to navigate.
   if (!modal) {
     document.querySelectorAll('[data-modal-open="shelf-stock"]').forEach((trigger) => {

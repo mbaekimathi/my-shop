@@ -9,6 +9,12 @@ Django 5 app: `employees` (portal + HR), `shops` (shop floor/POS), `items` (stoc
   NOT `static/` — after editing anything under `static/`, run
   `python manage.py collectstatic --noinput` or the browser gets the stale
   collected copy. Template `?v=` busts still help, but only after collectstatic.
+- **Always bump the `?v=` tag on every `<link>`/`<script>` that points at a
+  file you changed.** `sw.js` serves `/static/` cache-first and never
+  revalidates, and WhiteNoise sends `max-age=86400` — an unchanged `?v=` URL
+  keeps serving the OLD file indefinitely (the usual cause of "pages look
+  unstyled"). Convention: `?v=YYYYMMDD-slug`. When in doubt bump
+  `CACHE_VERSION` in `static/sw.js` too so old SW caches are purged.
 
 ## Database
 - `MYSQL_ENABLED=True` (default) expects MariaDB/MySQL on 127.0.0.1:3306 (XAMPP).
@@ -47,6 +53,17 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `list_suspended_shelf_items` live in `items/shelf_stock_services.py`;
   `apply_shelf_action` handles `edit` / `suspend` / `unsuspend`. Re-registering
   the same name or a stock-in-by-name unsuspends the item.
+- The stock-management panel's **"Recent shelf changes"** rows
+  (`items/partials/stock_shelf_panel.html`, `shelf_movements`, last 20) are
+  editable when `can_shelf_stock`: the pencil opens `data-modal="shelf-move-edit"`
+  (wired in `stock-shelf.js`), posting `shelf_action=edit_movement:<pk>` →
+  `update_shelf_movement` (`items/shelf_stock_services.py`). The qty delta
+  rewrites that row's and every later movement's `balance_after` plus the
+  item's on-shelf qty (rejected if any balance would dip below 0); the
+  price field only posts on `in` rows (`buying_price`, `amount_paid`
+  recomputed for `paid` rows, `shelf_require_buying_price_on_in` enforced).
+  Trade-out rows with portion targets are qty-locked — the store legs they
+  spawned can't be re-derived.
 - **Trade-out portions** (`ShelfItem.portions_per_unit` +
   `ShelfItemPortionTarget` legs): register/edit can link a shelf item to
   one or more catalog `Item`s and give each a per-unit `portions` count —
@@ -379,9 +396,19 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
     `data-modal="shelf-edit"` dialog (wired in `stock-shelf.js`, posts
     `shelf_action=edit:<ids>`) and a suspend submit
     (`shelf_action=suspend:<ids>`). Rows merge same-named items across
-    shops, so `<ids>` is the row's comma-joined `item_ids` and
+    shops, so `<ids>` is the row's comma-joined `manage_item_ids` and
     `_stock_shelf_post` applies the edit/suspend to every listed item
-    (each resolving its own shop). The Requisition button still opens the
+    (each resolving its own shop). For a **shop-scoped profile**
+    (`SHOP_ASSIGNABLE_ROLES` — e.g. the shop store manager) the merged
+    row's write is scoped to the **session branch**
+    (`_shelf_session_shop`: the Switch-shop view pick `acting_shop_id`,
+    then the MY-SHOP floor session `active_shop_id` — only when ≥2
+    in-scope shops merge): `manage_item_ids` carries just that branch's
+    item id, the edit modal prefills from that branch's copy, a row with
+    no item there shows no buttons, and the posted ids are re-filtered
+    server-side. Single-shop scope (one branch = the company update) and
+    company roles with no session shop keep the all-listed-items action.
+    The Requisition button still opens the
     requisition editor — items are picked there, not ticked on this list.
 - **Shelf requisitions** (`?mode=requisitions&tab=shelf` →
   `items/partials/shelf_requisitions_list.html`): rows only link to the
@@ -1634,6 +1661,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   on every request.
 - Shop floor loads ~850KB of deferred JS by design (my-shop.js, stock-bulk.js,
   shop-printer.js…); keep new page scripts `defer` or `type="module"`.
+
+## Serving the app
+- NEVER serve real traffic from `manage.py runserver` — single process, and
+  its autoreloader scans the whole tree every second. `run_production.bat`
+  uses **waitress** (`python -m waitress`, threads via `WAITRESS_THREADS`,
+  bind via `WAITRESS_LISTEN`, default `0.0.0.0:8000`); gunicorn cannot run on
+  Windows (`fcntl`), it is for Unix/cPanel only.
+- `APP_ENV` and `DJANGO_DEBUG` in `.env` are blank = auto: runserver → dev
+  (DEBUG on), waitress/gunicorn/passenger → production (DEBUG off). See
+  `myshop/auto_env.py` (`detect_is_hosted` recognises `waitress` in argv0).
+- On this Windows box never set `MYSQL_HOST=localhost` — `resolve_mysql_host`
+  keeps `127.0.0.1` under win32 because `localhost` can resolve to `::1`
+  first while MariaDB only listens on IPv4.
+
+## XAMPP MySQL (local prod DB)
+- `C:\xampp\mysql\bin\my.ini` is tuned above defaults: `innodb_buffer_pool_size=512M`,
+  `innodb_log_file_size=64M`, `innodb_log_buffer_size=16M`, `table_open_cache=2000`,
+  `max_allowed_packet=16M`. XAMPP upgrades overwrite my.ini — reapply if it
+  regresses to 16M/5M/1M. Changes need a mysqld restart (XAMPP control panel).
 
 ## Auth model
 - Two independent session types per browser: employee (Django auth) and shop

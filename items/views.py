@@ -1506,6 +1506,41 @@ def _shop_stock_tracking_enabled(shop) -> bool:
     )
 
 
+def _shelf_session_shop(request, profile, shops):
+    """The branch a shop-scoped profile is working in this session.
+
+    The Switch-shop view pick wins, then the MY-SHOP floor session shop —
+    shelf rows merged across branches then edit/suspend only that branch's
+    copy. Returns None for company-scoped roles, single-shop scopes, and
+    when no session shop resolves (merged actions then hit every shop
+    shown, which is the company-wide update).
+    """
+    from employees.models import SHOP_ASSIGNABLE_ROLES
+
+    shops = [shop for shop in shops if shop is not None]
+    if (
+        profile is None
+        or getattr(profile, "role", None) not in SHOP_ASSIGNABLE_ROLES
+        or len(shops) < 2
+    ):
+        return None
+    acting = str(getattr(profile, "acting_shop_id", "") or "").strip()
+    if acting:
+        picked = next(
+            (shop for shop in shops if str(shop.pk) == acting), None
+        )
+        if picked is not None:
+            return picked
+    from shops.session import resolve_active_shop
+
+    active = resolve_active_shop(request, profile)
+    if active is not None and any(
+        shop.pk == active.pk for shop in shops
+    ):
+        return active
+    return None
+
+
 def _stock_shelf_post(
     request, profile, *, mode, selected_shop_ids, requested_from_id, shops_by_id
 ):
@@ -1975,6 +2010,18 @@ def _stock_shelf_post(
                 pk__in=ids, shop_id__in=shelf_scope_ids, is_archived=False
             ).select_related("shop")
         )
+        # A merged row only writes the branch the shop-scoped manager is
+        # working in this session (Switch-shop pick / floor session shop);
+        # with no session branch the merged action stays company-wide.
+        session_shop = _shelf_session_shop(
+            request,
+            profile,
+            [s for s in shops_by_id.values() if s.pk in shelf_scope_ids],
+        )
+        if session_shop is not None:
+            targets = [
+                item for item in targets if item.shop_id == session_shop.pk
+            ]
         if not targets:
             messages.error(request, "Pick a shelf item first.")
             return _next()
@@ -2034,6 +2081,43 @@ def _stock_shelf_post(
                 f"“{name}” updated." + (f" ({done} shops)" if done > 1 else ""),
             )
         return _next()
+
+    if action == "edit_movement":
+        # Recent-changes rows: the row id is a ShelfStockMovement pk — the
+        # qty delta rewrites this row's and every later row's balance_after
+        # (and the item's on-shelf qty) inside update_shelf_movement.
+        from .models import ShelfStockMovement
+        from .shelf_stock_services import update_shelf_movement
+
+        movement = (
+            ShelfStockMovement.objects.filter(pk=row_id)
+            .select_related("shelf_item", "shelf_item__shop")
+            .first()
+            if row_id.isdigit()
+            else None
+        )
+        if (
+            movement is None
+            or movement.shelf_item.shop_id not in shelf_scope_ids
+        ):
+            messages.error(
+                request, "Shelf change not found in your shop scope."
+            )
+            return _next(shelf_shop)
+        try:
+            movement = update_shelf_movement(
+                movement=movement,
+                qty=request.POST.get("qty"),
+                price=request.POST.get("price"),
+            )
+        except ValidationError as exc:
+            for error in getattr(exc, "messages", [str(exc)]):
+                messages.error(request, error)
+        else:
+            messages.success(
+                request, f"“{movement.shelf_item.name}” change updated."
+            )
+        return _next(movement.shelf_item.shop)
 
     if shelf_shop is None:
         shelf_shop = _resolve_post_shop()
@@ -10933,10 +11017,15 @@ def stock_request_audits(request, profile, meta, module):
     )
 
 
-def _shelf_view_matrix(shops):
+def _shelf_view_matrix(shops, session_shop=None):
     """Shelf-stock view matrix: shelf item rows x shop columns, grouped by
     category. Shelf items are per-shop records, so rows merge matching names
-    across the in-scope shops into one line with a cell per shop column."""
+    across the in-scope shops into one line with a cell per shop column.
+
+    ``session_shop`` — the branch the manager is working in — scopes each
+    row's ``manage_item_ids`` (what Edit/Suspend posts) to that branch's
+    copy and prefills the editable fields from it instead of a sibling
+    branch's merged values."""
     from decimal import Decimal
     from collections import OrderedDict
 
@@ -11017,6 +11106,8 @@ def _shelf_view_matrix(shops):
             }
         if item.pk not in entry["item_ids"]:
             entry["item_ids"].append(item.pk)
+        if session_shop is not None and item.shop_id == session_shop.pk:
+            entry["_session_item"] = item
         if not entry["image_url"]:
             entry["image_url"] = item.public_image_url() or ""
         if not entry["category"] and item.category:
@@ -11069,6 +11160,45 @@ def _shelf_view_matrix(shops):
         merged.values(),
         key=lambda e: ((e["category"] or "").lower(), e["name"].lower()),
     ):
+        session_item = entry.pop("_session_item", None)
+        entry["manage_item_ids"] = (
+            [session_item.pk]
+            if session_item is not None
+            else (
+                []
+                if session_shop is not None
+                else list(entry["item_ids"])
+            )
+        )
+        if session_item is not None:
+            entry["category"] = session_item.category
+            entry["unit"] = session_item.unit
+            entry["image_url"] = session_item.public_image_url() or ""
+            session_threshold = session_item.low_stock_threshold or Decimal(
+                "0"
+            )
+            entry["threshold_display"] = (
+                _qty_display(session_threshold)
+                if session_threshold > 0
+                else ""
+            )
+            targets = [
+                {
+                    "id": target.item_id,
+                    "name": target.item.name,
+                    "portions": _qty_display(target.portions),
+                    "suspended": bool(target.item.is_suspended),
+                }
+                for target in session_item.portion_targets.all()
+            ]
+            entry["portion_targets_json"] = (
+                json.dumps(targets) if targets else ""
+            )
+            entry["portion_hint"] = " · ".join(
+                f"+{target['portions']} {target['name']}"
+                + (" (suspended)" if target["suspended"] else "")
+                for target in targets
+            )
         entry["total_display"] = _qty_display(entry["total"])
         entry["total_empty"] = entry["total"] == 0
         entry["has_low"] = any(
@@ -13302,7 +13432,12 @@ def stock_management(request, profile, meta, module, page_sidebar):
             shelf_matrix_shops = (
                 [selected_shop] if selected_shop else shelf_scope_shops
             )
-            shelf_matrix_groups = _shelf_view_matrix(shelf_matrix_shops)
+            shelf_matrix_groups = _shelf_view_matrix(
+                shelf_matrix_shops,
+                session_shop=_shelf_session_shop(
+                    request, profile, shelf_matrix_shops
+                ),
+            )
             shelf_matrix_item_count = sum(
                 len(group["items"]) for group in shelf_matrix_groups
             )

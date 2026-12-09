@@ -762,6 +762,261 @@ class ShelfStockTests(TestCase):
         self.assertEqual(item_a.quantity, Decimal("5"))
         self.assertEqual(item_b.quantity, Decimal("4"))
 
+    def test_shelf_view_tab_manage_scopes_to_session_shop(self):
+        """A shop store manager with several branches only edits/suspends the
+        branch their session is in — the merged row's other shops stay put."""
+        set_company_pos_setting(field="stock_mode_shelf", enabled=True)
+        mgr_user = User.objects.create_user(
+            username="801002", password="mgr-pass", is_active=True
+        )
+        mgr = EmployeeProfile.objects.create(
+            user=mgr_user,
+            employee_id="801002",
+            phone_country_code="+254",
+            phone_number="700001002",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_STORE_MANAGER,
+        )
+        other = Shop.objects.create(
+            name="SECOND SHELF SHOP",
+            location="NAIROBI",
+            email="second-shelf4@test.local",
+            phone_number="0700000960",
+            login_code="830960",
+            password_hash="x",
+            created_by=mgr,
+        )
+        mgr.assigned_shops.set([self.shop, other])
+        item_a = ShelfItem.objects.create(
+            shop=self.shop, name="SALT 1KG", unit="PACKETS",
+            quantity=Decimal("5"), created_by=self.profile,
+        )
+        item_b = ShelfItem.objects.create(
+            shop=other, name="SALT 1KG", unit="PACKETS",
+            quantity=Decimal("4"), created_by=self.profile,
+        )
+        self.client.force_login(mgr_user)
+        from employees.workspace import stock_management_url
+
+        url = f"{stock_management_url(mgr.role, 'view')}&tab=shelf"
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        # No branch in session — the merged row still posts every shop's id.
+        self.assertContains(
+            page, f'value="suspend:{item_a.pk},{item_b.pk}"'
+        )
+
+        # Signing into the shop's floor session makes that the branch in
+        # session — the row's manage buttons now post only its copy.
+        session = self.client.session
+        session["active_shop_id"] = str(self.shop.pk)
+        session.save()
+        page = self.client.get(url)
+        self.assertContains(page, f'value="suspend:{item_a.pk}"')
+        self.assertNotContains(
+            page, f'value="suspend:{item_a.pk},{item_b.pk}"'
+        )
+
+        # Suspending the merged row only suspends the session branch's copy.
+        response = self.client.post(
+            url, {"shelf_action": f"suspend:{item_a.pk},{item_b.pk}"}
+        )
+        self.assertEqual(response.status_code, 302)
+        item_a.refresh_from_db()
+        item_b.refresh_from_db()
+        self.assertTrue(item_a.is_suspended)
+        self.assertFalse(item_b.is_suspended)
+
+        # Editing also writes only the session branch.
+        response = self.client.post(
+            url,
+            {
+                "shelf_action": f"edit:{item_a.pk},{item_b.pk}",
+                "name": "salt 500g",
+                "category": "groceries",
+                "unit": "pcs",
+                "low_stock_threshold": "3",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        item_a.refresh_from_db()
+        item_b.refresh_from_db()
+        self.assertEqual(item_a.name, "SALT 500G")
+        self.assertEqual(item_a.unit, "PCS")
+        self.assertEqual(item_b.name, "SALT 1KG")
+        self.assertEqual(item_b.unit, "PACKETS")
+
+    def test_recent_changes_rows_edit_qty_and_price(self):
+        """Each Recent shelf changes row can be re-quantified / re-priced —
+        the delta shifts that row's and every later row's balance and the
+        item's on-shelf qty."""
+        set_company_pos_setting(field="stock_mode_shelf", enabled=True)
+        admin_user = User.objects.create_user(
+            username="801003", password="admin-pass", is_active=True
+        )
+        admin = EmployeeProfile.objects.create(
+            user=admin_user,
+            employee_id="801003",
+            phone_country_code="+254",
+            phone_number="700001003",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SUPER_ADMIN,
+        )
+        # A second shop keeps the shop filter from collapsing to all-shops.
+        Shop.objects.create(
+            name="SECOND SHELF SHOP",
+            location="NAIROBI",
+            email="second-shelf5@test.local",
+            phone_number="0700000961",
+            login_code="830961",
+            password_hash="x",
+            created_by=admin,
+        )
+        item = ShelfItem.objects.create(
+            shop=self.shop, name="SALT 1KG", unit="PACKETS",
+            quantity=Decimal("5"), created_by=self.profile,
+        )
+        from items.shelf_stock_services import record_shelf_movement
+
+        first = record_shelf_movement(
+            shop=self.shop,
+            shelf_item_id=item.pk,
+            mode="in",
+            qty="3",
+            buying_price=Decimal("40"),
+            actor=self.profile,
+        )
+        last = record_shelf_movement(
+            shop=self.shop,
+            shelf_item_id=item.pk,
+            mode="in",
+            qty="2",
+            buying_price=Decimal("45"),
+            actor=self.profile,
+        )
+        item.refresh_from_db()
+        self.assertEqual(item.quantity, Decimal("10"))
+        self.assertEqual(first.balance_after, Decimal("8"))
+        self.assertEqual(last.balance_after, Decimal("10"))
+
+        self.client.force_login(admin_user)
+        from employees.workspace import stock_management_url
+
+        url = (
+            f"{stock_management_url(admin.role, 'in', shop_id=self.shop.pk)}"
+            "&tab=shelf"
+        )
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Recent shelf changes")
+        self.assertContains(page, "data-shelf-move-edit")
+        self.assertContains(page, 'data-modal="shelf-move-edit"')
+
+        # Editing the first stock-in's qty + price shifts its own balance,
+        # the later row's balance, and the item's on-shelf qty.
+        response = self.client.post(
+            url,
+            {
+                "shelf_action": f"edit_movement:{first.pk}",
+                "qty": "5",
+                "price": "38.50",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("tab=shelf", response["Location"])
+        first.refresh_from_db()
+        last.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual(first.quantity, Decimal("5"))
+        self.assertEqual(first.balance_after, Decimal("10"))
+        self.assertEqual(first.buying_price, Decimal("38.50"))
+        self.assertEqual(last.balance_after, Decimal("12"))
+        self.assertEqual(item.quantity, Decimal("12"))
+
+        # Stock out 4, then try to rewrite the row past the shelf — refused.
+        out_move = record_shelf_movement(
+            shop=self.shop,
+            shelf_item_id=item.pk,
+            mode="out",
+            qty="4",
+            actor=self.profile,
+        )
+        item.refresh_from_db()
+        self.assertEqual(item.quantity, Decimal("8"))
+        response = self.client.post(
+            url,
+            {"shelf_action": f"edit_movement:{out_move.pk}", "qty": "20"},
+            follow=True,
+        )
+        self.assertContains(response, "below 0")
+        out_move.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual(out_move.quantity, Decimal("4"))
+        self.assertEqual(item.quantity, Decimal("8"))
+
+        # A valid out-row edit applies — and a posted price is ignored
+        # (buying price only lives on stock-ins).
+        response = self.client.post(
+            url,
+            {
+                "shelf_action": f"edit_movement:{out_move.pk}",
+                "qty": "3",
+                "price": "99",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        out_move.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual(out_move.quantity, Decimal("3"))
+        self.assertIsNone(out_move.buying_price)
+        self.assertEqual(item.quantity, Decimal("9"))
+
+    def test_shelf_movement_edit_locks_portion_trade_out(self):
+        """A trade out that stocked portions into the store can't have its
+        qty rewritten — the store legs it spawned can't be re-derived."""
+        from django.core.exceptions import ValidationError
+
+        from items.shelf_stock_services import (
+            record_shelf_movement,
+            register_shelf_item,
+            update_shelf_movement,
+        )
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        item = Item.objects.create(
+            name="CABBAGE PORTION",
+            category="GROCERIES",
+            minimum_selling_price=Decimal("10"),
+            shop_price=Decimal("15"),
+        )
+        shelf = register_shelf_item(
+            shop=self.shop,
+            actor=self.profile,
+            name="Cabbages",
+            unit="PCS",
+            opening_qty="10",
+            portion_item_ids=[str(item.pk)],
+            portion_qtys=["50"],
+        )
+        move = record_shelf_movement(
+            shop=self.shop,
+            shelf_item_id=shelf.pk,
+            mode="out",
+            qty="2",
+            reason="trade_out",
+            actor=self.profile,
+        )
+        shelf.refresh_from_db()
+        self.assertEqual(shelf.quantity, Decimal("8"))
+        with self.assertRaises(ValidationError):
+            update_shelf_movement(movement=move, qty="3")
+        move.refresh_from_db()
+        shelf.refresh_from_db()
+        self.assertEqual(move.quantity, Decimal("2"))
+        self.assertEqual(shelf.quantity, Decimal("8"))
+        # A same-qty post still passes — only the qty is locked.
+        update_shelf_movement(movement=move, qty="2")
+
     def test_portal_changes_require_permitted_staff_id(self):
         set_company_pos_setting(field="enable_shelf_mode", enabled=True)
         client = self._login()

@@ -207,8 +207,10 @@ all filled cells in one in_bulk/out_bulk submission.
           {% if not shelf_shop %}<th scope="col">Shop</th>{% endif %}
           <th scope="col">Change</th>
           <th scope="col" class="store-stock-col-qty">Qty</th>
+          <th scope="col" class="store-stock-col-qty">Price</th>
           <th scope="col" class="store-stock-col-qty">Left</th>
           <th scope="col">By</th>
+          {% if can_shelf_stock %}<th scope="col"><span class="visually-hidden">Edit</span></th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -219,8 +221,28 @@ all filled cells in one in_bulk/out_bulk submission.
           {% if not shelf_shop %}<td data-label="Shop">{{ move.shelf_item.shop.name }}</td>{% endif %}
           <td data-label="Change">{{ move.get_movement_type_display }}</td>
           <td class="store-stock-col-qty" data-label="Qty">{% if move.movement_type == "out" %}−{% elif move.movement_type == "in" %}+{% endif %}{{ move.quantity|floatformat:"-3" }}</td>
+          <td class="store-stock-col-qty" data-label="Price">{% if move.buying_price is not None %}{{ move.buying_price|floatformat:2 }}{% else %}—{% endif %}</td>
           <td class="store-stock-col-qty" data-label="Left">{{ move.balance_after|floatformat:"-3" }}</td>
           <td data-label="By">{% if move.created_by %}{{ move.created_by.user.get_full_name|default:move.created_by.user.username }}{% else %}—{% endif %}</td>
+          {% if can_shelf_stock %}
+          <td data-label="Edit">
+            <button
+              type="button"
+              class="store-stock-btn store-stock-btn--ghost shelf-edit-btn"
+              data-shelf-move-edit
+              data-movement-id="{{ move.pk }}"
+              data-movement-name="{{ move.shelf_item.name }}"
+              data-movement-kind="{{ move.get_movement_type_display }}"
+              data-movement-type="{{ move.movement_type }}"
+              data-movement-qty="{{ move.quantity|floatformat:"-3" }}"
+              {% if move.buying_price is not None %}data-movement-price="{{ move.buying_price|floatformat:2 }}"{% endif %}
+              title="Edit this change"
+              aria-label="Edit the {{ move.get_movement_type_display|lower }} for {{ move.shelf_item.name }}"
+            >
+              <i data-lucide="pencil" aria-hidden="true"></i>
+            </button>
+          </td>
+          {% endif %}
         </tr>
         {% endfor %}
       </tbody>

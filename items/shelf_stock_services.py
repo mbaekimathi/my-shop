@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from items.models import (
     Item,
@@ -1056,6 +1057,91 @@ def set_shelf_item_suspended(
     item.is_suspended = suspended
     item.save(update_fields=["is_suspended", "updated_at"])
     return item
+
+
+@transaction.atomic
+def update_shelf_movement(*, movement, qty, price=None) -> ShelfStockMovement:
+    """Correct a recorded shelf change's qty (and unit price on stock-ins).
+
+    The qty delta rewrites the ledger: this row's and every later
+    movement's ``balance_after`` shift together, and the shelf item's
+    current quantity follows. Rejected when any resulting balance dips
+    below 0. Trade outs that stocked portions into the store can't be
+    re-derived, so their qty is locked. ``price=None`` leaves the
+    recorded buying price untouched; a posted-but-empty price clears it.
+    """
+    movement = (
+        ShelfStockMovement.objects.select_for_update()
+        .select_related("shelf_item")
+        .get(pk=movement.pk)
+    )
+    item = ShelfItem.objects.select_for_update().get(
+        pk=movement.shelf_item_id
+    )
+    amount = parse_shelf_qty(qty)
+    removes = movement.movement_type == ShelfStockMovementType.OUT
+    delta = (
+        movement.quantity - amount if removes else amount - movement.quantity
+    )
+
+    if (
+        delta
+        and removes
+        and movement.reason == StockOutReason.TRADE_OUT
+        and item.portion_targets.exists()
+    ):
+        raise ValidationError(
+            "Trade-out portions were already stocked into the store — "
+            "that leg can't be re-derived, so this row's qty can't change."
+        )
+
+    new_balance = movement.balance_after + delta
+    later = list(
+        ShelfStockMovement.objects.select_for_update()
+        .filter(shelf_item_id=item.pk)
+        .filter(
+            Q(created_at__gt=movement.created_at)
+            | Q(created_at=movement.created_at, pk__gt=movement.pk)
+        )
+        .order_by("created_at", "pk")
+    )
+    if delta:
+        lowest = min(
+            [new_balance, item.quantity + delta]
+            + [row.balance_after + delta for row in later]
+        )
+        if lowest < 0:
+            raise ValidationError(
+                f"That change would take “{item.name}” below 0 on the shelf."
+            )
+    update_fields = ["quantity", "balance_after"]
+    if (
+        price is not None
+        and movement.movement_type == ShelfStockMovementType.IN
+    ):
+        new_price = _parse_buying_price(price, item.name)
+        if new_price is None and _shelf_requirement(
+            "require_buying_price_on_in"
+        ):
+            raise ValidationError("Enter the unit buying price.")
+        movement.buying_price = new_price
+        movement.amount_paid = (
+            (new_price * amount).quantize(Decimal("0.01"))
+            if movement.payment_status == StockPaymentStatus.PAID
+            and new_price is not None
+            else Decimal("0")
+        )
+        update_fields += ["buying_price", "amount_paid"]
+    movement.quantity = amount
+    movement.balance_after = new_balance
+    movement.save(update_fields=update_fields)
+    if delta:
+        for row in later:
+            row.balance_after += delta
+        ShelfStockMovement.objects.bulk_update(later, ["balance_after"])
+        item.quantity += delta
+        item.save(update_fields=["quantity", "updated_at"])
+    return movement
 
 
 def _shelf_requirement(name: str) -> bool:

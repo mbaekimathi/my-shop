@@ -1,5 +1,5 @@
 /* MY-SHOP service worker — offline shell with network-first when online */
-const CACHE_VERSION = "myshop-v44";
+const CACHE_VERSION = "myshop-v45";
 
 // Shop-floor workspace pages live in a separate cache that survives asset
 // version bumps — a SW update must not strand a till that is mid-outage.
@@ -13,7 +13,7 @@ const isShopFloorPage = (url) => /^\/my-shop\/\d+\/?$/.test(url.pathname);
 // Precache only the shared shell. Page-specific bundles (my-shop, catalogs,
 // printer) are cached on first use via networkFirst to keep install light.
 const PRECACHE = [
-  "/static/css/core.css?v=20261019-assets",
+  "/static/css/core.css?v=20261209-assets",
   "/static/css/fonts.css?v=20261019-assets",
   "/static/fonts/manrope-latin.woff2",
   "/static/fonts/manrope-latin-ext.woff2",
