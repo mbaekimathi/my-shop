@@ -11194,19 +11194,23 @@ def _shelf_manual_report_page(
         next_url = _report_url()
         action = (request.POST.get("manual_action") or "").strip().lower()
         from_saved = (request.POST.get("list") or "").strip().lower() == "saved"
-        if from_saved and selected_shop is not None:
-            # Inline edits / approvals posted from the saved-days archive
-            # return to it (still expanded on the edited day).
+        from_view = (request.GET.get("view") or "").strip() == "1"
+        if from_view and selected_shop is not None:
+            # Posts from the report view (editing saved lines) return to
+            # it — landing back on the read-only page.
+            next_url = (
+                f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+                f"&shop_id={selected_shop.pk}"
+                f"&date={report_date.isoformat()}&view=1"
+            )
+        elif from_saved and selected_shop is not None:
+            # Approvals posted from the saved-days archive return to it.
             next_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
             filter_shop = (
                 request.POST.get("filter_shop_id") or ""
             ).strip()
             if filter_shop:
                 next_url += f"&shop_id={filter_shop}"
-            if action != "approve":
-                next_url += (
-                    f"&edit={selected_shop.pk}-{report_date.isoformat()}"
-                )
         if action == "approve":
             return _manual_report_approve(
                 request,
@@ -11218,6 +11222,14 @@ def _shelf_manual_report_page(
                 day_end=day_end,
                 next_url=next_url,
                 from_saved=from_saved,
+            )
+        if action == "redate":
+            return _manual_report_redate(
+                request,
+                profile,
+                shop=selected_shop,
+                report_date=report_date,
+                can_edit=can_edit,
             )
         if not can_edit:
             messages.error(
@@ -11306,6 +11318,26 @@ def _shelf_manual_report_page(
             report_url=_report_url(),
         )
 
+    # ?view=1 (opened from the saved-days archive) renders one saved day
+    # as a read-only report page.
+    if (
+        _manual_report_saved_requested(request)
+        and (request.GET.get("view") or "").strip() == "1"
+    ):
+        return _manual_report_saved_view(
+            request,
+            profile,
+            meta,
+            module,
+            page_sidebar=page_sidebar,
+            shops=shops,
+            shop=selected_shop,
+            report_date=report_date,
+            day_start=day_start,
+            day_end=day_end,
+            can_edit=can_edit,
+        )
+
     if _manual_report_saved_requested(request):
         import re as _re
 
@@ -11340,62 +11372,33 @@ def _shelf_manual_report_page(
             f"&shop_id={saved_shop.pk}" if saved_shop is not None else ""
         )
 
-        # ?edit=<shop_pk>-<YYYY-MM-DD> expands that saved day into an
-        # inline editor under its row — saved lines only.
-        manual_edit = None
+        # Legacy ?edit=<shop_pk>-<YYYY-MM-DD> links forward to the
+        # report view's edit mode.
         edit_match = _re.match(
             r"^(\d+)-(\d{4}-\d{2}-\d{2})$",
             (request.GET.get("edit") or "").strip(),
         )
-        if can_edit and edit_match:
-            edit_shop = shops_by_id.get(int(edit_match.group(1)))
-            try:
-                edit_date = datetime.strptime(
-                    edit_match.group(2), "%Y-%m-%d"
-                ).date()
-            except ValueError:
-                edit_date = None
-            if (
-                edit_shop is not None
-                and edit_date is not None
-                and ShelfManualReportEntry.objects.filter(
-                    shop=edit_shop, report_date=edit_date
-                ).exists()
-            ):
-                edit_start = timezone.make_aware(
-                    datetime.combine(edit_date, time.min), tz
-                )
-                edit_report = build_manual_report_rows(
-                    shop=edit_shop,
-                    day_start=edit_start,
-                    day_end=edit_start + timedelta(days=1),
-                    report_date=edit_date,
-                )
-                manual_edit = {
-                    "key": f"{edit_shop.pk}-{edit_date.isoformat()}",
-                    "shop": edit_shop,
-                    "date": edit_date,
-                    "date_value": edit_date.isoformat(),
-                    "rows": [
-                        row
-                        for row in edit_report["rows"]
-                        if row["saved"]
-                    ],
-                }
+        if edit_match:
+            return redirect(
+                f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+                f"&shop_id={edit_match.group(1)}"
+                f"&date={edit_match.group(2)}&view=1&edit=1"
+            )
 
         for day in saved_days:
-            day["url"] = (
+            day["sheet_url"] = (
                 f"{request.path}?mode=manual-report&tab=shelf"
                 f"&shop_id={day['shop'].pk if day['shop'] else ''}"
                 f"&date={day['report_date'].isoformat()}"
             )
+            # The row opens the saved day as a read-only report page;
+            # sheet_url stays the editable day sheet.
+            day["url"] = f"{day['sheet_url']}&list=saved&view=1"
             if day["shop"] is not None:
                 day["edit_key"] = (
                     f"{day['shop'].pk}-{day['report_date'].isoformat()}"
                 )
-                day["edit_url"] = (
-                    f"{saved_base}{saved_filter_qs}&edit={day['edit_key']}"
-                )
+                day["edit_url"] = f"{day['url']}&edit=1"
                 day["pdf_name"] = _manual_report_pdf_name(
                     day["shop"].name, day["report_date"], "purchases"
                 )
@@ -11418,8 +11421,6 @@ def _shelf_manual_report_page(
                 "manual_saved_shop": saved_shop,
                 "manual_saved_days": saved_days,
                 "manual_can_edit": can_edit,
-                "manual_edit": manual_edit,
-                "manual_edit_cancel_url": saved_base + saved_filter_qs,
                 "manual_sheet_url": (
                     f"{request.path}?mode=manual-report&tab=shelf"
                     + (
@@ -11498,6 +11499,250 @@ def _shelf_manual_report_page(
                     "active": sheet == "expected",
                 },
             ],
+        },
+    )
+
+
+def _manual_report_redate(
+    request,
+    profile,
+    *,
+    shop,
+    report_date,
+    can_edit,
+):
+    """Move a saved manual-report day to another date.
+
+    Posted from the saved-day report view (?list=saved&view=1) — needs
+    edit permission, and the target day must have no saved lines yet.
+    On success the user lands back on the report view at the new date.
+    """
+    from datetime import date as _date
+
+    from .shelf_manual_report import move_manual_report_day
+
+    archive_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+    if shop is not None:
+        archive_url += f"&shop_id={shop.pk}"
+
+    def _view_url(for_date):
+        return f"{archive_url}&date={for_date.isoformat()}&view=1"
+
+    back_url = _view_url(report_date)
+    if shop is None:
+        messages.error(request, "Pick a shop first.")
+        return redirect(archive_url)
+    if not can_edit:
+        messages.error(
+            request,
+            "You do not have permission to update the manual report.",
+        )
+        return redirect(back_url)
+    raw = (request.POST.get("new_date") or "").strip()
+    try:
+        new_date = _date.fromisoformat(raw)
+    except ValueError:
+        new_date = None
+    if new_date is None:
+        messages.error(
+            request, "Pick a valid date to move the report to."
+        )
+        return redirect(back_url)
+    if new_date == report_date:
+        messages.error(
+            request, "The report is already saved under that date."
+        )
+        return redirect(back_url)
+    try:
+        moved = move_manual_report_day(
+            shop=shop,
+            report_date=report_date,
+            new_date=new_date,
+            actor=profile,
+        )
+    except ValueError:
+        messages.error(
+            request,
+            f"A saved report already exists for {new_date:%d %b %Y} "
+            "— edit that day instead.",
+        )
+        return redirect(back_url)
+    if not moved:
+        messages.error(request, "No saved report for that shop and day.")
+        return redirect(archive_url)
+    messages.success(
+        request,
+        f"Report moved to {new_date:%d %b %Y} — {moved} "
+        f"line{'s' if moved != 1 else ''} re-dated.",
+    )
+    return redirect(_view_url(new_date))
+
+
+def _manual_report_saved_view(
+    request,
+    profile,
+    meta,
+    module,
+    *,
+    page_sidebar,
+    shops,
+    shop,
+    report_date,
+    day_start,
+    day_end,
+    can_edit,
+):
+    """Read-only report page for one saved manual-report day.
+
+    Opened from the saved-days archive (?list=saved&view=1) — lists the
+    day's saved lines only, with the approval state plus print / share /
+    edit actions matching the archive row.
+    """
+    from .models import ShelfManualReportEntry
+    from .shelf_manual_report import (
+        _money_display,
+        _profile_label,
+        _qty_display,
+        _signed_display,
+        build_manual_report_rows,
+        manual_report_approval_for,
+    )
+
+    archive_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+    if shop is not None:
+        archive_url += f"&shop_id={shop.pk}"
+    view_url = f"{archive_url}&date={report_date.isoformat()}&view=1"
+    view_editing = bool(
+        can_edit and (request.GET.get("edit") or "").strip() == "1"
+    )
+
+    entries = (
+        ShelfManualReportEntry.objects.filter(
+            shop=shop, report_date=report_date
+        )
+        .select_related("updated_by__user")
+        .order_by("-updated_at")
+    )
+    if shop is None or not entries.exists():
+        messages.error(request, "No saved report for that shop and day.")
+        return redirect(archive_url)
+
+    view_report = build_manual_report_rows(
+        shop=shop,
+        day_start=day_start,
+        day_end=day_end,
+        report_date=report_date,
+    )
+    # The report page lists the day's saved lines only — same scope as
+    # the approved/printed document.
+    view_rows = [row for row in view_report["rows"] if row["saved"]]
+
+    # Lines where quantities actually moved that day (purchases/usage
+    # entered, or closing ≠ opening) sort to the top under their own
+    # group; straight carryover lines sink into "No movement".
+    def _moved(row):
+        return (
+            row["purchases"] != 0
+            or row["usage"] != 0
+            or row["closing"] != row["opening"]
+        )
+
+    for row in view_rows:
+        row["moved"] = _moved(row)
+    moved_rows = [row for row in view_rows if row["moved"]]
+    still_rows = [row for row in view_rows if not row["moved"]]
+    view_rows = moved_rows + still_rows
+    view_groups = [
+        {"label": "Stock moved", "icon": "trending-up", "rows": moved_rows},
+        {"label": "No movement", "icon": "minus", "rows": still_rows},
+    ]
+    view_groups = [group for group in view_groups if group["rows"]]
+    sums = {
+        key: sum((row[key] for row in view_rows), Decimal("0"))
+        for key in (
+            "opening",
+            "purchases",
+            "total_purchases",
+            "usage",
+            "total_sales",
+            "variation_purchases",
+            "closing",
+        )
+    }
+
+    day_key = f"{shop.pk}-{report_date.isoformat()}"
+    sheet_url = (
+        f"{request.path}?mode=manual-report&tab=shelf"
+        f"&shop_id={shop.pk}&date={report_date.isoformat()}"
+    )
+
+    approval = manual_report_approval_for(
+        shop=shop, report_date=report_date, sheet="purchases"
+    )
+    view_approval = None
+    if approval is not None:
+        payload = approval.payload or {}
+        view_approval = {
+            "approved_by": payload.get("approved_by") or "—",
+            "approved_at": payload.get("approved_at") or "",
+            "requested_by": payload.get("requested_by") or "",
+        }
+    last_entry = entries.first()
+    prepared_by = (view_approval or {}).get("requested_by") or (
+        _profile_label(last_entry.updated_by) if last_entry else ""
+    )
+
+    return render(
+        request,
+        "items/manual_report_view.html",
+        {
+            "profile": profile,
+            "meta": meta,
+            "module": module,
+            "page_sidebar": page_sidebar,
+            "manual_shops": shops,
+            "selected_shop": shop,
+            "view_shop": shop,
+            "view_date": report_date,
+            "view_date_value": report_date.isoformat(),
+            "view_rows": view_rows,
+            "view_groups": view_groups,
+            "view_moved": len(moved_rows),
+            "view_count": len(view_rows),
+            "view_last_saved": view_report["last_saved"],
+            "view_totals": {
+                "opening_display": _qty_display(sums["opening"]),
+                "purchases_display": _qty_display(sums["purchases"]),
+                "total_display": _qty_display(sums["total_purchases"]),
+                "usage_display": _qty_display(sums["usage"]),
+                "total_sales_display": _money_display(
+                    sums["total_sales"]
+                ),
+                "variation": sums["variation_purchases"],
+                "variation_display": _signed_display(
+                    sums["variation_purchases"]
+                ),
+                "closing_display": _qty_display(sums["closing"]),
+            },
+            "view_approval": view_approval,
+            "view_prepared_by": prepared_by,
+            "view_can_edit": can_edit,
+            "view_editing": view_editing,
+            "view_url": view_url,
+            "view_back_url": archive_url,
+            "view_sheet_url": sheet_url,
+            "view_edit_url": f"{view_url}&edit=1",
+            # approve_day reopens the archive's share modal on this day —
+            # unapproved days get the approve form, approved days the
+            # print / PDF / WhatsApp actions.
+            "view_share_url": f"{archive_url}&approve_day={day_key}",
+            "view_print_url": (
+                f"{sheet_url}&print=1&paper=a4&auto=1"
+            ),
+            "view_pdf_url": f"{sheet_url}&download=1",
+            "view_pdf_name": _manual_report_pdf_name(
+                shop.name, report_date, "purchases"
+            ),
         },
     )
 

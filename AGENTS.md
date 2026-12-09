@@ -158,15 +158,27 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   mode is `?list=saved`, set via `sidebar_mode` in `stock_management`).
   `?list=saved` renders `items/manual_report_saved.html` — the archive
   of saved days (`list_saved_report_days`, one row per shop·day with
-  line count / sales total / last saved, each linking back into the
-  sheet at `&shop_id=&date=`). Days can also be **edited inline**:
-  `&edit=<shop_pk>-<date>` expands that day's row into an editable
-  block (`manual_edit` in the view — saved lines only, Opening stays
-  read-only with a link to the day sheet). The inline form posts the
-  usual `usage-<id>`/`purchases-<id>`/`sales-<id>`/`closing-<id>`
-  fields plus `list=saved` + `filter_shop_id`, and the POST handler
-  redirects back to the archive still expanded (permission-gated by
-  `can_edit` like the sheet).
+  line count / sales total / last saved, each opening a read-only
+  **report view** at `&list=saved&shop_id=&date=&view=1` —
+  `_manual_report_saved_view` → `items/manual_report_view.html`, a
+  document-style page: header/meta card + status pill, approval banner,
+  stat strip, saved-lines table (totals over saved rows only, same
+  scope as the approved print doc) grouped **"Stock moved"** (purchases
+  > 0 / usage > 0 / closing ≠ opening) on top of **"No movement"**
+  carryover lines (`view_groups`), prepared/approved sign-off, and
+  actions — Day sheet / Edit lines / Print & PDF (approved) or
+  "Approve & share" (→ `?approve_day=` on the archive). The view can
+  also **re-date the whole saved day**: "Edit date" posts
+  `manual_action=redate` + `new_date` → `move_manual_report_day`
+  (`items/shelf_manual_report.py`) rewrites every line's `report_date`
+  and moves the approvals (payload `period_label` re-stamped);
+  rejected when the target day already has saved lines (unique
+  item·day) or when it equals the current date. `&view=1&edit=1`
+  turns the same page into the editor — Purchases/Usage/Sales/Closing
+  become inputs (Opening stays read-only, links to the day sheet),
+  saving returns to the read-only view; the archive pencil links to it
+  and legacy `&edit=<shop>-<date>` URLs redirect there. `day.sheet_url`
+  stays the editable sheet.
   - A client-side **search box** (`data-manual-search`) filters rows by
     item/category — hidden rows still post on save.
   - **Print / share needs a second employee's approval**: "Print /

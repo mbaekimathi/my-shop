@@ -1,0 +1,418 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}{{ view_shop.name }} · {{ view_date|date:"d M Y" }} — Saved report — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="store-stock shelf-stock manual-report manual-view" data-animate="rise">
+  <header class="manual-report-head">
+    <div class="manual-report-head-copy">
+      <span class="store-stock-mode-pill" aria-hidden="true">
+        <i data-lucide="file-text"></i>
+      </span>
+      <div class="manual-report-title">
+        <h2>Saved daily report</h2>
+        <p class="manual-report-sub">
+          {{ view_shop.name }} — {{ view_date|date:"D, d M Y" }} · the day's saved shelf lines.
+        </p>
+      </div>
+    </div>
+    <p class="manual-report-meta">
+      <strong>{{ view_count }}</strong> saved line{{ view_count|pluralize }}
+      {% if view_last_saved %}· last {{ view_last_saved|date:"d M, H:i" }}{% endif %}
+    </p>
+  </header>
+
+  <div class="manual-report-toolbar">
+    <a class="manual-report-back" href="{{ view_back_url }}">
+      <i data-lucide="arrow-left" aria-hidden="true"></i>
+      <span>Saved daily reports</span>
+    </a>
+    {% if view_editing %}
+    <p class="mrv-editing-hint">
+      <i data-lucide="pencil-line" aria-hidden="true"></i>
+      <span>Editing saved lines — opening is set on the <a href="{{ view_sheet_url }}">day sheet</a>.</span>
+    </p>
+    {% else %}
+    <div class="mrv-head-actions">
+      <a class="store-stock-btn" href="{{ view_sheet_url }}">
+        <i data-lucide="notebook-pen" aria-hidden="true"></i>
+        <span>Day sheet</span>
+      </a>
+      {% if view_can_edit %}
+      <a class="store-stock-btn" href="{{ view_edit_url }}">
+        <i data-lucide="pencil-line" aria-hidden="true"></i>
+        <span>Edit lines</span>
+      </a>
+      <button type="button" class="store-stock-btn" data-redate-open>
+        <i data-lucide="calendar-days" aria-hidden="true"></i>
+        <span>Edit date</span>
+      </button>
+      {% endif %}
+      {% if view_approval %}
+      <a class="store-stock-btn" href="{{ view_share_url }}">
+        <i data-lucide="share-2" aria-hidden="true"></i>
+        <span>Share</span>
+      </a>
+      <a class="store-stock-btn" href="{{ view_pdf_url }}">
+        <i data-lucide="download" aria-hidden="true"></i>
+        <span>PDF</span>
+      </a>
+      <a class="store-stock-btn store-stock-btn--primary" href="{{ view_print_url }}" target="_blank" rel="noopener">
+        <i data-lucide="printer" aria-hidden="true"></i>
+        <span>Print</span>
+      </a>
+      {% else %}
+      <a class="store-stock-btn store-stock-btn--primary" href="{{ view_share_url }}">
+        <i data-lucide="badge-check" aria-hidden="true"></i>
+        <span>Approve &amp; share</span>
+      </a>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <article class="mrv-doc{% if view_editing %} is-editing{% endif %}">
+    <header class="mrv-doc-head">
+      <div class="mrv-doc-brand">
+        <span class="mrv-doc-icon" aria-hidden="true">
+          <i data-lucide="clipboard-list"></i>
+        </span>
+        <div class="mrv-doc-title">
+          <p class="mrv-eyebrow">{{ company_name|default:"MY-SHOP" }} · Manual shelf report{% if view_editing %} · editing{% endif %}</p>
+          <h3>{{ view_shop.name }}</h3>
+          <p class="mrv-doc-sub">{{ view_date|date:"l, d F Y" }} · Purchases sheet{% if view_moved %} · {{ view_moved }} item{{ view_moved|pluralize }} moved{% endif %}</p>
+        </div>
+      </div>
+      <dl class="mrv-meta">
+        <div class="mrv-meta-row">
+          <dt>Report date</dt>
+          <dd>{{ view_date|date:"d M Y" }}</dd>
+        </div>
+        <div class="mrv-meta-row">
+          <dt>Shop</dt>
+          <dd>{{ view_shop.name }}</dd>
+        </div>
+        <div class="mrv-meta-row">
+          <dt>Saved lines</dt>
+          <dd>{{ view_count }}</dd>
+        </div>
+        <div class="mrv-meta-row">
+          <dt>Last saved</dt>
+          <dd>{% if view_last_saved %}{{ view_last_saved|date:"d M Y, H:i" }}{% else %}—{% endif %}</dd>
+        </div>
+        <div class="mrv-meta-row">
+          <dt>Status</dt>
+          <dd>
+            {% if view_approval %}
+            <span class="mrv-status is-approved">Approved</span>
+            {% else %}
+            <span class="mrv-status is-pending">Saved</span>
+            {% endif %}
+          </dd>
+        </div>
+      </dl>
+    </header>
+
+    {% if view_approval %}
+    <div class="mrv-approval">
+      <span class="mrv-approval-icon" aria-hidden="true">
+        <i data-lucide="badge-check"></i>
+      </span>
+      <div>
+        <strong>Approved document</strong>
+        <p>
+          {{ view_approval.approved_by }}
+          <span>{% if view_approval.approved_at %}· {{ view_approval.approved_at }}{% endif %}{% if view_approval.requested_by %} · requested by {{ view_approval.requested_by }}{% endif %}</span>
+        </p>
+      </div>
+    </div>
+    {% else %}
+    <div class="mrv-approval is-pending">
+      <span class="mrv-approval-icon" aria-hidden="true">
+        <i data-lucide="clock"></i>
+      </span>
+      <div>
+        <strong>Awaiting approval</strong>
+        <p>
+          <span>Another employee's sign-off freezes this sheet for print &amp; share.</span>
+          <a href="{{ view_share_url }}">Approve this report</a>
+        </p>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="mrv-stats">
+      <div class="mrv-stat">
+        <i data-lucide="list-checks" aria-hidden="true"></i>
+        <span>Saved lines</span>
+        <strong>{{ view_count }}</strong>
+      </div>
+      <div class="mrv-stat">
+        <i data-lucide="sunrise" aria-hidden="true"></i>
+        <span>Opening</span>
+        <strong>{{ view_totals.opening_display }}</strong>
+      </div>
+      <div class="mrv-stat">
+        <i data-lucide="package-plus" aria-hidden="true"></i>
+        <span>Purchases</span>
+        <strong>{{ view_totals.purchases_display }}</strong>
+      </div>
+      <div class="mrv-stat">
+        <i data-lucide="banknote" aria-hidden="true"></i>
+        <span>Sales</span>
+        <strong>{{ view_totals.total_sales_display }}</strong>
+      </div>
+      <div class="mrv-stat mrv-stat--variation {% if view_totals.variation > 0 %}is-short{% elif view_totals.variation < 0 %}is-excess{% else %}is-match{% endif %}">
+        <i data-lucide="scale" aria-hidden="true"></i>
+        <span>Variation</span>
+        <strong>{{ view_totals.variation_display }}</strong>
+      </div>
+      <div class="mrv-stat">
+        <i data-lucide="moon" aria-hidden="true"></i>
+        <span>Closing</span>
+        <strong>{{ view_totals.closing_display }}</strong>
+      </div>
+    </div>
+
+    {% if view_editing %}
+    <form method="post" class="mrv-edit-form">
+      {% csrf_token %}
+      <input type="hidden" name="date" value="{{ view_date_value }}">
+    {% endif %}
+    <div class="manual-report-card store-stock-table-wrap mrv-table-card">
+      <table class="store-stock-table manual-report-table mrv-table">
+        <thead>
+          <tr>
+            <th scope="col">Item</th>
+            <th scope="col">Unit</th>
+            <th scope="col" class="store-stock-col-qty" title="Balance at day start">Opening</th>
+            <th scope="col" class="store-stock-col-qty" title="Purchases made that day">Purchases</th>
+            <th scope="col" class="store-stock-col-qty" title="Opening + purchases">Total</th>
+            <th scope="col" class="store-stock-col-qty" title="Hand-entered usage">Usage</th>
+            <th scope="col" class="store-stock-col-qty" title="Hand-entered sales total">Sales</th>
+            <th scope="col" class="store-stock-col-qty" title="Total − usage − closing">Variation</th>
+            <th scope="col" class="store-stock-col-qty" title="Closing count">Closing</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for group in view_groups %}
+          {% if view_groups|length > 1 %}
+          <tr class="mrv-group-row">
+            <td colspan="9" class="mrv-group">
+              <i data-lucide="{{ group.icon }}" aria-hidden="true"></i>
+              <span>{{ group.label }} — {{ group.rows|length }}</span>
+            </td>
+          </tr>
+          {% endif %}
+          {% for row in group.rows %}
+          <tr class="store-stock-row">
+            <td data-label="Item">
+              <div class="store-stock-item-cell">
+                <span class="store-stock-item-head">
+                  <span class="store-stock-item-name">{{ row.name }}</span>
+                  {% if row.is_suspended %}<em class="manual-report-suspended">Suspended</em>{% endif %}
+                </span>
+                {% if row.category %}
+                <span class="mrv-item-cat">{{ row.category }}</span>
+                {% endif %}
+              </div>
+            </td>
+            <td data-label="Unit">{{ row.unit|default:"—" }}</td>
+            <td class="store-stock-col-qty" data-label="Opening">
+              {{ row.opening_display }}
+              {% if row.opening_overridden %}
+              <i
+                data-lucide="pencil"
+                class="mrv-override"
+                title="Saved override — system balance: {{ row.system_opening_display }}"
+              ></i>
+              {% endif %}
+            </td>
+            <td class="store-stock-col-qty" data-label="Purchases">
+              {% if view_editing %}
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Purchases for {{ row.name }}</span>
+                <input type="number" name="purchases-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.purchases_display }}">
+              </label>
+              {% else %}{{ row.purchases_display }}{% endif %}
+            </td>
+            <td class="store-stock-col-qty" data-label="Total"><strong>{{ row.total_purchases_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Usage">
+              {% if view_editing %}
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Usage for {{ row.name }}</span>
+                <input type="number" name="usage-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.usage_display }}">
+              </label>
+              {% else %}{{ row.usage_display }}{% endif %}
+            </td>
+            <td class="store-stock-col-qty" data-label="Sales">
+              {% if view_editing %}
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Total sales for {{ row.name }}</span>
+                <input type="number" name="sales-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.total_sales_display }}">
+              </label>
+              {% else %}{{ row.total_sales_display }}{% endif %}
+            </td>
+            <td class="store-stock-col-qty" data-label="Variation">
+              <span class="stock-count-variance{% if row.variation_purchases > 0 %} is-short{% elif row.variation_purchases < 0 %} is-excess{% else %} is-match{% endif %}">{{ row.variation_purchases_display }}</span>
+            </td>
+            <td class="store-stock-col-qty" data-label="Closing">
+              {% if view_editing %}
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Closing count for {{ row.name }}</span>
+                <input type="number" name="closing-{{ row.id }}" inputmode="decimal" step="any" min="0" value="{{ row.closing_display }}" title="System balance: {{ row.system_close_display }}">
+              </label>
+              {% else %}{{ row.closing_display }}{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="store-stock-row">
+            <td data-label="Item"><strong>Total</strong></td>
+            <td data-label="Unit"></td>
+            <td class="store-stock-col-qty" data-label="Opening"><strong>{{ view_totals.opening_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Purchases"><strong>{{ view_totals.purchases_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Total"><strong>{{ view_totals.total_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Usage"><strong>{{ view_totals.usage_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Sales"><strong>{{ view_totals.total_sales_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Variation"><strong>{{ view_totals.variation_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Closing"><strong>{{ view_totals.closing_display }}</strong></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% if view_editing %}
+      <div class="mrv-edit-actions">
+        <a class="btn btn--ghost" href="{{ view_url }}">Cancel</a>
+        <button type="submit" class="store-stock-btn store-stock-btn--primary">
+          <i data-lucide="save" aria-hidden="true"></i> Save changes
+        </button>
+      </div>
+    </form>
+    {% endif %}
+
+    <div class="mrv-sign">
+      <div class="mrv-sign-box">
+        <span>Prepared by</span>
+        <p>{{ view_prepared_by|default:"—" }}</p>
+        <em>Signature &amp; date</em>
+      </div>
+      <div class="mrv-sign-box">
+        <span>Approved by</span>
+        <p>{% if view_approval %}{{ view_approval.approved_by }}{% else %}Pending approval{% endif %}</p>
+        <em>Signature &amp; date</em>
+      </div>
+    </div>
+
+    <footer class="mrv-doc-foot">
+      <span><strong>{{ company_name|default:"MY-SHOP" }}</strong></span>
+      <span>Manual shelf report · {{ view_shop.name }} · {{ view_date|date:"d M Y" }}</span>
+    </footer>
+  </article>
+
+  {% if view_can_edit %}
+  <div
+    class="workspace-modal stock-print-modal"
+    data-modal="mrv-redate"
+    hidden
+    aria-hidden="true"
+  >
+    <div class="workspace-modal-backdrop" data-modal-close></div>
+    <div
+      class="workspace-modal-dialog stock-print-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="mrv-redate-title"
+    >
+      <div class="workspace-modal-head">
+        <div>
+          <h2 id="mrv-redate-title">Move report to another date</h2>
+          <p class="stock-print-lead">
+            {{ view_shop.name }} · currently saved under
+            {{ view_date|date:"d M Y" }}.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="workspace-icon-btn"
+          data-modal-close
+          aria-label="Close"
+        >
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <form method="post" class="manual-report-approve">
+        {% csrf_token %}
+        <input type="hidden" name="manual_action" value="redate">
+        <input type="hidden" name="date" value="{{ view_date_value }}">
+        <p class="manual-report-approve-lead">
+          All {{ view_count }} saved line{{ view_count|pluralize }}{% if view_approval %}
+          and the approval{% endif %} move to the new date — the target
+          day must not have a saved report already.
+        </p>
+        <div class="manual-report-approve-fields mrv-redate-fields">
+          <label>
+            <span>New date</span>
+            <input
+              type="date"
+              name="new_date"
+              value="{{ view_date_value }}"
+              required
+            >
+          </label>
+        </div>
+        <div class="workspace-modal-actions">
+          <button type="button" class="btn btn--ghost" data-modal-close>Cancel</button>
+          <button type="submit" class="btn btn--primary">
+            <i data-lucide="check" aria-hidden="true"></i>
+            <span>Move report</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
+<script>
+// ---- Edit-date modal: posts manual_action=redate to move the saved
+// ---- day (and its approval) onto the picked date.
+(function () {
+  var modal = document.querySelector("[data-modal='mrv-redate']");
+  if (!modal) return;
+
+  function openModal() {
+    modal.hidden = false;
+    modal.setAttribute("aria-hidden", "false");
+    try {
+      if (window.lucide && window.lucide.createIcons) {
+        window.lucide.createIcons();
+      }
+    } catch (err) {}
+    var input = modal.querySelector("[name='new_date']");
+    if (input) input.focus();
+  }
+  function closeModal() {
+    modal.hidden = true;
+    modal.setAttribute("aria-hidden", "true");
+  }
+
+  document.querySelectorAll("[data-redate-open]").forEach(function (btn) {
+    btn.addEventListener("click", function (event) {
+      event.preventDefault();
+      openModal();
+    });
+  });
+  modal.querySelectorAll("[data-modal-close]").forEach(function (el) {
+    el.addEventListener("click", function (event) {
+      event.preventDefault();
+      closeModal();
+    });
+  });
+})();
+</script>
+{% endblock %}

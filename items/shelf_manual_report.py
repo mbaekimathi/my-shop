@@ -324,6 +324,48 @@ def save_manual_report_rows(*, shop, report_date, posted, actor):
     return saved
 
 
+def move_manual_report_day(*, shop, report_date, new_date, actor):
+    """Re-date a shop's saved manual-report day — every saved line and
+    its approvals move to ``new_date`` (the approval payload's
+    ``period_label`` is rewritten to match). Returns the moved line
+    count, or ``0`` when nothing is saved for ``report_date``.
+
+    Raises ``ValueError`` when the target day already has saved lines —
+    entries are unique per item·day, so moving would collide.
+    """
+    if new_date == report_date:
+        return 0
+    entries = ShelfManualReportEntry.objects.filter(
+        shop=shop, report_date=report_date
+    )
+    if not entries.exists():
+        return 0
+    if ShelfManualReportEntry.objects.filter(
+        shop=shop, report_date=new_date
+    ).exists():
+        raise ValueError("target day already has a saved report")
+    with transaction.atomic():
+        moved = entries.update(
+            report_date=new_date,
+            updated_by=actor,
+            updated_at=timezone.now(),
+        )
+        for approval in ShelfManualReportApproval.objects.filter(
+            shop=shop, report_date=report_date
+        ):
+            # Drop any orphaned approval already on the target day for
+            # the same sheet, then re-date ours and relabel the payload.
+            ShelfManualReportApproval.objects.filter(
+                shop=shop, report_date=new_date, sheet=approval.sheet
+            ).delete()
+            payload = dict(approval.payload or {})
+            payload["period_label"] = f"{new_date:%d %b %Y}"
+            approval.report_date = new_date
+            approval.payload = payload
+            approval.save(update_fields=["report_date", "payload"])
+    return moved
+
+
 # ---------------------------------------------------------------------------
 # Approvals — a second employee freezes the sheet before it can be printed
 # or shared. The approved payload is what prints, never the live rows.

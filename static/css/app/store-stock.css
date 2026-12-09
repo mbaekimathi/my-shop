@@ -3300,43 +3300,6 @@ button.manual-report-open {
   cursor: pointer;
 }
 
-/* Saved-days inline editor (?list=saved&edit=<shop>-<date>). */
-.manual-report-open.is-active {
-  background: var(--ss-accent-soft);
-  color: var(--ss-accent-ink);
-}
-
-.manual-report-edit-row > td {
-  padding: 0.7rem 0.85rem 0.9rem;
-  background: color-mix(in srgb, var(--ss-accent) 4%, var(--surface));
-  border-top: 0;
-}
-
-.manual-report-edit-lead {
-  margin: 0 0 0.6rem;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-}
-
-.manual-report-edit-lead a {
-  color: var(--ss-accent-ink);
-}
-
-.manual-report-edit-table {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md, 10px);
-  overflow-x: auto;
-  background: var(--surface);
-}
-
-.manual-report-edit-table .manual-report-table {
-  min-width: 34rem;
-}
-
-.manual-report-edit-table .low-stock-threshold-field input {
-  width: 4.6rem;
-}
-
 .manual-report-suspended {
   font-style: normal;
   font-size: 0.68rem;
@@ -3345,14 +3308,539 @@ button.manual-report-open {
   margin-left: 0.35rem;
 }
 
-.manual-report-edit-actions {
+/* Saved-day report view (?list=saved&view=1) — a read-only document
+   page for one shop·day's saved lines. */
+.manual-view {
+  max-width: 64rem;
+}
+
+.manual-report-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.manual-report-back:hover {
+  color: var(--ss-accent-ink);
+}
+
+.manual-report-back i,
+.manual-report-back svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.mrv-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+
+.mrv-head-actions .store-stock-btn {
+  min-height: 2.05rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.82rem;
+}
+
+/* Report document card — the sheet itself, styled like the A4 print. */
+.mrv-doc {
+  position: relative;
+  overflow: hidden;
+  padding: 1.15rem 1.2rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.mrv-doc::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(
+    90deg,
+    var(--ss-accent) 0%,
+    var(--ss-accent-ink) 60%,
+    var(--text-strong) 100%
+  );
+}
+
+.mrv-doc-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.9rem 1.2rem;
+  padding: 0.35rem 0 1rem;
+}
+
+.mrv-doc-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.mrv-doc-icon {
+  display: grid;
+  place-items: center;
+  width: 2.9rem;
+  height: 2.9rem;
+  flex: none;
+  border-radius: 14px;
+  background: var(--ss-accent-soft);
+  color: var(--ss-accent-ink);
+}
+
+.mrv-doc-icon i,
+.mrv-doc-icon svg {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.mrv-eyebrow {
+  margin: 0 0 0.15rem;
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ss-accent-ink);
+}
+
+.mrv-doc-title h3 {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text-strong);
+}
+
+.mrv-doc-sub {
+  margin: 0.25rem 0 0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Meta panel — the document's facts at a glance. */
+.mrv-meta {
+  flex: none;
+  display: grid;
+  gap: 0.28rem;
+  min-width: 13rem;
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 2%, var(--surface));
+}
+
+.mrv-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.mrv-meta dt {
+  font-size: 0.58rem;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mrv-meta dd {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-strong);
+}
+
+.mrv-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.12rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.mrv-status::before {
+  content: "";
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 999px;
+}
+
+.mrv-status.is-approved {
+  background: var(--ss-accent-soft);
+  color: var(--ss-accent-ink);
+}
+
+.mrv-status.is-approved::before {
+  background: var(--ss-accent);
+}
+
+.mrv-status.is-pending {
+  background: color-mix(in srgb, #d4a017 16%, var(--surface));
+  color: #9a6b12;
+}
+
+.mrv-status.is-pending::before {
+  background: #d4a017;
+}
+
+/* Approval banner. */
+.mrv-approval {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.1rem 0 0.95rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--ss-accent) 35%, var(--border));
+  border-left: 4px solid var(--ss-accent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ss-accent) 6%, var(--surface));
+}
+
+.mrv-approval-icon {
+  display: grid;
+  place-items: center;
+  width: 1.9rem;
+  height: 1.9rem;
+  flex: none;
+  border-radius: 999px;
+  background: var(--ss-accent);
+  color: #fff;
+}
+
+.mrv-approval-icon i,
+.mrv-approval-icon svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.mrv-approval strong {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ss-accent-ink);
+}
+
+.mrv-approval p {
+  margin: 0.1rem 0 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mrv-approval p span {
+  color: var(--text-muted);
+  font-weight: 550;
+}
+
+.mrv-approval a {
+  color: var(--ss-accent-ink);
+  font-weight: 700;
+}
+
+.mrv-approval.is-pending {
+  border-color: color-mix(in srgb, #d4a017 40%, var(--border));
+  border-left-color: #d4a017;
+  background: color-mix(in srgb, #d4a017 7%, var(--surface));
+}
+
+.mrv-approval.is-pending .mrv-approval-icon {
+  background: #d4a017;
+}
+
+.mrv-approval.is-pending strong {
+  color: #9a6b12;
+}
+
+/* Stat strip — headline figures for the day. */
+.mrv-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.4rem, 1fr));
+  gap: 0.55rem;
+  margin: 0 0 0.95rem;
+}
+
+.mrv-stat {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 2%, var(--surface));
+}
+
+.mrv-stat i,
+.mrv-stat svg {
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-bottom: 0.1rem;
+  color: var(--ss-accent);
+}
+
+.mrv-stat > span {
+  font-size: 0.58rem;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mrv-stat > strong {
+  font-size: 1.05rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
+}
+
+.mrv-stat--variation.is-match i,
+.mrv-stat--variation.is-match svg,
+.mrv-stat--variation.is-match strong {
+  color: var(--ok, #2f7d4a);
+}
+
+.mrv-stat--variation.is-short i,
+.mrv-stat--variation.is-short svg,
+.mrv-stat--variation.is-short strong {
+  color: var(--danger);
+}
+
+.mrv-stat--variation.is-excess i,
+.mrv-stat--variation.is-excess svg,
+.mrv-stat--variation.is-excess strong {
+  color: #9a6b12;
+}
+
+/* Lines table — a touch airier than the editable sheet. */
+.mrv-table-card {
+  margin: 0 0 0.4rem;
+}
+
+.mrv-table td[data-label="Item"] {
+  min-width: 11rem;
+}
+
+.mrv-item-cat {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* Group divider — "Stock moved" lines on top, "No movement" below. */
+.mrv-group-row > td {
+  padding: 0.55rem 0.65rem 0.3rem;
+  background: color-mix(in srgb, var(--text) 2%, var(--surface));
+}
+
+.mrv-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mrv-group i,
+.mrv-group svg {
+  width: 0.78rem;
+  height: 0.78rem;
+  color: var(--ss-accent);
+}
+
+.mrv-override {
+  display: inline-block;
+  width: 0.62rem !important;
+  height: 0.62rem !important;
+  margin-left: 0.28rem;
+  vertical-align: baseline;
+  color: var(--ss-accent-ink);
+  opacity: 0.75;
+}
+
+/* Edit-date modal — single field, no two-column grid. */
+.mrv-redate-fields {
+  grid-template-columns: 1fr;
+  max-width: 14rem;
+}
+
+/* Edit mode (?view=1&edit=1) — the report card becomes the editor. */
+.mrv-doc.is-editing::before {
+  background: linear-gradient(
+    90deg,
+    #d4a017 0%,
+    #9a6b12 60%,
+    var(--text-strong) 100%
+  );
+}
+
+.mrv-editing-hint {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0 auto;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.mrv-editing-hint i,
+.mrv-editing-hint svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--ss-accent);
+  flex: none;
+}
+
+.mrv-editing-hint a {
+  color: var(--ss-accent-ink);
+  font-weight: 700;
+}
+
+/* The form is layout-transparent — the card keeps the same look. */
+.mrv-edit-form {
+  display: contents;
+}
+
+.mrv-edit-actions {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
-  margin-top: 0.7rem;
+  margin: 0.7rem 0 0.2rem;
 }
 
-.manual-report-edit-actions .btn,
-.manual-report-edit-actions .store-stock-btn {
+.mrv-edit-actions .btn,
+.mrv-edit-actions .store-stock-btn {
   min-height: 2.1rem;
+}
+
+/* Editable cells keep the report rhythm — aligned, quiet inputs. */
+.mrv-table .low-stock-threshold-field input {
+  text-align: right;
+}
+
+/* Sign-off blocks — prepared / approved. */
+.mrv-sign {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+  margin: 0.9rem 0 0;
+}
+
+.mrv-sign-box {
+  padding: 0.65rem 0.8rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 2%, var(--surface));
+}
+
+.mrv-sign-box > span {
+  display: block;
+  font-size: 0.58rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mrv-sign-box > p {
+  margin: 0.22rem 0 0;
+  min-height: 1rem;
+  font-size: 0.84rem;
+  font-weight: 750;
+}
+
+.mrv-sign-box > em {
+  display: block;
+  margin-top: 1rem;
+  padding-top: 0.22rem;
+  border-top: 1px solid var(--text-muted);
+  font-size: 0.58rem;
+  font-style: normal;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.mrv-doc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-top: 0.9rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.mrv-doc-foot strong {
+  color: var(--text-strong);
+}
+
+@media (max-width: 720px) {
+  .mrv-doc {
+    padding: 0.9rem 0.75rem 0.8rem;
+  }
+
+  /* Group dividers stay flat labels in the stacked-card table. */
+  .mrv-table tbody tr.mrv-group-row {
+    display: block;
+    padding: 0.2rem 0.15rem;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  .mrv-table tbody tr.mrv-group-row > td {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .mrv-doc-head {
+    flex-direction: column;
+  }
+
+  .mrv-meta {
+    width: 100%;
+  }
+
+  .mrv-head-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .mrv-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mrv-editing-hint {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .mrv-sign {
+    grid-template-columns: 1fr;
+  }
 }

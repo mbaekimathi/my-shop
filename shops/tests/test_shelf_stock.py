@@ -3014,32 +3014,39 @@ class ShelfManualReportTests(TestCase):
         entry = ShelfManualReportEntry.objects.create(**defaults)
         return shelf, today, entry
 
-    def test_manual_report_saved_list_inline_edit(self):
+    def test_manual_report_saved_view_edit_mode(self):
+        """The report view edits saved lines at ?view=1&edit=1; the
+        legacy archive &edit=<key> link forwards there."""
         shelf, today, _ = self._saved_day()
-        edit_url = (
+        legacy = self.client.get(
             self._page_url(list="saved")
             + f"&edit={self.shop.pk}-{today.isoformat()}"
+        )
+        self.assertEqual(legacy.status_code, 302)
+        self.assertIn("view=1", legacy["Location"])
+        self.assertIn("edit=1", legacy["Location"])
+
+        edit_url = (
+            self._page_url(list="saved")
+            + f"&date={today.isoformat()}&view=1&edit=1"
         )
         page = self.client.get(edit_url)
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, f'name="usage-{shelf.pk}"')
-        self.assertContains(page, "Editing")
-        # Items without a saved line stay out of the inline editor.
+        self.assertContains(page, "Editing saved lines")
+        # Items without a saved line stay out of the editor.
         unsaved = ShelfItem.objects.create(
             shop=self.shop, name="Extras", unit="pcs"
         )
         page = self.client.get(edit_url)
         self.assertNotContains(page, f'name="usage-{unsaved.pk}"')
 
-    def test_manual_report_saved_list_inline_edit_saves(self):
+    def test_manual_report_saved_view_edit_saves(self):
         shelf, today, entry = self._saved_day()
         response = self.client.post(
-            self._page_url(list="saved"),
+            self._page_url(list="saved")
+            + f"&date={today.isoformat()}&view=1&edit=1",
             {
-                "list": "saved",
-                "sheet": "purchases",
-                "shop_id": self.shop.pk,
-                "filter_shop_id": str(self.shop.pk),
                 "date": today.isoformat(),
                 f"purchases-{shelf.pk}": "12",
                 f"usage-{shelf.pk}": "6",
@@ -3048,28 +3055,157 @@ class ShelfManualReportTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
-        self.assertIn("list=saved", response["Location"])
-        self.assertIn(
-            f"edit={self.shop.pk}-{today.isoformat()}",
-            response["Location"],
-        )
+        # Saving lands back on the read-only report view.
+        self.assertIn("view=1", response["Location"])
+        self.assertNotIn("edit=1", response["Location"])
         entry.refresh_from_db()
         self.assertEqual(entry.purchases, Decimal("12"))
         self.assertEqual(entry.usage, Decimal("6"))
         self.assertEqual(entry.total_sales, Decimal("600"))
         self.assertEqual(entry.closing, Decimal("26"))
 
-    def test_manual_report_saved_list_edit_ignores_unsaved_day(self):
+    def test_manual_report_saved_day_view_page(self):
+        """?view=1 opens the saved day as a read-only report page."""
+        shelf, today, _entry = self._saved_day()
+        # A second saved line with no movement — opening carries to
+        # closing untouched, so it sinks below the moved line.
+        still = ShelfItem.objects.create(
+            shop=self.shop, name="Static", unit="pcs", quantity=0
+        )
+        from items.models import ShelfManualReportEntry
+
+        ShelfManualReportEntry.objects.create(
+            shelf_item=still,
+            shop=self.shop,
+            report_date=today,
+            purchases=0,
+            usage=0,
+            total_sales=0,
+            closing=0,
+            updated_by=self.manager,
+        )
+        view_url = (
+            self._page_url(list="saved")
+            + f"&date={today.isoformat()}&view=1"
+        )
+        page = self.client.get(view_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Saved daily report")
+        self.assertContains(page, "MANUAL SHELF SHOP")
+        self.assertContains(page, "Crates")
+        self.assertContains(page, "Awaiting approval")
+        # Saved lines only + computed totals (opening 20 + purchases 10
+        # − usage 5 − closing 23 = +2 variation).
+        self.assertContains(page, "+2")
+        # Moved lines group on top of the no-movement lines.
+        self.assertEqual(page.context["view_moved"], 1)
+        groups = page.context["view_groups"]
+        self.assertEqual([g["label"] for g in groups],
+                         ["Stock moved", "No movement"])
+        self.assertEqual(groups[0]["rows"][0]["name"], "Crates")
+        self.assertEqual(groups[1]["rows"][0]["name"], "Static")
+        self.assertContains(page, "Stock moved")
+        self.assertContains(page, "No movement")
+        # The archive row links into the report view.
+        archive = self.client.get(self._page_url(list="saved"))
+        self.assertContains(archive, "view=1")
+
+    def test_manual_report_saved_day_redate(self):
+        """manual_action=redate moves the saved day (and its approval)."""
+        from datetime import timedelta
+
+        from items.models import (
+            ShelfManualReportApproval,
+            ShelfManualReportEntry,
+        )
+
+        _shelf, today, entry = self._saved_day()
+        approver = self._approver()
+        approval = ShelfManualReportApproval.objects.create(
+            shop=self.shop,
+            report_date=today,
+            sheet="purchases",
+            payload={
+                "period_label": f"{today:%d %b %Y}",
+                "approved_by": approver.employee_id,
+            },
+            approved_by=approver,
+        )
+        new_date = today - timedelta(days=2)
+        response = self.client.post(
+            self._page_url(list="saved") + "&view=1",
+            {
+                "manual_action": "redate",
+                "date": today.isoformat(),
+                "new_date": new_date.isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(f"date={new_date.isoformat()}", response["Location"])
+        self.assertIn("view=1", response["Location"])
+        entry.refresh_from_db()
+        self.assertEqual(entry.report_date, new_date)
+        approval.refresh_from_db()
+        self.assertEqual(approval.report_date, new_date)
+        self.assertEqual(
+            approval.payload["period_label"], f"{new_date:%d %b %Y}"
+        )
+
+    def test_manual_report_saved_day_redate_conflict(self):
+        """Moving onto a day that already has saved lines is rejected."""
+        from datetime import timedelta
+
+        from items.models import ShelfManualReportEntry
+
+        shelf, today, entry = self._saved_day()
+        other = today - timedelta(days=3)
+        ShelfManualReportEntry.objects.create(
+            shelf_item=shelf,
+            shop=self.shop,
+            report_date=other,
+            purchases=1,
+            usage=0,
+            total_sales=0,
+            closing=1,
+        )
+        response = self.client.post(
+            self._page_url(list="saved") + "&view=1",
+            {
+                "manual_action": "redate",
+                "date": today.isoformat(),
+                "new_date": other.isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.report_date, today)
+
+    def test_manual_report_saved_day_view_ignores_unsaved_day(self):
+        """?view=1 on a day with no saved lines returns to the archive."""
         self._stocked_shelf()
         from django.utils import timezone
 
-        page = self.client.get(
+        response = self.client.get(
+            self._page_url(list="saved")
+            + f"&date={timezone.localdate().isoformat()}&view=1"
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("list=saved", response["Location"])
+
+    def test_manual_report_saved_edit_ignores_unsaved_day(self):
+        self._stocked_shelf()
+        from django.utils import timezone
+
+        # The legacy &edit= link forwards to the report view...
+        legacy = self.client.get(
             self._page_url(list="saved")
             + f"&edit={self.shop.pk}-{timezone.localdate().isoformat()}"
         )
-        self.assertEqual(page.status_code, 200)
-        # No saved lines for that day → nothing to edit inline.
-        self.assertIsNone(page.context["manual_edit"])
+        self.assertEqual(legacy.status_code, 302)
+        # ...which falls back to the archive — nothing saved to edit.
+        page = self.client.get(legacy["Location"])
+        self.assertEqual(page.status_code, 302)
+        self.assertIn("list=saved", page["Location"])
 
     def test_manual_report_saved_list_approve_and_share(self):
         """The archive row offers approve → print/PDF/WhatsApp."""
