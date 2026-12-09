@@ -3101,3 +3101,54 @@ tr[data-item-row][hidden] + tr[data-shelf-row-inputs] {
     text-align: left;
   }
 }
+
+/* Opening column: locked by default — the disabled inputs read as plain
+   text; five clicks on the header unlocks them into editable cells. */
+.manual-report th[data-opening-unlock] {
+  user-select: none;
+}
+
+.manual-report-lock {
+  display: inline-block;
+  width: 0.62rem;
+  height: 0.62rem;
+  margin-left: 0.3rem;
+  vertical-align: baseline;
+  opacity: 0.55;
+}
+
+.manual-report .is-opening-unlocked .manual-report-lock,
+.is-opening-unlocked .manual-report-lock {
+  display: none;
+}
+
+.manual-report-opening input:disabled {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text);
+  font-weight: 400;
+  -webkit-text-fill-color: var(--text);
+  opacity: 1;
+  cursor: default;
+}
+
+.manual-report-opening input:disabled::-webkit-outer-spin-button,
+.manual-report-opening input:disabled::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.manual-report-opening input:disabled {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.manual-report-opening input:disabled[data-opening-overridden] {
+  color: var(--ss-accent-ink);
+  -webkit-text-fill-color: var(--ss-accent-ink);
+  font-weight: 700;
+}
+
+.manual-report-opening input:enabled {
+  border-color: var(--ss-accent);
+}

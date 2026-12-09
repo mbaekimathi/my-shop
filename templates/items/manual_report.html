@@ -67,6 +67,7 @@
     class="manual-report-form"
     data-manual-report-form
     data-manual-sheet="{{ manual_sheet }}"
+    {% if manual_can_edit %}data-can-edit="1"{% endif %}
   >
     {% csrf_token %}
     <input type="hidden" name="date" value="{{ manual_date_value }}">
@@ -81,9 +82,9 @@
             <th scope="col">Unit</th>
             {% if manual_sheet == "expected" %}
             <th scope="col" class="store-stock-col-qty" title="Recorded stock in for the day">Expected</th>
-            <th scope="col" class="store-stock-col-qty" title="Balance at day start">Opening</th>
+            <th scope="col" class="store-stock-col-qty" title="Balance at day start" data-opening-unlock>Opening<i data-lucide="lock" class="manual-report-lock" aria-hidden="true"></i></th>
             {% else %}
-            <th scope="col" class="store-stock-col-qty" title="Balance at day start">Opening</th>
+            <th scope="col" class="store-stock-col-qty" title="Balance at day start" data-opening-unlock>Opening<i data-lucide="lock" class="manual-report-lock" aria-hidden="true"></i></th>
             <th scope="col" class="store-stock-col-qty" title="Purchases made that day">Purchases</th>
             {% endif %}
             <th scope="col" class="store-stock-col-qty" title="Opening + {% if manual_sheet == 'expected' %}expected{% else %}purchases{% endif %}">Total</th>
@@ -119,9 +120,41 @@
               <input type="hidden" name="purchases-{{ row.id }}" value="{{ row.purchases_display }}">
               <strong>{{ row.expected_display }}</strong>
             </td>
-            <td class="store-stock-col-qty" data-label="Opening">{{ row.opening_display }}</td>
+            <td class="store-stock-col-qty" data-label="Opening">
+              <label class="low-stock-threshold-field is-manual manual-report-opening">
+                <span class="visually-hidden">Opening for {{ row.name }}</span>
+                <input
+                  type="number"
+                  name="opening-{{ row.id }}"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  value="{{ row.opening_display }}"
+                  title="{% if row.opening_overridden %}Saved override — {% endif %}system balance: {{ row.system_opening_display }}"
+                  data-manual-opening
+                  {% if row.opening_overridden %}data-opening-overridden{% endif %}
+                  disabled
+                >
+              </label>
+            </td>
             {% else %}
-            <td class="store-stock-col-qty" data-label="Opening">{{ row.opening_display }}</td>
+            <td class="store-stock-col-qty" data-label="Opening">
+              <label class="low-stock-threshold-field is-manual manual-report-opening">
+                <span class="visually-hidden">Opening for {{ row.name }}</span>
+                <input
+                  type="number"
+                  name="opening-{{ row.id }}"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  value="{{ row.opening_display }}"
+                  title="{% if row.opening_overridden %}Saved override — {% endif %}system balance: {{ row.system_opening_display }}"
+                  data-manual-opening
+                  {% if row.opening_overridden %}data-opening-overridden{% endif %}
+                  disabled
+                >
+              </label>
+            </td>
             <td class="store-stock-col-qty" data-label="Purchases">
               <label class="low-stock-threshold-field is-manual">
                 <span class="visually-hidden">Purchases for {{ row.name }}</span>
@@ -272,11 +305,39 @@
   function foot(key) {
     return form.querySelector('[data-manual-foot="' + key + '"]');
   }
+  function openingQty(row) {
+    var field = input(row, "opening");
+    if (field && !field.disabled) return num(field.value);
+    return num(row.getAttribute("data-opening"));
+  }
+
+  // Opening is normally the system balance — clicking the column header
+  // five times unlocks the cells so a corrected count can be typed and
+  // saved (blank falls back to the system balance). On mobile the header
+  // is hidden, so the card's "Opening" label area counts too.
+  if (form.hasAttribute("data-can-edit")) {
+    var openingClicks = 0;
+    form.addEventListener("click", function (event) {
+      var hit =
+        event.target.closest("[data-opening-unlock]") ||
+        event.target.closest('td[data-label="Opening"]');
+      if (!hit) return;
+      openingClicks += 1;
+      if (openingClicks < 5) return;
+      form.classList.add("is-opening-unlocked");
+      form
+        .querySelectorAll("[data-manual-opening]")
+        .forEach(function (field) {
+          field.disabled = false;
+        });
+      recalc();
+    });
+  }
 
   function recalc() {
     var sums = { opening: 0, add: 0, total: 0, usage: 0, sales: 0, variation: 0, closing: 0 };
     rows.forEach(function (row) {
-      var opening = num(row.getAttribute("data-opening"));
+      var opening = openingQty(row);
       var add =
         sheet === "expected"
           ? num(row.getAttribute("data-expected"))

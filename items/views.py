@@ -11211,7 +11211,7 @@ def _shelf_manual_report_page(
             if f"usage-{item.pk}" not in request.POST:
                 continue
             try:
-                posted[item.pk] = {
+                fields = {
                     "purchases": parse_report_decimal(
                         request.POST.get(f"purchases-{item.pk}")
                     ),
@@ -11226,6 +11226,14 @@ def _shelf_manual_report_page(
                         allow_blank=True,
                     ),
                 }
+                # Opening cells stay disabled until the header unlock —
+                # only a posted input overrides/clears the saved value.
+                if f"opening-{item.pk}" in request.POST:
+                    fields["opening"] = parse_report_decimal(
+                        request.POST.get(f"opening-{item.pk}"),
+                        allow_blank=True,
+                    )
+                posted[item.pk] = fields
             except ValueError:
                 errors.append(item.name)
         if errors:

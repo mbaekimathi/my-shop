@@ -135,7 +135,11 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `items/views.py` → `items/manual_report.html`) is the shop's editable
   daily shelf sheet: one row per live shelf item (a suspended item stays
   listed only while it already holds a saved line) with Opening (from the
-  `balance_after` trail, never stored), then typed Purchases / Usage /
+  `balance_after` trail — overridable: clicking the Opening column header
+  5× unlocks the cells, and a saved `entry.opening` wins over the system
+  figure while a blank input clears back to it; the column posts
+  `opening-<id>` only when unlocked so a locked save can't wipe the
+  override), then typed Purchases / Usage /
   Total sales / Closing saved per shop·item·day on
   `ShelfManualReportEntry` (`items/shelf_manual_report.py` —
   `build_manual_report_rows` / `save_manual_report_rows`). Total =

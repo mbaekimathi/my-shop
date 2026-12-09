@@ -159,7 +159,12 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
     last_saved = None
     for item in listed:
         entry = saved.get(item.pk)
-        opening = starts.get(item.pk, Decimal("0"))
+        system_opening = starts.get(item.pk, Decimal("0"))
+        opening = (
+            entry.opening
+            if entry and entry.opening is not None
+            else system_opening
+        )
         system_close = ends.get(item.pk, Decimal("0"))
         expected_qty = expected_in.get(item.pk, Decimal("0"))
         purchases = entry.purchases if entry else expected_qty
@@ -183,6 +188,10 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
                 "is_suspended": item.is_suspended,
                 "saved": entry is not None,
                 "opening": opening,
+                "opening_overridden": bool(
+                    entry and entry.opening is not None
+                ),
+                "system_opening": system_opening,
                 "expected": expected_qty,
                 "purchases": purchases,
                 "usage": usage,
@@ -194,6 +203,7 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
                 "variation_purchases": variation_purchases,
                 "variation_expected": variation_expected,
                 "opening_display": _qty_display(opening),
+                "system_opening_display": _qty_display(system_opening),
                 "expected_display": _qty_display(expected_qty),
                 "purchases_display": _qty_display(purchases),
                 "usage_display": _qty_display(usage),
@@ -292,17 +302,22 @@ def save_manual_report_rows(*, shop, report_date, posted, actor):
     saved = 0
     with transaction.atomic():
         for item_id, fields in posted.items():
+            defaults = {
+                "shop": shop,
+                "purchases": fields["purchases"],
+                "usage": fields["usage"],
+                "total_sales": fields["total_sales"],
+                "closing": fields["closing"],
+                "updated_by": actor,
+            }
+            # Opening is only posted once the column is unlocked — an
+            # unposted key leaves a saved override untouched.
+            if "opening" in fields:
+                defaults["opening"] = fields["opening"]
             ShelfManualReportEntry.objects.update_or_create(
                 shelf_item_id=item_id,
                 report_date=report_date,
-                defaults={
-                    "shop": shop,
-                    "purchases": fields["purchases"],
-                    "usage": fields["usage"],
-                    "total_sales": fields["total_sales"],
-                    "closing": fields["closing"],
-                    "updated_by": actor,
-                },
+                defaults=defaults,
             )
             saved += 1
     return saved

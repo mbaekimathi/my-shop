@@ -1323,9 +1323,9 @@ class ShelfManualReportEntry(models.Model):
     """One saved line of a shop's daily manual shelf report.
 
     The manager types purchases / usage / total sales / closing for the
-    day (the form only prefills them from stock records). Opening stays
-    computed from the movement trail when the report renders, so it is
-    not stored here.
+    day (the form only prefills them from stock records). Opening is
+    computed from the movement trail when the report renders — an
+    ``opening`` value here overrides it (blank keeps the system figure).
     """
 
     shelf_item = models.ForeignKey(
@@ -1339,6 +1339,12 @@ class ShelfManualReportEntry(models.Model):
         related_name="shelf_manual_report_entries",
     )
     report_date = models.DateField(db_index=True)
+    opening = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+    )
     purchases = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     usage = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     total_sales = models.DecimalField(max_digits=12, decimal_places=2, default=0)

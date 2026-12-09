@@ -2722,6 +2722,99 @@ class ShelfManualReportTests(TestCase):
         self.assertNotContains(page, "Shelf stock movement")
         self.assertNotContains(page, "Shelf stock settings")
 
+    def test_manual_report_opening_cells_render_locked(self):
+        shelf = self._stocked_shelf()
+        page = self.client.get(self._page_url())
+        self.assertContains(page, "data-opening-unlock")
+        self.assertContains(page, f'name="opening-{shelf.pk}"')
+        # Locked until the header is clicked five times — the input ships
+        # disabled so the value never posts.
+        self.assertContains(page, "data-manual-opening")
+
+    def test_manual_report_opening_override_saves_and_drives_totals(self):
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()
+        today = timezone.localdate()
+        response = self.client.post(
+            self._page_url(),
+            {
+                "date": today.isoformat(),
+                "sheet": "purchases",
+                f"opening-{shelf.pk}": "25",
+                f"purchases-{shelf.pk}": "10",
+                f"usage-{shelf.pk}": "5",
+                f"sales-{shelf.pk}": "500",
+                f"closing-{shelf.pk}": "30",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        entry = ShelfManualReportEntry.objects.get(shelf_item=shelf)
+        self.assertEqual(entry.opening, Decimal("25"))
+        # Opening override wins over the system balance (20): the row and
+        # variation (25 + 10 − 5 − 30 = 0) follow the saved figure.
+        page = self.client.get(self._page_url())
+        row = [
+            row
+            for row in page.context["manual_report"]["rows"]
+            if row["id"] == shelf.pk
+        ][0]
+        self.assertEqual(row["opening"], Decimal("25"))
+        self.assertTrue(row["opening_overridden"])
+        self.assertEqual(row["system_opening"], Decimal("20"))
+        self.assertEqual(row["variation_purchases"], Decimal("0"))
+
+    def test_manual_report_opening_override_survives_locked_save(self):
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()
+        today = timezone.localdate()
+        ShelfManualReportEntry.objects.create(
+            shelf_item=shelf,
+            shop=self.shop,
+            report_date=today,
+            opening=Decimal("25"),
+            purchases=10,
+            usage=5,
+            total_sales=Decimal("500"),
+            closing=23,
+            updated_by=self.manager,
+        )
+        # Saving without the opening input posted (locked column) must not
+        # wipe the stored override.
+        self.client.post(
+            self._page_url(),
+            {
+                "date": today.isoformat(),
+                "sheet": "purchases",
+                f"purchases-{shelf.pk}": "10",
+                f"usage-{shelf.pk}": "6",
+                f"sales-{shelf.pk}": "500",
+                f"closing-{shelf.pk}": "23",
+            },
+        )
+        entry = ShelfManualReportEntry.objects.get(shelf_item=shelf)
+        self.assertEqual(entry.opening, Decimal("25"))
+        # And a blank posted opening clears the override back to system.
+        self.client.post(
+            self._page_url(),
+            {
+                "date": today.isoformat(),
+                "sheet": "purchases",
+                f"opening-{shelf.pk}": "",
+                f"purchases-{shelf.pk}": "10",
+                f"usage-{shelf.pk}": "6",
+                f"sales-{shelf.pk}": "500",
+                f"closing-{shelf.pk}": "23",
+            },
+        )
+        entry.refresh_from_db()
+        self.assertIsNone(entry.opening)
+
     def test_manual_report_post_requires_shelf_stock_permission(self):
         from django.utils import timezone
 
