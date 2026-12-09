@@ -21,7 +21,7 @@ from __future__ import annotations
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Count, Max, Sum
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 
 from items.models import (
@@ -141,6 +141,23 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
         shop=shop, item_ids=item_ids, day_start=day_start, day_end=day_end
     )
 
+    # Days where the sheet line was actually typed into — usage, sales
+    # and opening overrides are the purely hand-entered fields, so they
+    # rank the items the manager fills in most often.
+    input_days = {
+        row["shelf_item_id"]: row["days"]
+        for row in (
+            ShelfManualReportEntry.objects.filter(shop=shop)
+            .filter(
+                Q(usage__gt=0)
+                | Q(total_sales__gt=0)
+                | Q(opening__isnull=False)
+            )
+            .values("shelf_item_id")
+            .annotate(days=Count("pk"))
+        )
+    }
+
     rows = []
     totals = {
         key: Decimal("0")
@@ -176,6 +193,20 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
             if entry and entry.closing is not None
             else system_close
         )
+        # "Input" means the manager typed something — any non-zero
+        # usage/sales, an opening override, or a purchases/closing figure
+        # edited away from the prefilled system value. A line saved with
+        # untouched prefills is not input and gets no tick.
+        has_input = bool(
+            entry
+            and (
+                entry.usage
+                or entry.total_sales
+                or entry.opening is not None
+                or entry.purchases != expected_qty
+                or Decimal(entry.closing or 0) != system_close
+            )
+        )
         total_purchases = opening + purchases
         total_expected = opening + expected_qty
         variation_purchases = total_purchases - usage - closing
@@ -188,6 +219,8 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
                 "unit": item.unit,
                 "is_suspended": item.is_suspended,
                 "saved": entry is not None,
+                "has_input": has_input,
+                "input_days": input_days.get(item.pk, 0),
                 "opening": opening,
                 "opening_overridden": bool(
                     entry and entry.opening is not None
@@ -235,6 +268,11 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
             last_saved is None or entry.updated_at > last_saved
         ):
             last_saved = entry.updated_at
+
+    # Order of input: lines filled in for this day first, then the items
+    # most commonly input across past days — the rest keep the
+    # category/name order the items were listed in.
+    rows.sort(key=lambda row: (not row["has_input"], -row["input_days"]))
 
     return {
         "rows": rows,

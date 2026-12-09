@@ -196,6 +196,12 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   saving returns to the read-only view; the archive pencil links to it
   and legacy `&edit=<shop>-<date>` URLs redirect there. `day.sheet_url`
   stays the editable sheet.
+  - Rows are **ordered by input**: lines input for the day first, then
+    items by how many past days had typed input (`input_days` — usage /
+    sales / opening-override lines), then the usual category/name order.
+    A row counts as input (`has_input`) only when a figure was typed or
+    changed from the prefills — a line saved with untouched prefills
+    gets no ✓ tick.
   - A client-side **search box** (`data-manual-search`) filters rows by
     item/category — hidden rows still post on save.
   - **Print / share needs a second employee's approval**: "Print /

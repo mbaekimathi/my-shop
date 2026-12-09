@@ -119,7 +119,7 @@
               <div class="store-stock-item-cell">
                 <span class="store-stock-item-head">
                   <span class="store-stock-item-name">{{ row.name }}</span>
-                  {% if row.saved %}<em class="manual-report-saved" title="Line saved">✓</em>{% endif %}
+                  {% if row.has_input %}<em class="manual-report-saved" title="Line input">✓</em>{% endif %}
                 </span>
                 <span class="store-stock-item-cat-mobile">
                   {% if row.category %}{{ row.category }}{% endif %}

@@ -2929,6 +2929,67 @@ class ShelfManualReportTests(TestCase):
         page = self.client.get(self._page_url())
         self.assertContains(page, "+2")
 
+    def test_manual_report_orders_by_input_and_ticks_only_input(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()  # Crates — typed into today
+        regular = ShelfItem.objects.create(  # typed into on past days
+            shop=self.shop, name="Regulars", unit="pcs", quantity=0
+        )
+        untouched = ShelfItem.objects.create(  # saved line, prefills only
+            shop=self.shop, name="AAA Untouched", unit="pcs", quantity=0
+        )
+        today = timezone.localdate()
+        ShelfManualReportEntry.objects.create(
+            shelf_item=shelf,
+            shop=self.shop,
+            report_date=today,
+            purchases=10,
+            usage=5,
+            total_sales=Decimal("500"),
+            closing=25,
+            updated_by=self.manager,
+        )
+        for back in (1, 2):
+            ShelfManualReportEntry.objects.create(
+                shelf_item=regular,
+                shop=self.shop,
+                report_date=today - timedelta(days=back),
+                purchases=0,
+                usage=1,
+                total_sales=0,
+                closing=0,
+                updated_by=self.manager,
+            )
+        ShelfManualReportEntry.objects.create(
+            shelf_item=untouched,
+            shop=self.shop,
+            report_date=today,
+            purchases=0,
+            usage=0,
+            total_sales=0,
+            closing=0,
+            updated_by=self.manager,
+        )
+        page = self.client.get(self._page_url())
+        rows = page.context["manual_report"]["rows"]
+        by_id = {row["id"]: row for row in rows}
+        ids = [row["id"] for row in rows]
+        # Input today leads; the commonly-input item ranks above the
+        # saved-but-untouched line despite sorting later by name.
+        self.assertEqual(ids[0], shelf.pk)
+        self.assertLess(ids.index(regular.pk), ids.index(untouched.pk))
+        self.assertTrue(by_id[shelf.pk]["has_input"])
+        self.assertFalse(by_id[regular.pk]["has_input"])
+        self.assertFalse(by_id[untouched.pk]["has_input"])
+        self.assertEqual(by_id[regular.pk]["input_days"], 2)
+        # Only the input row renders the ✓ tick.
+        self.assertEqual(page.content.count(b'manual-report-saved'), 1)
+
     def test_manual_report_expected_sheet_uses_recorded_stock_in(self):
         shelf = self._stocked_shelf()
         page = self.client.get(self._page_url(sheet="expected"))
