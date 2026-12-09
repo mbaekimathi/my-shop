@@ -1678,8 +1678,16 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
 ## XAMPP MySQL (local prod DB)
 - `C:\xampp\mysql\bin\my.ini` is tuned above defaults: `innodb_buffer_pool_size=512M`,
   `innodb_log_file_size=64M`, `innodb_log_buffer_size=16M`, `table_open_cache=2000`,
-  `max_allowed_packet=16M`. XAMPP upgrades overwrite my.ini — reapply if it
-  regresses to 16M/5M/1M. Changes need a mysqld restart (XAMPP control panel).
+  `max_allowed_packet=16M`, `skip-name-resolve`, SSD values
+  `innodb_io_capacity=2000`/`_max=4000`/`innodb_flush_neighbors=0`, and
+  `tmp_table_size`/`max_heap_table_size=64M` for report temp tables.
+  XAMPP upgrades overwrite my.ini — reapply if it regresses to 16M/5M/1M.
+  Changes need a mysqld restart (XAMPP control panel, or
+  `mysqladmin -h 127.0.0.1 -u root shutdown` then start with `--defaults-file`).
+- Windows Defender real-time scanning: exclude `C:\xampp\mysql\data`,
+  `C:\xampp\mysql\bin\mysqld.exe`, the project dir, and `python.exe`
+  (admin PowerShell: `Add-MpPreference -ExclusionPath <path>` /
+  `-ExclusionProcess <exe>`) — scanning every DB write is a real slowdown.
 
 ## Auth model
 - Two independent session types per browser: employee (Django auth) and shop

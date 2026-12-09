@@ -205,7 +205,15 @@ else:
             "TIMEOUT": int(os.getenv("CACHE_TIMEOUT", "300")),
         }
     }
-    SESSION_ENGINE = "myshop.session_store.db"
+    # Windows serving is always single-process (waitress/runserver), so
+    # caching session reads in-process is safe and skips a DB hit per request.
+    # Hosted multi-worker servers stay on the plain DB store unless Redis
+    # shares the cache between workers.
+    SESSION_ENGINE = (
+        "myshop.session_store.cached_db"
+        if sys.platform == "win32"
+        else "myshop.session_store.db"
+    )
 
 SESSION_CACHE_ALIAS = "default"
 SESSION_COOKIE_AGE = int(os.getenv("SESSION_COOKIE_AGE", str(60 * 60 * 24 * 14)))
