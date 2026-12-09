@@ -427,7 +427,14 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   not-the-raiser rule as the register modal), then
   `submit_requisition` flips pending → submitted. The doc template also
   renders queued Django `messages` (`.doc-messages`) so action feedback
-  isn't lost on the redirect.
+  isn't lost on the redirect. Line price is **optional** —
+  `parse_requisition_lines` accepts a blank `line_price`
+  (`ShelfRequisitionLine.unit_price`/`total` stay null, print/PDF show
+  "—" and the grand total sums priced lines only) while a non-blank
+  invalid or negative value still errors; picked shelf items prefill
+  the input with `last_buying_price_display`, and an edited price is
+  stored on the requisition line only — never written back to the
+  `ShelfItem`.
 - **Low stock popup** (`low_stock_popup` context →
   `items/partials/stock_low_stock_modal.html` + `stock-low-stock-alert.js`):
   the same alerts also pop up as a `.workspace-modal` (`data-modal=

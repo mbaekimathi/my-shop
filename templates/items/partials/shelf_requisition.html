@@ -86,9 +86,9 @@
                 min="0"
                 step="any"
                 inputmode="decimal"
-                placeholder="{{ line.last_buying_price_display|default:'0.00' }}"
-                required
-                aria-label="Unit price for {{ line.name }}"
+                value="{{ line.last_buying_price_display }}"
+                placeholder="0.00"
+                aria-label="Unit price for {{ line.name }} — optional"
                 data-req-price
               >
             </div>
@@ -185,8 +185,7 @@
             step="any"
             inputmode="decimal"
             placeholder="0.00"
-            required
-            aria-label="Unit price"
+            aria-label="Unit price — optional"
             data-req-price
           >
         </div>

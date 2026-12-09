@@ -7506,3 +7506,117 @@ class ShelfRequisitionDocTests(TestCase):
         self.req.refresh_from_db()
         self.assertEqual(self.req.status, "pending")
         self.assertIsNone(self.req.approved_by_id)
+
+
+class ShelfRequisitionLineParseTests(TestCase):
+    """Requisition lines may save without a unit price — and a keyed
+    price lands on the requisition line only, never on the shelf item."""
+
+    def setUp(self):
+        from items.models import ShelfItem
+
+        self.user = User.objects.create_user(
+            username="850020",
+            password="req-parse-pass",
+            first_name="Req",
+            last_name="Parse",
+            is_active=True,
+        )
+        self.profile = EmployeeProfile.objects.create(
+            user=self.user,
+            employee_id="850020",
+            phone_country_code="+254",
+            phone_number="700001020",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_STORE_MANAGER,
+        )
+        self.shop = Shop.objects.create(
+            name="REQ PARSE SHOP",
+            location="NAIROBI",
+            email="req-parse-shop@test.local",
+            phone_number="0700001020",
+            login_code="850120",
+            password_hash="x",
+            created_by=self.profile,
+        )
+        self.item = ShelfItem.objects.create(
+            shop=self.shop,
+            name="SUGAR",
+            unit="KG",
+            quantity=Decimal("10"),
+            created_by=self.profile,
+        )
+
+    def _data(self, price="", qty="3", name=""):
+        data = {
+            "line_item_id": [str(self.item.pk)],
+            "line_name": [name],
+            "line_unit": ["KG"],
+            "line_qty": [qty],
+            "line_price": [price],
+        }
+        if name:
+            data["line_item_id"] = [""]
+        return data
+
+    def test_blank_price_saves_an_unpriced_line(self):
+        from items.shelf_requisition import parse_requisition_lines
+
+        lines = parse_requisition_lines(self._data(), [self.shop])
+        self.assertEqual(len(lines), 1)
+        self.assertIsNone(lines[0]["unit_price"])
+        self.assertIsNone(lines[0]["total"])
+        self.assertEqual(lines[0]["unit_price_display"], "—")
+        self.assertEqual(lines[0]["total_display"], "—")
+
+    def test_invalid_price_is_still_rejected(self):
+        from django.core.exceptions import ValidationError
+
+        from items.shelf_requisition import parse_requisition_lines
+
+        for bad in ("abc", "-5"):
+            with self.assertRaises(ValidationError):
+                parse_requisition_lines(self._data(price=bad), [self.shop])
+
+    def test_edited_price_lands_on_the_requisition_only(self):
+        from items.shelf_requisition import (
+            create_requisition,
+            parse_requisition_lines,
+        )
+
+        lines = parse_requisition_lines(self._data(price="57.50"), [self.shop])
+        req = create_requisition(
+            lines=lines, shop=self.shop, shop_label=self.shop.name
+        )
+        line = req.lines.get()
+        self.assertEqual(line.unit_price, Decimal("57.50"))
+        self.assertEqual(line.total, Decimal("172.50"))
+        self.assertEqual(req.grand_total, Decimal("172.50"))
+        # The shelf item itself is untouched — no price fields change.
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.quantity, Decimal("10"))
+
+    def test_unpriced_lines_drop_out_of_the_grand_total(self):
+        from items.shelf_requisition import (
+            create_requisition,
+            document_from_requisition,
+            parse_requisition_lines,
+        )
+
+        data = {
+            "line_item_id": [str(self.item.pk), ""],
+            "line_name": ["", "CUSTOM LINE"],
+            "line_unit": ["KG", "PCS"],
+            "line_qty": ["3", "2"],
+            "line_price": ["100", ""],
+        }
+        lines = parse_requisition_lines(data, [self.shop])
+        req = create_requisition(
+            lines=lines, shop=self.shop, shop_label=self.shop.name
+        )
+        self.assertEqual(req.grand_total, Decimal("300.00"))
+        document = document_from_requisition(req, None)
+        self.assertEqual(document["rows"][0]["total_display"], "300")
+        self.assertEqual(document["rows"][1]["unit_price_display"], "—")
+        self.assertEqual(document["rows"][1]["total_display"], "—")
+        self.assertEqual(document["grand_total"], Decimal("300.00"))

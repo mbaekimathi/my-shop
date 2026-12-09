@@ -1523,8 +1523,12 @@ class ShelfRequisitionLine(models.Model):
     unit = models.CharField(max_length=40, blank=True, default="")
     on_hand_display = models.CharField(max_length=60, blank=True, default="")
     quantity = models.DecimalField(max_digits=12, decimal_places=3)
-    unit_price = models.DecimalField(max_digits=12, decimal_places=2)
-    total = models.DecimalField(max_digits=12, decimal_places=2)
+    unit_price = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
+    total = models.DecimalField(
+        max_digits=12, decimal_places=2, null=True, blank=True
+    )
     is_custom = models.BooleanField(default=False)
 
     class Meta:

@@ -1180,8 +1180,9 @@ def store_shelf_stock(request):
             "title": "Shelf requisition",
             "headline": "Shelf requisition",
             "summary": (
-                "Pick the shelf items to request, set quantities and "
-                "prices, then generate a printable requisition."
+                "Pick the shelf items to request, set quantities — "
+                "prices are optional — then generate a printable "
+                "requisition."
             ),
             "icon": "clipboard-pen",
         }

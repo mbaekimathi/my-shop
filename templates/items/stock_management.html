@@ -2267,7 +2267,7 @@
         </span>
         <div>
           <h2 id="req-modal-title">Register requisition</h2>
-          <p class="stock-print-lead">Search and pick items, then set qty and price — stock does not move.</p>
+          <p class="stock-print-lead">Search and pick items, then set qty — price is optional and only affects this requisition.</p>
         </div>
       </div>
       <button
@@ -2309,7 +2309,7 @@
 {% endif %}
 <script defer src="{% static 'js/stock-shelf.js' %}?v=20261209-move-edit"></script>
 {% if requisition_modal %}
-<script defer src="{% static 'js/shelf-requisition.js' %}?v=8"></script>
+<script defer src="{% static 'js/shelf-requisition.js' %}?v=20261209-req-price"></script>
 {% endif %}
 {% include "employees/partials/movement_print_root.html" %}
 {% endblock %}

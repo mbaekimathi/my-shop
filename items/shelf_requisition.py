@@ -190,13 +190,19 @@ def parse_requisition_lines(data, shops) -> list[dict]:
         if qty is None or qty <= 0:
             errors.append(f"{name}: enter a quantity above zero.")
             continue
-        try:
-            unit_price = Decimal(raw_price)
-        except (InvalidOperation, ValueError):
-            unit_price = None
-        if unit_price is None or unit_price < 0:
-            errors.append(f"{name}: enter a unit price (0 or more).")
-            continue
+        # Price is optional — a blank field saves the line unpriced.
+        unit_price = None
+        if raw_price:
+            try:
+                unit_price = Decimal(raw_price)
+            except (InvalidOperation, ValueError):
+                unit_price = None
+            if unit_price is None or unit_price < 0:
+                errors.append(
+                    f"{name}: enter a valid unit price (0 or more), "
+                    "or leave it blank."
+                )
+                continue
 
         line = {
             "item_id": item.pk if item is not None else None,
@@ -210,12 +216,18 @@ def parse_requisition_lines(data, shops) -> list[dict]:
             ),
             "qty": qty,
             "unit_price": unit_price,
-            "total": qty * unit_price,
+            "total": (
+                qty * unit_price if unit_price is not None else None
+            ),
             "custom": item is None,
         }
         line["qty_display"] = _qty_display(qty)
-        line["unit_price_display"] = _money_display(unit_price)
-        line["total_display"] = _money_display(line["total"])
+        line["unit_price_display"] = (
+            _money_display(unit_price) if unit_price is not None else "—"
+        )
+        line["total_display"] = (
+            _money_display(line["total"]) if line["total"] is not None else "—"
+        )
         lines.append(line)
 
     if errors:
@@ -259,7 +271,7 @@ def _write_lines(requisition, lines):
     )
     requisition.item_count = len(lines)
     requisition.grand_total = sum(
-        (line["total"] for line in lines), Decimal("0")
+        (line["total"] or 0 for line in lines), Decimal("0")
     )
 
 
@@ -282,7 +294,9 @@ def create_requisition(
         note=(note or "").strip()[:255],
         status=status or ShelfRequisitionStatus.SUBMITTED,
         item_count=len(lines),
-        grand_total=sum((line["total"] for line in lines), Decimal("0")),
+        grand_total=sum(
+            (line["total"] or 0 for line in lines), Decimal("0")
+        ),
         requested_by=requested_by,
         requested_by_label=(requested_by_label or "").strip()[:200],
     )
@@ -611,9 +625,17 @@ def document_from_requisition(requisition, company) -> dict:
             "qty": line.quantity,
             "qty_display": _qty_display(line.quantity),
             "unit_price": line.unit_price,
-            "unit_price_display": _money_display(line.unit_price),
+            "unit_price_display": (
+                _money_display(line.unit_price)
+                if line.unit_price is not None
+                else "—"
+            ),
             "total": line.total,
-            "total_display": _money_display(line.total),
+            "total_display": (
+                _money_display(line.total)
+                if line.total is not None
+                else "—"
+            ),
         }
         for line in requisition.lines.all()
     ]
@@ -697,9 +719,11 @@ def build_requisition_document(
         "show_shop": (
             len({row["shop_name"] for row in rows if row["shop_name"]}) > 1
         ),
-        "grand_total": sum((line["total"] for line in lines), Decimal("0")),
+        "grand_total": sum(
+            (line["total"] or 0 for line in lines), Decimal("0")
+        ),
         "grand_total_display": _money_display(
-            sum((line["total"] for line in lines), Decimal("0"))
+            sum((line["total"] or 0 for line in lines), Decimal("0"))
         ),
         "item_count": len(rows),
         "signatures": (

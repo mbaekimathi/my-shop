@@ -156,12 +156,15 @@
       const priceRaw = row.querySelector("[data-req-price]")?.value ?? "";
       const qty = Number(qtyRaw || 0);
       const price = Number(priceRaw || 0);
-      const total = qty > 0 && price >= 0 ? qty * price : 0;
+      // Price is optional — a blank price leaves the line unpriced and
+      // contributes nothing to the grand total.
+      const priceFilled = priceRaw.trim() !== "";
+      const total = qty > 0 && priceFilled && price >= 0 ? qty * price : 0;
       const totalEl = row.querySelector("[data-req-total]");
       if (totalEl) {
-        totalEl.textContent = qty > 0 || price > 0 ? moneyLabel(total) : "—";
+        totalEl.textContent = priceFilled ? moneyLabel(total) : "—";
       }
-      row.classList.toggle("is-filled", qty > 0 && priceRaw.trim() !== "");
+      row.classList.toggle("is-filled", qty > 0);
       grand += total;
     });
     if (grandEl) grandEl.textContent = moneyLabel(grand);
@@ -220,16 +223,18 @@
         unitChip.textContent = option.unit || "";
         unitChip.hidden = !option.unit;
       }
-      // Known shelf items ghost their last buying price into the unit
-      // price field — the manager still types the price for this doc.
+      // Known shelf items prefill the unit price with the last buying
+      // price — editable per line and saved on the requisition only,
+      // never back to the shelf item. Clearing it leaves the line
+      // unpriced.
       if (priceInput) {
-        priceInput.placeholder = option.last_buying_price_display || "0.00";
+        priceInput.value = option.last_buying_price_display || "";
       }
       if (nameEdit) nameEdit.remove();
     } else {
       return;
     }
-    tbody.appendChild(row);
+    tbody.prepend(row);
     refreshIcons();
     onLinesChanged();
     syncState();
