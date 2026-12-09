@@ -1,0 +1,321 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}Manual reports — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="store-stock shelf-stock manual-report" data-animate="rise">
+  <header class="manual-report-head">
+    <div class="manual-report-head-copy">
+      <span class="store-stock-mode-pill" aria-hidden="true">
+        <i data-lucide="notebook-pen"></i>
+      </span>
+      <div class="manual-report-title">
+        <h2>Manual reports</h2>
+        <p class="manual-report-sub">
+          {% if selected_shop %}{{ selected_shop.name }} · {% endif %}{{ manual_date|date:"d M Y" }}
+          — variation = opening + {% if manual_sheet == "expected" %}expected{% else %}purchases{% endif %} − usage − closing.
+        </p>
+      </div>
+    </div>
+    {% if selected_shop %}
+    <p class="manual-report-meta">
+      <strong>{{ manual_report.row_count }}</strong> item{{ manual_report.row_count|pluralize }} ·
+      <strong>{{ manual_report.saved_count }}</strong> saved
+      {% if manual_report.last_saved %}· last {{ manual_report.last_saved|date:"d M, H:i" }}{% endif %}
+    </p>
+    {% endif %}
+  </header>
+
+  <div class="manual-report-toolbar">
+    {% if manual_sheet_tabs %}
+    <nav class="ax-tabs" role="tablist" aria-label="Manual report sheet">
+      {% for tab in manual_sheet_tabs %}
+      <a
+        class="ax-tab{% if tab.active %} is-active{% endif %}"
+        href="{{ tab.url }}"
+        role="tab"
+        aria-selected="{% if tab.active %}true{% else %}false{% endif %}"
+        {% if tab.active %}aria-current="page"{% endif %}
+      ><i data-lucide="{{ tab.icon }}" aria-hidden="true"></i><span>{{ tab.label }}</span></a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    <form method="get" class="manual-report-filters">
+      <input type="hidden" name="mode" value="manual-report">
+      <input type="hidden" name="tab" value="shelf">
+      <input type="hidden" name="sheet" value="{{ manual_sheet }}">
+      <label class="manual-report-filter">
+        <span>Shop</span>
+        <select name="shop_id" aria-label="Report shop">
+          {% for shop in manual_shops %}
+          <option value="{{ shop.pk }}"{% if selected_shop and shop.pk == selected_shop.pk %} selected{% endif %}>{{ shop.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="manual-report-filter">
+        <span>Day</span>
+        <input type="date" name="date" value="{{ manual_date_value }}" required aria-label="Report day">
+      </label>
+      <button type="submit" class="store-stock-btn store-stock-btn--primary manual-report-apply">Apply</button>
+    </form>
+  </div>
+
+  {% if selected_shop %}
+  <form
+    method="post"
+    class="manual-report-form"
+    data-manual-report-form
+    data-manual-sheet="{{ manual_sheet }}"
+  >
+    {% csrf_token %}
+    <input type="hidden" name="date" value="{{ manual_date_value }}">
+    <input type="hidden" name="sheet" value="{{ manual_sheet }}">
+
+    {% if manual_report.rows %}
+    <div class="manual-report-card store-stock-table-wrap">
+      <table class="store-stock-table manual-report-table">
+        <thead>
+          <tr>
+            <th scope="col">Item</th>
+            <th scope="col">Unit</th>
+            {% if manual_sheet == "expected" %}
+            <th scope="col" class="store-stock-col-qty" title="Recorded stock in for the day">Expected</th>
+            <th scope="col" class="store-stock-col-qty" title="Balance at day start">Opening</th>
+            {% else %}
+            <th scope="col" class="store-stock-col-qty" title="Balance at day start">Opening</th>
+            <th scope="col" class="store-stock-col-qty" title="Purchases made that day">Purchases</th>
+            {% endif %}
+            <th scope="col" class="store-stock-col-qty" title="Opening + {% if manual_sheet == 'expected' %}expected{% else %}purchases{% endif %}">Total</th>
+            <th scope="col" class="store-stock-col-qty" title="Hand-entered for now — linking to items sold is coming">Usage</th>
+            <th scope="col" class="store-stock-col-qty" title="Hand-entered sales total">Sales</th>
+            <th scope="col" class="store-stock-col-qty" title="Total − usage − closing">Variation</th>
+            <th scope="col" class="store-stock-col-qty" title="Closing count — prefilled with the system balance">Closing</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in manual_report.rows %}
+          <tr
+            class="store-stock-row"
+            data-manual-row
+            data-opening="{{ row.opening }}"
+            data-expected="{{ row.expected }}"
+          >
+            <td data-label="Item">
+              <div class="store-stock-item-cell">
+                <span class="store-stock-item-head">
+                  <span class="store-stock-item-name">{{ row.name }}</span>
+                  {% if row.saved %}<em class="manual-report-saved" title="Line saved">✓</em>{% endif %}
+                </span>
+                <span class="store-stock-item-cat-mobile">
+                  {% if row.category %}{{ row.category }}{% endif %}
+                  {% if row.is_suspended %} · Suspended{% endif %}
+                </span>
+              </div>
+            </td>
+            <td data-label="Unit">{{ row.unit|default:"—" }}</td>
+            {% if manual_sheet == "expected" %}
+            <td class="store-stock-col-qty" data-label="Expected">
+              <input type="hidden" name="purchases-{{ row.id }}" value="{{ row.purchases_display }}">
+              <strong>{{ row.expected_display }}</strong>
+            </td>
+            <td class="store-stock-col-qty" data-label="Opening">{{ row.opening_display }}</td>
+            {% else %}
+            <td class="store-stock-col-qty" data-label="Opening">{{ row.opening_display }}</td>
+            <td class="store-stock-col-qty" data-label="Purchases">
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Purchases for {{ row.name }}</span>
+                <input
+                  type="number"
+                  name="purchases-{{ row.id }}"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  value="{{ row.purchases_display }}"
+                  {% if not manual_can_edit %}disabled{% endif %}
+                >
+              </label>
+            </td>
+            {% endif %}
+            <td class="store-stock-col-qty" data-label="Total"><strong data-manual-total>{% if manual_sheet == "expected" %}{{ row.total_expected_display }}{% else %}{{ row.total_purchases_display }}{% endif %}</strong></td>
+            <td class="store-stock-col-qty" data-label="Usage">
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Usage for {{ row.name }}</span>
+                <input
+                  type="number"
+                  name="usage-{{ row.id }}"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  value="{{ row.usage_display }}"
+                  {% if not manual_can_edit %}disabled{% endif %}
+                >
+              </label>
+            </td>
+            <td class="store-stock-col-qty" data-label="Sales">
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Total sales for {{ row.name }}</span>
+                <input
+                  type="number"
+                  name="sales-{{ row.id }}"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  value="{{ row.total_sales_display }}"
+                  {% if not manual_can_edit %}disabled{% endif %}
+                >
+              </label>
+            </td>
+            <td class="store-stock-col-qty" data-label="Variation">
+              {% if manual_sheet == "expected" %}
+              <span class="stock-count-variance{% if row.variation_expected > 0 %} is-short{% elif row.variation_expected < 0 %} is-excess{% else %} is-match{% endif %}" data-manual-variation>{{ row.variation_expected_display }}</span>
+              {% else %}
+              <span class="stock-count-variance{% if row.variation_purchases > 0 %} is-short{% elif row.variation_purchases < 0 %} is-excess{% else %} is-match{% endif %}" data-manual-variation>{{ row.variation_purchases_display }}</span>
+              {% endif %}
+            </td>
+            <td class="store-stock-col-qty" data-label="Closing">
+              <label class="low-stock-threshold-field is-manual">
+                <span class="visually-hidden">Closing count for {{ row.name }}</span>
+                <input
+                  type="number"
+                  name="closing-{{ row.id }}"
+                  inputmode="decimal"
+                  step="any"
+                  min="0"
+                  value="{{ row.closing_display }}"
+                  title="System balance: {{ row.system_close_display }}"
+                  {% if not manual_can_edit %}disabled{% endif %}
+                >
+              </label>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="store-stock-row">
+            <td data-label="Item"><strong>Total</strong></td>
+            <td data-label="Unit"></td>
+            {% if manual_sheet == "expected" %}
+            <td class="store-stock-col-qty" data-label="Expected"><strong data-manual-foot="add">{{ manual_report.totals.expected_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Opening"><strong data-manual-foot="opening">{{ manual_report.totals.opening_display }}</strong></td>
+            {% else %}
+            <td class="store-stock-col-qty" data-label="Opening"><strong data-manual-foot="opening">{{ manual_report.totals.opening_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Purchases"><strong data-manual-foot="add">{{ manual_report.totals.purchases_display }}</strong></td>
+            {% endif %}
+            <td class="store-stock-col-qty" data-label="Total"><strong data-manual-foot="total">{% if manual_sheet == "expected" %}{{ manual_report.totals.total_expected_display }}{% else %}{{ manual_report.totals.total_purchases_display }}{% endif %}</strong></td>
+            <td class="store-stock-col-qty" data-label="Usage"><strong data-manual-foot="usage">{{ manual_report.totals.usage_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Sales"><strong data-manual-foot="sales">{{ manual_report.totals.total_sales_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Variation"><strong data-manual-foot="variation">{% if manual_sheet == "expected" %}{{ manual_report.totals.variation_expected_display }}{% else %}{{ manual_report.totals.variation_purchases_display }}{% endif %}</strong></td>
+            <td class="store-stock-col-qty" data-label="Closing"><strong data-manual-foot="closing">{{ manual_report.totals.closing_display }}</strong></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% else %}
+    <div class="manual-report-card store-stock-empty">
+      <i data-lucide="layers" aria-hidden="true"></i>
+      <p><strong>No shelf items.</strong> Register shelf stock for {{ selected_shop.name }} first.</p>
+    </div>
+    {% endif %}
+
+    {% if manual_report.rows %}
+    <div class="store-stock-footer">
+      <p class="store-stock-footer-summary">
+        {% if manual_report.saved_count %}
+          {{ manual_report.saved_count }} saved line{{ manual_report.saved_count|pluralize }}
+          {% if manual_report.last_saved %}· last saved {{ manual_report.last_saved|date:"d M Y, H:i" }}{% endif %}
+        {% else %}
+          Nothing saved for this day yet — enter the numbers, then save.
+        {% endif %}
+      </p>
+      {% if manual_can_edit %}
+      <div class="store-stock-actions">
+        <button type="submit" class="store-stock-btn store-stock-btn--primary">Save report</button>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+  </form>
+  {% endif %}
+</section>
+
+<script>
+(function () {
+  var form = document.querySelector("[data-manual-report-form]");
+  if (!form) return;
+  var sheet = form.getAttribute("data-manual-sheet") || "purchases";
+  var rows = Array.prototype.slice.call(
+    form.querySelectorAll("[data-manual-row]")
+  );
+
+  function num(value) {
+    var n = parseFloat(value);
+    return isNaN(n) ? 0 : n;
+  }
+  function fmt(value) {
+    var n = num(value);
+    var trimmed = parseFloat(n.toFixed(3));
+    return String(trimmed);
+  }
+  function money(value) {
+    return num(value).toFixed(2);
+  }
+  function signed(value) {
+    var n = num(value);
+    if (n > 0) return "+" + fmt(n);
+    if (n < 0) return "−" + fmt(-n);
+    return "0";
+  }
+  function input(row, prefix) {
+    return row.querySelector('[name^="' + prefix + '-"]');
+  }
+  function foot(key) {
+    return form.querySelector('[data-manual-foot="' + key + '"]');
+  }
+
+  function recalc() {
+    var sums = { opening: 0, add: 0, total: 0, usage: 0, sales: 0, variation: 0, closing: 0 };
+    rows.forEach(function (row) {
+      var opening = num(row.getAttribute("data-opening"));
+      var add =
+        sheet === "expected"
+          ? num(row.getAttribute("data-expected"))
+          : num(input(row, "purchases") && input(row, "purchases").value);
+      var usage = num(input(row, "usage") && input(row, "usage").value);
+      var sales = num(input(row, "sales") && input(row, "sales").value);
+      var closing = num(input(row, "closing") && input(row, "closing").value);
+      var total = opening + add;
+      var variation = total - usage - closing;
+
+      var totalCell = row.querySelector("[data-manual-total]");
+      if (totalCell) totalCell.textContent = fmt(total);
+      var variationCell = row.querySelector("[data-manual-variation]");
+      if (variationCell) {
+        variationCell.textContent = signed(variation);
+        variationCell.classList.remove("is-short", "is-excess", "is-match");
+        variationCell.classList.add(
+          variation > 0 ? "is-short" : variation < 0 ? "is-excess" : "is-match"
+        );
+      }
+
+      sums.opening += opening;
+      sums.add += add;
+      sums.total += total;
+      sums.usage += usage;
+      sums.sales += sales;
+      sums.variation += variation;
+      sums.closing += closing;
+    });
+    if (foot("opening")) foot("opening").textContent = fmt(sums.opening);
+    if (foot("add")) foot("add").textContent = fmt(sums.add);
+    if (foot("total")) foot("total").textContent = fmt(sums.total);
+    if (foot("usage")) foot("usage").textContent = fmt(sums.usage);
+    if (foot("sales")) foot("sales").textContent = money(sums.sales);
+    if (foot("variation")) foot("variation").textContent = signed(sums.variation);
+    if (foot("closing")) foot("closing").textContent = fmt(sums.closing);
+  }
+
+  form.addEventListener("input", recalc);
+})();
+</script>
+{% endblock %}

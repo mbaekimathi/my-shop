@@ -2808,3 +2808,296 @@ tr[data-item-row][hidden] + tr[data-shelf-row-inputs] {
     display: inline;
   }
 }
+
+/* ── Manual report — compact daily sheet ─────────────────────────── */
+/* Slim header + one toolbar row (sheet tabs | shop & day filter),
+   then a single tight table card. No hero card, no filter panel. */
+.manual-report {
+  gap: 0.7rem;
+  padding-bottom: 4.5rem;
+  max-width: 78rem;
+}
+
+.manual-report-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 1.25rem;
+}
+
+.manual-report-head-copy {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-width: 0;
+}
+
+.manual-report-head .store-stock-mode-pill {
+  width: 2.1rem;
+  height: 2.1rem;
+  border-radius: 11px;
+}
+
+.manual-report-head .store-stock-mode-pill i {
+  width: 1.05rem;
+  height: 1.05rem;
+}
+
+.manual-report-title h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+  line-height: 1.2;
+}
+
+.manual-report-sub {
+  margin: 0.1rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.manual-report-meta {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.manual-report-meta strong {
+  color: var(--ss-accent-ink);
+}
+
+.manual-report-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.9rem;
+}
+
+.manual-report .ax-tab {
+  gap: 0.35rem;
+}
+
+.manual-report .ax-tab i,
+.manual-report .ax-tab svg {
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.manual-report-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+}
+
+.manual-report-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.manual-report-filter > span {
+  font-size: 0.64rem;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.manual-report-filters select,
+.manual-report-filters input {
+  min-height: 2.05rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: var(--radius-sm, 8px);
+  background: var(--surface);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.manual-report-filters select:focus,
+.manual-report-filters input:focus {
+  outline: none;
+  border-color: var(--ss-accent);
+  box-shadow: 0 0 0 3px var(--ss-accent-soft);
+}
+
+.manual-report-apply {
+  min-height: 2.05rem;
+  padding: 0.3rem 0.8rem;
+  font-size: 0.82rem;
+}
+
+/* Table card — tighter cells, right-aligned numeric columns. */
+.manual-report-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.manual-report-table {
+  min-width: 46rem;
+}
+
+.manual-report-table th,
+.manual-report-table td {
+  padding: 0.4rem 0.65rem;
+}
+
+.manual-report-table .store-stock-col-qty {
+  width: 6.4rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.manual-report-table td[data-label="Item"] {
+  min-width: 11rem;
+}
+
+.manual-report-table td[data-label="Unit"] {
+  width: 4rem;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.manual-report .low-stock-threshold-field input {
+  width: 4.1rem;
+  min-height: 1.8rem;
+  font-size: 0.84rem;
+}
+
+.store-stock-item-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.manual-report-saved {
+  font-style: normal;
+  font-weight: 800;
+  color: var(--ss-accent);
+}
+
+.manual-report-table tfoot td {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+  background: color-mix(in srgb, var(--ss-accent) 5%, var(--surface-2, var(--surface)));
+}
+
+.manual-report .store-stock-footer {
+  bottom: 0.5rem;
+  margin-top: 0;
+  padding: 0.6rem 0.85rem;
+}
+
+@media (max-width: 720px) {
+  .manual-report-filters {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .manual-report .store-stock-table td.store-stock-col-qty {
+    text-align: left;
+  }
+
+  .manual-report .low-stock-threshold-field input {
+    width: 100%;
+  }
+
+  /* Totals row cardifies like the body rows. */
+  .manual-report-table tfoot {
+    display: block;
+    padding: 0 0.85rem 0.85rem;
+  }
+
+  .manual-report-table tfoot tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem 0.75rem;
+    padding: 0.85rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+
+  .manual-report-table tfoot td {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  .manual-report-table tfoot td::before {
+    content: attr(data-label);
+    font-size: 0.65rem;
+    font-weight: 750;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .manual-report-table tfoot td[data-label="Unit"] {
+    display: none;
+  }
+
+  .manual-report-table tfoot td[data-label="Item"] {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Saved daily reports list. */
+.manual-report-day-link {
+  font-weight: 700;
+  color: var(--text-strong);
+  text-decoration: none;
+}
+
+.manual-report-day-link:hover {
+  color: var(--ss-accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.manual-report-open-col {
+  width: 2.5rem;
+  text-align: right;
+}
+
+.manual-report-open {
+  display: inline-grid;
+  place-items: center;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 999px;
+  color: var(--text-muted);
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.manual-report-open:hover {
+  background: var(--ss-accent-soft);
+  color: var(--ss-accent-ink);
+}
+
+.manual-report-open i,
+.manual-report-open svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+@media (max-width: 720px) {
+  .manual-report .store-stock-table td.manual-report-open-col {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+}

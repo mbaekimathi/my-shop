@@ -2547,3 +2547,204 @@ class StoreManagerShelfStockTests(TestCase):
         self.assertEqual(
             ShelfStockMovement.objects.filter(movement_type="in").count(), 2
         )
+
+
+class ShelfManualReportTests(TestCase):
+    """Stock Management → Manual reports: the editable shelf day sheet."""
+
+    def setUp(self):
+        user = User.objects.create_user(
+            username="830055", password="store-pass", is_active=True
+        )
+        self.manager = EmployeeProfile.objects.create(
+            user=user,
+            employee_id="830055",
+            phone_country_code="+254",
+            phone_number="700000955",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.COMPANY_STORE_MANAGER,
+        )
+        self.shop = Shop.objects.create(
+            name="MANUAL SHELF SHOP",
+            location="NAIROBI",
+            email="manual-shelf@test.local",
+            phone_number="0700000955",
+            login_code="830155",
+            password_hash="x",
+            created_by=self.manager,
+        )
+        CompanyPosSettings.objects.update_or_create(
+            pk=1, defaults={"enable_shelf_mode": False, "enable_stock_tracking": True}
+        )
+        _invalidate_pos_settings_cache()
+        self.addCleanup(_invalidate_pos_settings_cache)
+        from shops.services import _invalidate_stock_settings_cache
+
+        _invalidate_stock_settings_cache()
+        self.addCleanup(_invalidate_stock_settings_cache)
+        set_company_pos_setting(field="enable_shelf_mode", enabled=True)
+        self.client.login(username="830055", password="store-pass")
+        self.url = reverse(
+            "employees:workspace_module",
+            kwargs={
+                "role_segment": "company-store-manager",
+                "module_slug": "stock-management",
+            },
+        )
+
+    def _page_url(self, **params):
+        from urllib.parse import urlencode
+
+        query = {
+            "mode": "manual-report",
+            "tab": "shelf",
+            "shop_id": self.shop.pk,
+        }
+        query.update(params)
+        return f"{self.url}?{urlencode(query)}"
+
+    def _stocked_shelf(self):
+        """Shelf item with 20 in yesterday (register) + 10 in today (stock in)."""
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+
+        shelf = ShelfItem.objects.create(
+            shop=self.shop, name="Crates", unit="pcs", quantity=30
+        )
+        register = ShelfStockMovement.objects.create(
+            shelf_item=shelf,
+            movement_type="register",
+            quantity=20,
+            balance_after=20,
+        )
+        ShelfStockMovement.objects.filter(pk=register.pk).update(
+            created_at=dj_timezone.now() - timedelta(days=1)
+        )
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf,
+            movement_type="in",
+            quantity=10,
+            balance_after=30,
+        )
+        return shelf
+
+    def test_manual_report_page_lists_shelf_items(self):
+        shelf = self._stocked_shelf()
+        page = self.client.get(self._page_url())
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Manual reports")
+        self.assertContains(page, "Crates")
+        # Opening = yesterday's register balance (20); purchases prefill
+        # with the day's recorded stock in (10).
+        self.assertContains(page, f'name="purchases-{shelf.pk}"')
+
+    def test_manual_report_sidebar_link_shows_on_shelf_tab(self):
+        page = self.client.get(
+            f"{self.url}?mode=view&tab=shelf&shop_id={self.shop.pk}"
+        )
+        self.assertContains(page, "mode=manual-report", status_code=200)
+
+    def test_manual_report_save_then_variation(self):
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()
+        today = timezone.localdate()
+        response = self.client.post(
+            self._page_url(),
+            {
+                "date": today.isoformat(),
+                "sheet": "purchases",
+                f"purchases-{shelf.pk}": "10",
+                f"usage-{shelf.pk}": "5",
+                f"sales-{shelf.pk}": "500",
+                f"closing-{shelf.pk}": "23",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        entry = ShelfManualReportEntry.objects.get(shelf_item=shelf)
+        self.assertEqual(entry.purchases, Decimal("10"))
+        self.assertEqual(entry.usage, Decimal("5"))
+        self.assertEqual(entry.total_sales, Decimal("500"))
+        self.assertEqual(entry.closing, Decimal("23"))
+        self.assertEqual(entry.updated_by, self.manager)
+        # Variation = opening 20 + purchases 10 − usage 5 − closing 23 = +2.
+        page = self.client.get(self._page_url())
+        self.assertContains(page, "+2")
+
+    def test_manual_report_expected_sheet_uses_recorded_stock_in(self):
+        shelf = self._stocked_shelf()
+        page = self.client.get(self._page_url(sheet="expected"))
+        self.assertEqual(page.status_code, 200)
+        row = [
+            row
+            for row in page.context["manual_report"]["rows"]
+            if row["id"] == shelf.pk
+        ][0]
+        self.assertEqual(row["expected"], Decimal("10"))
+        self.assertEqual(row["total_expected"], Decimal("30"))
+
+    def test_manual_report_saved_list_shows_saved_days(self):
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()
+        today = timezone.localdate()
+        ShelfManualReportEntry.objects.create(
+            shelf_item=shelf,
+            shop=self.shop,
+            report_date=today,
+            purchases=10,
+            usage=5,
+            total_sales=Decimal("500"),
+            closing=23,
+            updated_by=self.manager,
+        )
+        page = self.client.get(self._page_url(list="saved"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Saved daily reports")
+        self.assertContains(page, "MANUAL SHELF SHOP")
+        # The saved day links back into the sheet for that shop/day.
+        self.assertContains(
+            page,
+            f"shop_id={self.shop.pk}&amp;date={today.isoformat()}",
+        )
+
+    def test_manual_report_sidebar_is_focused(self):
+        # The manual report sidebar keeps only the sheet + saved-days links —
+        # the full shelf stock menu stays on the other stock pages.
+        page = self.client.get(self._page_url())
+        self.assertContains(page, "Saved daily reports")
+        self.assertContains(page, "list=saved")
+        self.assertNotContains(page, "Shelf stock movement")
+        self.assertNotContains(page, "Shelf stock settings")
+
+    def test_manual_report_post_requires_shelf_stock_permission(self):
+        from django.utils import timezone
+
+        from employees.models import EmployeeModulePermission
+        from items.models import ShelfManualReportEntry
+
+        shelf = self._stocked_shelf()
+        EmployeeModulePermission.objects.create(
+            employee=self.manager,
+            module_slug="my-shop",
+            submodule_slug="shelf_stock",
+            allowed=False,
+        )
+        self.client.post(
+            self._page_url(),
+            {
+                "date": timezone.localdate().isoformat(),
+                f"purchases-{shelf.pk}": "9",
+                f"usage-{shelf.pk}": "1",
+                f"sales-{shelf.pk}": "0",
+                f"closing-{shelf.pk}": "28",
+            },
+        )
+        self.assertFalse(
+            ShelfManualReportEntry.objects.filter(shelf_item=shelf).exists()
+        )

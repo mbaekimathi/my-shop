@@ -11127,6 +11127,217 @@ def _shelf_view_matrix(shops):
     return result
 
 
+def _manual_report_saved_requested(request):
+    return (
+        request.GET.get("list") or request.POST.get("list") or ""
+    ).strip().lower() == "saved"
+
+
+def _shelf_manual_report_page(
+    request,
+    profile,
+    meta,
+    module,
+    *,
+    page_sidebar,
+    shops,
+    selected_shop,
+    can_edit,
+):
+    """Daily manual shelf report — an editable day sheet per shelf item.
+
+    One row per shelf item: opening (movement trail), purchases / usage /
+    total sales / closing (typed in and saved on ``ShelfManualReportEntry``),
+    total and variation derived on the fly. The Expected sheet swaps typed
+    purchases for the day's recorded stock-in quantity.
+    """
+    from datetime import datetime, time, timedelta
+
+    from django.utils import timezone
+
+    from .models import ShelfManualReportEntry
+    from .shelf_manual_report import (
+        build_manual_report_rows,
+        parse_report_decimal,
+        save_manual_report_rows,
+    )
+
+    shops_by_id = {shop.pk: shop for shop in shops}
+    if selected_shop is None or selected_shop.pk not in shops_by_id:
+        selected_shop = shops[0] if shops else None
+
+    report_date = _parse_report_date(
+        request.POST.get("date") or request.GET.get("date")
+    )
+    sheet = (
+        request.POST.get("sheet") or request.GET.get("sheet") or "purchases"
+    ).strip().lower()
+    if sheet not in ("purchases", "expected"):
+        sheet = "purchases"
+
+    tz = timezone.get_current_timezone()
+    day_start = timezone.make_aware(
+        datetime.combine(report_date, time.min), tz
+    )
+    day_end = day_start + timedelta(days=1)
+
+    base_url = f"{request.path}?mode=manual-report&tab=shelf"
+    if selected_shop is not None:
+        base_url += f"&shop_id={selected_shop.pk}"
+
+    def _report_url(*, for_sheet=sheet, for_date=report_date):
+        return f"{base_url}&date={for_date.isoformat()}&sheet={for_sheet}"
+
+    if request.method == "POST":
+        next_url = _report_url()
+        if not can_edit:
+            messages.error(
+                request,
+                "You do not have permission to update the manual report.",
+            )
+            return redirect(next_url)
+        if selected_shop is None:
+            messages.error(request, "Pick a shop first.")
+            return redirect(next_url)
+        posted = {}
+        errors = []
+        for item in ShelfItem.objects.filter(
+            shop=selected_shop, is_archived=False
+        ).only("pk", "name", "is_suspended"):
+            if item.is_suspended and not ShelfManualReportEntry.objects.filter(
+                shelf_item=item, report_date=report_date
+            ).exists():
+                continue  # suspended rows only save while already on the sheet
+            if f"usage-{item.pk}" not in request.POST:
+                continue
+            try:
+                posted[item.pk] = {
+                    "purchases": parse_report_decimal(
+                        request.POST.get(f"purchases-{item.pk}")
+                    ),
+                    "usage": parse_report_decimal(
+                        request.POST.get(f"usage-{item.pk}")
+                    ),
+                    "total_sales": parse_report_decimal(
+                        request.POST.get(f"sales-{item.pk}")
+                    ),
+                    "closing": parse_report_decimal(
+                        request.POST.get(f"closing-{item.pk}"),
+                        allow_blank=True,
+                    ),
+                }
+            except ValueError:
+                errors.append(item.name)
+        if errors:
+            messages.error(
+                request,
+                "Check the numbers for "
+                + ", ".join(errors[:3])
+                + ("…" if len(errors) > 3 else "")
+                + " — nothing was saved.",
+            )
+        else:
+            saved = save_manual_report_rows(
+                shop=selected_shop,
+                report_date=report_date,
+                posted=posted,
+                actor=profile,
+            )
+            messages.success(
+                request,
+                f"Manual report saved — {saved} "
+                f"item{'s' if saved != 1 else ''} recorded for "
+                f"{report_date:%d %b %Y}.",
+            )
+        return redirect(next_url)
+
+    if _manual_report_saved_requested(request):
+        from .shelf_manual_report import list_saved_report_days
+
+        # The saved list filters only when a shop was picked — no shop_id
+        # in the URL means "all shops" (the sheet defaults to one shop,
+        # the archive lists everything saved).
+        saved_shop = (
+            selected_shop
+            if (request.GET.get("shop_id") or "").strip()
+            else None
+        )
+        saved_days = list_saved_report_days(shops=shops, shop=saved_shop)
+        for day in saved_days:
+            day["url"] = (
+                f"{request.path}?mode=manual-report&tab=shelf"
+                f"&shop_id={day['shop'].pk if day['shop'] else ''}"
+                f"&date={day['report_date'].isoformat()}"
+            )
+        return render(
+            request,
+            "items/manual_report_saved.html",
+            {
+                "profile": profile,
+                "meta": meta,
+                "module": module,
+                "page_sidebar": page_sidebar,
+                "manual_shops": shops,
+                "manual_saved_shop": saved_shop,
+                "manual_saved_days": saved_days,
+                "manual_sheet_url": (
+                    f"{request.path}?mode=manual-report&tab=shelf"
+                    + (
+                        f"&shop_id={selected_shop.pk}"
+                        if selected_shop
+                        else ""
+                    )
+                ),
+            },
+        )
+
+    report = (
+        build_manual_report_rows(
+            shop=selected_shop,
+            day_start=day_start,
+            day_end=day_end,
+            report_date=report_date,
+        )
+        if selected_shop is not None
+        else {"rows": [], "row_count": 0, "saved_count": 0, "last_saved": None,
+              "totals": {}}
+    )
+
+    return render(
+        request,
+        "items/manual_report.html",
+        {
+            "profile": profile,
+            "meta": meta,
+            "module": module,
+            "page_sidebar": page_sidebar,
+            "manual_shops": shops,
+            "selected_shop": selected_shop,
+            "manual_date": report_date,
+            "manual_date_value": report_date.isoformat(),
+            "manual_sheet": sheet,
+            "manual_report": report,
+            "manual_can_edit": can_edit,
+            "manual_sheet_tabs": [
+                {
+                    "key": "purchases",
+                    "label": "Purchases",
+                    "icon": "package-plus",
+                    "url": _report_url(for_sheet="purchases"),
+                    "active": sheet == "purchases",
+                },
+                {
+                    "key": "expected",
+                    "label": "Expected",
+                    "icon": "clipboard-check",
+                    "url": _report_url(for_sheet="expected"),
+                    "active": sheet == "expected",
+                },
+            ],
+        },
+    )
+
+
 def _shelf_requisition_dispatch(
     request,
     profile,
@@ -11631,6 +11842,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
         "requisition",
         "requisitions",
         "requisition-doc",
+        "manual-report",
     ):
         mode = "view"
 
@@ -11758,8 +11970,8 @@ def stock_management(request, profile, meta, module, page_sidebar):
         shop = _resolve_shop(raw_id)
         if shop is not None:
             selected_shops.append(shop)
-    # View mode keeps a single shop filter.
-    if mode == "view":
+    # View / manual-report keep a single shop filter.
+    if mode in ("view", "manual-report"):
         selected_shops = selected_shops[:1]
     # Drop unknown / unallocated ids; empty selected_shops means all shops.
     if mode in ("in", "out") and selected_shops and len(selected_shops) >= len(shops):
@@ -11785,6 +11997,8 @@ def stock_management(request, profile, meta, module, page_sidebar):
         in ("trade_out", "trade_in")
     ):
         sidebar_mode = "shelf-trade"
+    elif mode == "manual-report" and _manual_report_saved_requested(request):
+        sidebar_mode = "manual-report-saved"
 
     page_sidebar = sidebar_for_stock_management(
         profile.role,
@@ -11794,7 +12008,13 @@ def stock_management(request, profile, meta, module, page_sidebar):
         profile=profile,
         shelf_tab=(
             shelf_tab
-            or mode in ("requisition", "requisitions", "requisition-doc")
+            or mode
+            in (
+                "requisition",
+                "requisitions",
+                "requisition-doc",
+                "manual-report",
+            )
         ),
     )
 
@@ -11824,6 +12044,31 @@ def stock_management(request, profile, meta, module, page_sidebar):
             selected_shop=selected_shop,
             page_sidebar=page_sidebar,
             can_shelf_stock=can_shelf_stock,
+        )
+
+    if mode == "manual-report":
+        if not can_view_shelf_stock:
+            messages.error(
+                request, "You do not have permission to view shelf stock."
+            )
+            return _stock_redirect(request.path, "view")
+        report_shops = [
+            shop for shop in tab_scope_shops if _shop_shelf_mode_enabled(shop)
+        ]
+        if not report_shops:
+            messages.info(
+                request, "No shop in your scope runs Shelf mode."
+            )
+            return _stock_redirect(request.path, "view")
+        return _shelf_manual_report_page(
+            request,
+            profile,
+            meta,
+            module,
+            page_sidebar=page_sidebar,
+            shops=report_shops,
+            selected_shop=selected_shop,
+            can_edit=can_shelf_stock,
         )
 
     if request.method == "POST":

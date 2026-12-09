@@ -1,0 +1,87 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}Saved daily reports — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="store-stock shelf-stock manual-report" data-animate="rise">
+  <header class="manual-report-head">
+    <div class="manual-report-head-copy">
+      <span class="store-stock-mode-pill" aria-hidden="true">
+        <i data-lucide="archive"></i>
+      </span>
+      <div class="manual-report-title">
+        <h2>Saved daily reports</h2>
+        <p class="manual-report-sub">
+          {% if manual_saved_shop %}{{ manual_saved_shop.name }} — {% endif %}days with a saved shelf sheet. Open a day to view or update it.
+        </p>
+      </div>
+    </div>
+    <p class="manual-report-meta">
+      <strong>{{ manual_saved_days|length }}</strong> saved day{{ manual_saved_days|length|pluralize }}
+    </p>
+  </header>
+
+  <div class="manual-report-toolbar">
+    <nav class="ax-tabs" aria-label="Manual report sheet">
+      <a class="ax-tab" href="{{ manual_sheet_url }}"><i data-lucide="notebook-pen" aria-hidden="true"></i><span>Daily report</span></a>
+      <a class="ax-tab is-active" aria-current="page" href="?mode=manual-report&amp;tab=shelf&amp;list=saved"><i data-lucide="archive" aria-hidden="true"></i><span>Saved daily reports</span></a>
+    </nav>
+    <form method="get" class="manual-report-filters">
+      <input type="hidden" name="mode" value="manual-report">
+      <input type="hidden" name="tab" value="shelf">
+      <input type="hidden" name="list" value="saved">
+      <label class="manual-report-filter">
+        <span>Shop</span>
+        <select name="shop_id" aria-label="Report shop">
+          <option value=""{% if not manual_saved_shop %} selected{% endif %}>All shops</option>
+          {% for shop in manual_shops %}
+          <option value="{{ shop.pk }}"{% if manual_saved_shop and shop.pk == manual_saved_shop.pk %} selected{% endif %}>{{ shop.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="store-stock-btn store-stock-btn--primary manual-report-apply">Apply</button>
+    </form>
+  </div>
+
+  {% if manual_saved_days %}
+  <div class="manual-report-card store-stock-table-wrap">
+    <table class="store-stock-table manual-report-table">
+      <thead>
+        <tr>
+          <th scope="col">Day</th>
+          <th scope="col">Shop</th>
+          <th scope="col" class="store-stock-col-qty">Lines</th>
+          <th scope="col" class="store-stock-col-qty">Sales</th>
+          <th scope="col">Last saved</th>
+          <th scope="col" class="manual-report-open-col"><span class="visually-hidden">Open</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for day in manual_saved_days %}
+        <tr class="store-stock-row">
+          <td data-label="Day">
+            <a class="manual-report-day-link" href="{{ day.url }}">{{ day.report_date|date:"D, d M Y" }}</a>
+          </td>
+          <td data-label="Shop">{% if day.shop %}{{ day.shop.name }}{% else %}—{% endif %}</td>
+          <td class="store-stock-col-qty" data-label="Lines">{{ day.line_count }}</td>
+          <td class="store-stock-col-qty" data-label="Sales">{{ day.sales_total_display }}</td>
+          <td data-label="Last saved">{{ day.last_saved|date:"d M Y, H:i" }}</td>
+          <td class="manual-report-open-col">
+            <a class="manual-report-open" href="{{ day.url }}" aria-label="Open report for {{ day.report_date|date:'d M Y' }}">
+              <i data-lucide="chevron-right" aria-hidden="true"></i>
+            </a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="manual-report-card store-stock-empty">
+    <i data-lucide="archive" aria-hidden="true"></i>
+    <p><strong>No saved reports yet.</strong> Open the <a href="{{ manual_sheet_url }}">daily report</a>, enter the numbers and save a day.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

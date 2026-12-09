@@ -1319,6 +1319,58 @@ class ShelfStockMovement(models.Model):
         return f"Shelf {self.movement_type} {self.quantity} of {self.shelf_item_id}"
 
 
+class ShelfManualReportEntry(models.Model):
+    """One saved line of a shop's daily manual shelf report.
+
+    The manager types purchases / usage / total sales / closing for the
+    day (the form only prefills them from stock records). Opening stays
+    computed from the movement trail when the report renders, so it is
+    not stored here.
+    """
+
+    shelf_item = models.ForeignKey(
+        ShelfItem,
+        on_delete=models.CASCADE,
+        related_name="manual_report_entries",
+    )
+    shop = models.ForeignKey(
+        "shops.Shop",
+        on_delete=models.CASCADE,
+        related_name="shelf_manual_report_entries",
+    )
+    report_date = models.DateField(db_index=True)
+    purchases = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    usage = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    total_sales = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    closing = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+    )
+    updated_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["shelf_item__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shelf_item", "report_date"],
+                name="uniq_shelf_manual_report_line",
+            )
+        ]
+
+    def __str__(self):
+        return f"Manual report {self.report_date} · {self.shelf_item_id}"
+
+
 class ShelfRequisitionStatus(models.TextChoices):
     PENDING = "pending", "Pending approval"
     SUBMITTED = "submitted", "Submitted"

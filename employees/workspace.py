@@ -3741,6 +3741,31 @@ def sidebar_for_stock_management(
                             href=f"{print_href}{sep}print=1",
                         )
                     )
+        elif shelf_tab and active_mode in (
+            "manual-report",
+            "manual-report-saved",
+        ):
+            # Manual reports keep a focused sidebar — the day sheet and the
+            # archive of saved daily reports, nothing else.
+            sheet_href = _tabbed(
+                stock_management_url(role, "manual-report")
+            )
+            primary.extend(
+                [
+                    _link(
+                        "Daily report",
+                        "notebook-pen",
+                        href=sheet_href,
+                        active=active_mode == "manual-report",
+                    ),
+                    _link(
+                        "Saved daily reports",
+                        "archive",
+                        href=f"{sheet_href}&list=saved",
+                        active=active_mode == "manual-report-saved",
+                    ),
+                ]
+            )
         else:
             view_shop_id = (
                 resolved_shop_ids[0] if len(resolved_shop_ids) == 1 else ""
@@ -3910,6 +3935,26 @@ def sidebar_for_stock_management(
                         href=_tabbed(report_href),
                         active=active_mode == "report",
                     ),
+                ),
+                *(
+                    [
+                        (
+                            "view",
+                            _link(
+                                "Manual reports",
+                                "notebook-pen",
+                                href=stock_management_url(
+                                    role,
+                                    "manual-report",
+                                    shop_id=view_shop_id,
+                                )
+                                + "&tab=shelf",
+                                active=active_mode == "manual-report",
+                            ),
+                        ),
+                    ]
+                    if shelf_scope
+                    else []
                 ),
                 (
                     "settings",

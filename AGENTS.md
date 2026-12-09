@@ -130,6 +130,33 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   right-aligned numeric cells start; `report_table_title`/
   `report_table_subtitle`/`report_numeric_from` document keys let
   `_movement_print_tables` title non-movements tables).
+- **Manual reports** (`?mode=manual-report&tab=shelf`, sidebar "Manual
+  reports" — shelf-scoped links only, `_shelf_manual_report_page` in
+  `items/views.py` → `items/manual_report.html`) is the shop's editable
+  daily shelf sheet: one row per live shelf item (a suspended item stays
+  listed only while it already holds a saved line) with Opening (from the
+  `balance_after` trail, never stored), then typed Purchases / Usage /
+  Total sales / Closing saved per shop·item·day on
+  `ShelfManualReportEntry` (`items/shelf_manual_report.py` —
+  `build_manual_report_rows` / `save_manual_report_rows`). Total =
+  opening + purchases; Variation = total − usage − closing
+  (unaccounted stock). The **Expected** sheet (`?sheet=expected`) swaps
+  the typed purchases for the day's recorded stock-in (in/register
+  movements, trades and transfer receipts excluded — same bucketing as
+  `build_shelf_stock_report`'s "in"). Purchases/closing prefill from the
+  records (expected qty / system close) until a line is saved; usage is
+  hand-entered (linking to items sold is coming). View needs the shelf
+  read surface (`manual-report` normalizes to `stock-management/view`);
+  saving needs `my-shop/shelf_stock`. The page's sidebar is focused —
+  just Dashboard + "Daily report" + "Saved daily reports"
+  (`sidebar_for_stock_management` branch on
+  `active_mode in ("manual-report", "manual-report-saved")`; the saved
+  mode is `?list=saved`, set via `sidebar_mode` in `stock_management`).
+  `?list=saved` renders `items/manual_report_saved.html` — the archive
+  of saved days (`list_saved_report_days`, one row per shop·day with
+  line count / sales total / last saved, each linking back into the
+  sheet at `&shop_id=&date=`). Tests:
+  `shops/tests/test_shelf_stock.py::ShelfManualReportTests`.
 - The **stock-management item report** (`?mode=report` item tab,
   `_build_item_report_rows` in `items/views.py`) follows the same rule:
   a row appears only when the item had period activity (in / out /

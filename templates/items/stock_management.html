@@ -487,6 +487,7 @@
               <thead>
                 <tr>
                   <th scope="col" class="stock-matrix-item-col">Item</th>
+                  <th scope="col" class="stock-matrix-unit-col">Unit</th>
                   {% for shop in shelf_matrix_shops %}
                   <th scope="col" class="stock-matrix-shop-col stock-th--pair stock-th--band-flow{% if forloop.first %} stock-th--band-start{% endif %}" title="{{ shop.name }}">
                     <span class="stock-th-pair">
@@ -518,9 +519,9 @@
                     <div class="stock-matrix-item">
                       {% if row.image_url %}<img class="item-thumb" src="{{ row.image_url }}" alt="" width="32" height="32" loading="lazy">{% endif %}
                       <strong>{{ row.name }}</strong>
-                      {% if row.unit %}<span class="stock-item-badge">{{ row.unit }}</span>{% endif %}
                     </div>
                   </th>
+                  <td class="stock-matrix-unit-col">{{ row.unit|default:"—" }}</td>
                   {% for cell in row.cells %}
                   <td class="stock-matrix-shop-col">
                     {% if cell %}
@@ -581,6 +582,7 @@
               <tfoot>
                 <tr class="stock-matrix-row stock-matrix-row--subtotal">
                   <th scope="row" class="stock-matrix-item-col">Category total</th>
+                  <td class="stock-matrix-unit-col"></td>
                   {% for total in group.shop_total_displays %}
                   <td class="stock-matrix-shop-col">
                     <span class="stock-matrix-qty stock-matrix-qty--subtotal">{{ total }}</span>

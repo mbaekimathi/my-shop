@@ -2338,6 +2338,11 @@
   text-align: center;
 }
 
+.stock-matrix-unit-col {
+  min-width: 4.5rem;
+  white-space: nowrap;
+}
+
 .stock-matrix-health-col .low-stock-badge {
   margin-inline: auto;
 }
