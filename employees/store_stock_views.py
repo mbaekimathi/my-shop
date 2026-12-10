@@ -438,7 +438,7 @@ def profile_can_view_shelf_stock(profile):
 
 SHELF_PAGE_MODES = (
     "stock", "in", "out", "trade", "movements", "report", "audits", "suspended",
-    "requisition", "requisitions", "requisition-doc",
+    "requisition", "requisitions", "requisition-doc", "requisition-edit",
 )
 
 
@@ -584,11 +584,14 @@ def store_shelf_stock(request):
 
     if request.method == "POST":
         if mode == "requisition-doc":
-            # Approve / issue / cancel a requisition — no shop needed.
-            from items.models import ShelfRequisition
+            # Approve / edit / issue / cancel a requisition — no shop needed.
+            from items.models import ShelfRequisition, ShelfRequisitionStatus
             from items.shelf_requisition import (
                 apply_requisition_action,
                 approve_requisition,
+                parse_requisition_lines,
+                profile_can_edit_requisition,
+                update_requisition_lines,
             )
 
             raw_req = (request.POST.get("req") or "").strip()
@@ -613,6 +616,25 @@ def store_shelf_stock(request):
                                 request.POST.get("req_approver_code") or ""
                             ),
                         ),
+                    )
+                elif action == "edit":
+                    can_edit = profile_can_edit_requisition(profile) or (
+                        req.requested_by_id == profile.pk
+                        and req.status == ShelfRequisitionStatus.PENDING
+                    )
+                    if not can_edit:
+                        raise ValidationError(
+                            "Only accounts, a cashier or a manager can "
+                            "edit requisitions."
+                        )
+                    lines = parse_requisition_lines(request.POST, shops)
+                    update_requisition_lines(
+                        req,
+                        lines=lines,
+                        note=request.POST.get("req_note") or "",
+                    )
+                    messages.success(
+                        request, f"Requisition {req.number} updated."
                     )
                 else:
                     messages.success(
@@ -953,11 +975,102 @@ def store_shelf_stock(request):
             print_to=getattr(result, "print_to", "") or "",
         )
 
+    if mode == "requisition-edit":
+        # Approver roles (or the raiser while pending) fix details/prices.
+        import json
+
+        from items.models import ShelfRequisition, ShelfRequisitionStatus
+        from items.shelf_requisition import (
+            profile_can_edit_requisition,
+            requisition_edit_context,
+        )
+
+        raw_req = (request.GET.get("req") or "").strip()
+        req = (
+            ShelfRequisition.objects.filter(pk=int(raw_req)).first()
+            if raw_req.isdigit()
+            else None
+        )
+        base = reverse("employees:store_shelf_stock")
+        doc_url = f"{base}?mode=requisition-doc&req={req.pk}" if req else ""
+        if req is None:
+            messages.error(request, "That requisition was not found.")
+            return redirect(f"{base}?mode=requisitions")
+        if req.status not in (
+            ShelfRequisitionStatus.PENDING,
+            ShelfRequisitionStatus.SUBMITTED,
+        ):
+            messages.error(
+                request,
+                f"Requisition {req.number} is already "
+                f"{req.get_status_display().lower()} — it can't be "
+                "edited.",
+            )
+            return redirect(doc_url)
+        can_edit = profile_can_edit_requisition(profile) or (
+            req.requested_by_id == profile.pk
+            and req.status == ShelfRequisitionStatus.PENDING
+        )
+        if not can_edit:
+            messages.error(
+                request,
+                "Only accounts, a cashier or a manager can edit "
+                "requisitions.",
+            )
+            return redirect(doc_url)
+        edit_shop = shop or req.shop or (shops[0] if shops else None)
+        req_ctx = requisition_edit_context(req, shops=shops)
+        req_ctx.update(
+            {
+                "req_options_json": json.dumps(req_ctx["req_options"]),
+                "req_edit_action_url": doc_url,
+                "req_back_url": doc_url,
+            }
+        )
+        return render(
+            request,
+            "employees/store_shelf_stock.html",
+            {
+                "profile": profile,
+                "meta": {
+                    "title": f"Edit requisition {req.number}",
+                    "headline": f"Edit requisition {req.number}",
+                    "summary": (
+                        "Fix the line details and prices, then save — "
+                        "the goods are issued only after approval."
+                    ),
+                    "icon": "files",
+                },
+                "shelf_mode": mode,
+                "shops": shops,
+                "shop": edit_shop,
+                "shelf_items": [],
+                "suspended_items": [],
+                "suspended_item_count": 0,
+                "shelf_manage": False,
+                "shelf_item_count": 0,
+                "shelf_low_count": 0,
+                "shelf_total_display": "0",
+                "shelf_audits": False,
+                "shelf_audit_movements": [],
+                "shelf_audit_count": 0,
+                "shelf_report": None,
+                "shelf_report_download_url": "",
+                "report_range_label": "",
+                "item_stock_tracking": False,
+                "shelf_unit_choices": SHELF_UNIT_CHOICES,
+                "requisition": req,
+                **req_ctx,
+            },
+        )
+
     if mode == "requisition-doc":
         # Standalone printable document — no workspace chrome.
-        from items.models import ShelfRequisition
+        from items.models import ShelfRequisition, ShelfRequisitionStatus
         from items.shelf_requisition import (
             document_from_requisition,
+            profile_can_approve_requisition,
+            profile_can_edit_requisition,
             requisition_pdf_filename,
             requisition_pdf_response,
             requisition_share_text,
@@ -986,6 +1099,16 @@ def store_shelf_stock(request):
         document["whatsapp_url"] = whatsapp_share_url(share_text)
         document["pdf_url"] = f"{doc_url}&download=1"
         document["pdf_filename"] = requisition_pdf_filename(document)
+        editable = req.status in (
+            ShelfRequisitionStatus.PENDING,
+            ShelfRequisitionStatus.SUBMITTED,
+        ) and (
+            profile_can_edit_requisition(profile)
+            or (
+                req.requested_by_id == profile.pk
+                and req.status == ShelfRequisitionStatus.PENDING
+            )
+        )
         return render(
             request,
             "items/shelf_requisition_print.html",
@@ -993,9 +1116,17 @@ def store_shelf_stock(request):
                 "document": document,
                 "company_name": document["company_name"],
                 "back_url": f"{base}?mode=requisitions",
-                "can_action": True,
+                "can_approve": True,
+                "can_issue": True,
+                "can_edit": editable,
+                "edit_url": (
+                    f"{base}?mode=requisition-edit&req={req.pk}"
+                    if editable
+                    else ""
+                ),
                 "approve_self": (
-                    req.requested_by_id != getattr(profile, "pk", None)
+                    profile_can_approve_requisition(profile)
+                    and req.requested_by_id != getattr(profile, "pk", None)
                 ),
                 "action_url": doc_url,
             },

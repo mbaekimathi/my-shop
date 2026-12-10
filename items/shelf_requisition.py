@@ -47,6 +47,7 @@ def _line_from_row(row) -> dict:
         "image_url": row["image_url"],
         "last_buying_price_display": row["last_buying_price_display"],
         "qty": None,
+        "qty_input": "",
         "unit_price": None,
         "custom": False,
     }
@@ -350,8 +351,40 @@ def _employee_label(profile) -> str:
     return f"{profile.employee_id} — {name}"
 
 
+def _requisition_approver_roles():
+    """Roles whose staff IDs may approve a requisition — accounts,
+    cashiers and managers (plus the super admin)."""
+    from employees.models import EmployeeRole
+
+    return frozenset(
+        {
+            EmployeeRole.COMPANY_ACCOUNTANT,
+            EmployeeRole.SHOP_CASHIER,
+            EmployeeRole.COMPANY_STORE_MANAGER,
+            EmployeeRole.SHOP_STORE_MANAGER,
+            EmployeeRole.COMPANY_MANAGER,
+            EmployeeRole.SHOP_MANAGER,
+            EmployeeRole.SUPER_ADMIN,
+        }
+    )
+
+
+def profile_can_approve_requisition(profile) -> bool:
+    """Approver-role check — accounts / cashiers / managers."""
+    return (
+        profile is not None
+        and profile.role in _requisition_approver_roles()
+    )
+
+
+def profile_can_edit_requisition(profile) -> bool:
+    """The roles that approve may also fix line details and prices."""
+    return profile_can_approve_requisition(profile)
+
+
 def resolve_requisition_approver(code, *, requested_by_id=None):
-    """Approve-by-code: any active employee except the raiser."""
+    """Approve-by-code: an accounts, cashier or manager staff ID other
+    than the raiser's."""
     from employees.services import (
         invalid_staff_code_message,
         verify_active_employee_code,
@@ -364,6 +397,11 @@ def resolve_requisition_approver(code, *, requested_by_id=None):
         raise ValidationError(
             "The approver can't be the person who raised the "
             "requisition — ask another staff member for their ID."
+        )
+    if approver.role not in _requisition_approver_roles():
+        raise ValidationError(
+            "Requisitions are approved by accounts, a cashier or a "
+            "manager — that staff ID isn't one of them."
         )
     return approver
 
@@ -534,15 +572,14 @@ def list_requisitions(
     return rows
 
 
-def pending_requisition_count(shops, profile) -> int:
-    """Submitted (unactioned) requisitions in scope — the sidebar badge."""
+def _requisitions_in_scope_qs(shops, profile):
+    """Requisitions the profile may see — company-wide roles get all,
+    shop-scoped roles get their shops' plus anything they raised."""
     from django.db.models import Q
 
-    from .models import ShelfRequisition, ShelfRequisitionStatus
+    from .models import ShelfRequisition
 
-    qs = ShelfRequisition.objects.filter(
-        status=ShelfRequisitionStatus.SUBMITTED
-    )
+    qs = ShelfRequisition.objects.all()
     if not _company_wide(profile):
         scope = {shop.pk for shop in shops}
         qs = qs.filter(
@@ -550,7 +587,26 @@ def pending_requisition_count(shops, profile) -> int:
             | Q(shop_id__in=scope)
             | Q(lines__shop_id__in=scope)
         ).distinct()
-    return qs.count()
+    return qs
+
+
+def pending_requisition_count(shops, profile) -> int:
+    """Submitted (unactioned) requisitions in scope — the sidebar badge."""
+    from .models import ShelfRequisitionStatus
+
+    return _requisitions_in_scope_qs(shops, profile).filter(
+        status=ShelfRequisitionStatus.SUBMITTED
+    ).count()
+
+
+def approvable_requisition_count(shops, profile) -> int:
+    """Pending requisitions awaiting approval in scope — the store
+    management badge for approvers."""
+    from .models import ShelfRequisitionStatus
+
+    return _requisitions_in_scope_qs(shops, profile).filter(
+        status=ShelfRequisitionStatus.PENDING
+    ).count()
 
 
 REQUISITION_ACTIONS = ("issue", "cancel")
@@ -590,7 +646,8 @@ def apply_requisition_action(requisition, *, action, actor):
 def approve_requisition(requisition, *, actor, code=""):
     """Approve a pending requisition from the printable doc page.
 
-    A viewer other than the raiser approves as themselves; anyone else —
+    A viewer other than the raiser approves as themselves when they hold
+    an approver role (accounts / cashier / manager); anyone else —
     typically the raiser holding the doc open for the approver — keys in
     the approver's staff ID, the same rule the register modal applies.
     """
@@ -599,18 +656,88 @@ def approve_requisition(requisition, *, actor, code=""):
         approver = resolve_requisition_approver(
             code, requested_by_id=requisition.requested_by_id
         )
-    elif actor is not None and requisition.requested_by_id != actor.pk:
+    elif (
+        actor is not None
+        and profile_can_approve_requisition(actor)
+        and requisition.requested_by_id != actor.pk
+    ):
         approver = actor
     else:
         raise ValidationError(
-            "The approver can't be the person who raised the "
-            "requisition — ask another staff member for their ID."
+            "Approval needs an accounts, cashier or manager staff ID "
+            "other than the person who raised the requisition."
         )
     submit_requisition(requisition, approver=approver)
     return (
         f"Requisition {requisition.number} approved and submitted to the "
         "store managers and accounts."
     )
+
+
+def update_requisition_lines(requisition, *, lines, note=None):
+    """Rewrite a pending/submitted requisition's lines — approvers fix
+    details and prices before the goods are issued."""
+    from .models import ShelfRequisitionStatus
+
+    if requisition.status not in (
+        ShelfRequisitionStatus.PENDING,
+        ShelfRequisitionStatus.SUBMITTED,
+    ):
+        raise ValidationError(
+            f"Requisition {requisition.number} is already "
+            f"{requisition.get_status_display().lower()} — it can't be "
+            "edited."
+        )
+    _write_lines(requisition, lines)
+    update_fields = ["item_count", "grand_total", "updated_at"]
+    if note is not None:
+        requisition.note = (note or "").strip()[:255]
+        update_fields.append("note")
+    requisition.save(update_fields=update_fields)
+    return requisition
+
+
+def requisition_edit_context(requisition, *, shops) -> dict:
+    """Editor context prefilled from a saved requisition — same shape as
+    ``shelf_requisition_context`` so the editor partial renders the
+    stored lines for adjusting details and prices."""
+    shops = list(shops)
+    rows = list_shelf_items(shops=shops) if shops else []
+    lines = []
+    for line in requisition.lines.select_related("shelf_item"):
+        image_url = ""
+        if line.shelf_item_id and line.shelf_item is not None:
+            image_url = line.shelf_item.public_image_url()
+        lines.append(
+            {
+                "item_id": line.shelf_item_id,
+                "name": line.name,
+                "category": line.category,
+                "shop_name": line.shop_name,
+                "unit": line.unit,
+                "on_hand_display": line.on_hand_display,
+                "image_url": image_url,
+                "last_buying_price_display": (
+                    str(line.unit_price)
+                    if line.unit_price is not None
+                    else ""
+                ),
+                "qty": line.quantity,
+                "qty_input": _qty_display(line.quantity),
+                "unit_price": line.unit_price,
+                "custom": line.is_custom,
+            }
+        )
+    return {
+        "req_lines": lines,
+        "req_options": [_option_from_row(row) for row in rows],
+        "req_show_shop": True,
+        "req_scope_shops": shops,
+        "req_selected_shop": requisition.shop,
+        "req_note": requisition.note,
+        "req_editing": True,
+        "req_editing_number": requisition.number,
+    }
 
 
 def document_from_requisition(requisition, company) -> dict:

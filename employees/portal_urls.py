@@ -7,6 +7,7 @@ from . import (  # noqa: F401 — registers role_segment converter
     analytics_views,
     converters,
     hr_views,
+    store_management_views,
     store_stock_views,
     store_till_views,
     views,
@@ -373,6 +374,11 @@ urlpatterns = [
         "<role_segment:role_segment>/store-till/",
         store_till_views.role_store_till,
         name="role_store_till",
+    ),
+    path(
+        "<role_segment:role_segment>/store-management/",
+        store_management_views.role_store_management,
+        name="role_store_management",
     ),
     path(
         "<role_segment:role_segment>/store-till/<int:shop_id>/",

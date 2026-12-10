@@ -4004,10 +4004,8 @@ class ShopStoreAnalyticsTests(TestCase):
         self.assertContains(response, "ANALYTICS ITEM")
         self.assertContains(response, "ACME SUPPLIES")
         self.assertContains(response, "Supplier not recorded")
-        labels = [
-            item["label"] for item in response.context["page_sidebar"]["primary"]
-        ]
-        self.assertIn("Shop store analytics", labels)
+        # The focused analytics page keeps the minimal sidebar.
+        self.assertEqual(response.context["page_sidebar"]["primary"], [])
 
 
 class ItSupportItemStockPagesTests(TestCase):
@@ -4359,8 +4357,8 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Shelf stock movement")
         self.assertContains(page, "IT SHELF WIDGET")
-        labels = self._labels(page)
-        self.assertIn("Shelf stock movement", labels)
+        # The focused movements page keeps the minimal sidebar.
+        self.assertEqual(page.context["page_sidebar"]["primary"], [])
 
     def test_shelf_tab_movements_print_and_estimate(self):
         from items.models import ShelfStockMovement, ShelfStockMovementType
@@ -4592,6 +4590,243 @@ class ItSupportItemStockPagesTests(TestCase):
         pdf = self.client.get(self.url, {**params, "download": "1"})
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
+
+    def _issued_requisition(self):
+        from items.models import ShelfRequisitionStatus
+        from items.shelf_requisition import (
+            apply_requisition_action,
+            create_requisition,
+        )
+
+        req = create_requisition(
+            lines=[
+                {
+                    "item_id": None,
+                    "shop_id": self.shop.pk,
+                    "shop_name": self.shop.name,
+                    "name": "SUGAR 1KG",
+                    "category": "GROCERY",
+                    "unit": "PCS",
+                    "on_hand_display": "4",
+                    "qty": Decimal("2"),
+                    "unit_price": Decimal("150.00"),
+                    "total": Decimal("300.00"),
+                    "custom": True,
+                }
+            ],
+            shop=self.shop,
+            shop_label=self.shop.name,
+            requested_by=self.profile,
+            requested_by_label="840061 — IT STOCK",
+            status=ShelfRequisitionStatus.SUBMITTED,
+        )
+        apply_requisition_action(req, action="issue", actor=self.profile)
+        return req
+
+    def test_shelf_tab_report_links_to_share_reports(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        self._shelf_item()
+
+        page = self.client.get(
+            self.url, {"mode": "report", "tab": "shelf"}
+        )
+        self.assertEqual(page.status_code, 200)
+        share_url = page.context["share_reports_url"]
+        self.assertIn("mode=share", share_url)
+        self.assertIn("tab=shelf", share_url)
+        self.assertContains(page, "Share reports")
+        self.assertContains(page, share_url.replace("&", "&amp;"))
+
+    def test_shelf_tab_share_redirects_onto_shelf_tab(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        self._shelf_item()
+
+        page = self.client.get(self.url, {"mode": "share"})
+        self.assertEqual(page.status_code, 302)
+        self.assertIn("mode=share", page["Location"])
+        self.assertIn("tab=shelf", page["Location"])
+
+    def test_shelf_tab_share_page_lists_reports(self):
+        from items.models import ShelfStockMovement, ShelfStockMovementType
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        shelf_item = self._shelf_item()
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("3"),
+            balance_after=Decimal("11"),
+            buying_price=Decimal("120.00"),
+            created_by=self.profile,
+        )
+        req = self._issued_requisition()
+
+        page = self.client.get(
+            self.url, {"mode": "share", "tab": "shelf"}
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Issued requisitions")
+        self.assertContains(page, "Purchases")
+        self.assertContains(page, "data-share-wa")
+        self.assertContains(page, req.number)
+        self.assertContains(page, "IT SHELF WIDGET")
+        self.assertContains(page, "mode=requisition-doc")
+
+        cards = {card["key"]: card for card in page.context["share_reports"]}
+        self.assertEqual(set(cards), {"requisitions", "purchases"})
+        self.assertEqual(cards["requisitions"]["count"], 1)
+        self.assertEqual(cards["purchases"]["count"], 1)
+        for key in ("requisitions", "purchases"):
+            self.assertIn(f"share={key}", cards[key]["pdf_url"])
+            self.assertIn("download=1", cards[key]["pdf_url"])
+            self.assertIn("paper=a4", cards[key]["print_url"])
+
+    def test_shelf_tab_share_requisition_outputs(self):
+        from items.models import ShelfRequisitionStatus
+        from items.shelf_requisition import create_requisition
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        self._shelf_item()
+        req = self._issued_requisition()
+        # A submitted (not yet issued) requisition stays off the report.
+        pending = create_requisition(
+            lines=[
+                {
+                    "item_id": None,
+                    "shop_id": self.shop.pk,
+                    "shop_name": self.shop.name,
+                    "name": "RICE 2KG",
+                    "category": "GROCERY",
+                    "unit": "PCS",
+                    "on_hand_display": "1",
+                    "qty": Decimal("1"),
+                    "unit_price": Decimal("90.00"),
+                    "total": Decimal("90.00"),
+                    "custom": True,
+                }
+            ],
+            shop=self.shop,
+            shop_label=self.shop.name,
+            requested_by=self.profile,
+            requested_by_label="840061 — IT STOCK",
+            status=ShelfRequisitionStatus.SUBMITTED,
+        )
+
+        params = {
+            "mode": "share",
+            "tab": "shelf",
+            "share": "requisitions",
+            "range": "day",
+            "date": timezone.localdate().isoformat(),
+        }
+        sheet = self.client.get(self.url, {**params, "paper": "a4"})
+        self.assertEqual(sheet.status_code, 200)
+        self.assertContains(sheet, "Issued requisitions")
+        self.assertContains(sheet, req.number)
+        self.assertNotContains(sheet, pending.number)
+
+        pdf = self.client.get(self.url, {**params, "download": "1"})
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("issued-requisitions", pdf["Content-Disposition"])
+
+        estimate = self.client.get(self.url, {**params, "estimate": "1"})
+        self.assertEqual(estimate.status_code, 200)
+        payload = estimate.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["receipt_count"], 1)
+        self.assertEqual(payload["count_label"], "requisition")
+
+    def test_shelf_tab_share_purchases_outputs(self):
+        from items.models import (
+            ShelfStockMovement,
+            ShelfStockMovementType,
+            StockOutReason,
+        )
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        shelf_item = self._shelf_item()
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("3"),
+            balance_after=Decimal("11"),
+            buying_price=Decimal("120.00"),
+            amount_paid=Decimal("360.00"),
+            supplier_name="ACME",
+            created_by=self.profile,
+        )
+        # Trade-ins and transfer receipts are not purchases — excluded.
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("5"),
+            balance_after=Decimal("16"),
+            reason=StockOutReason.TRADE_IN,
+            created_by=self.profile,
+        )
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("2"),
+            balance_after=Decimal("18"),
+            reason=StockOutReason.TRANSFER,
+            note="Received from IT STOCK SHOP B",
+            created_by=self.profile,
+        )
+
+        params = {
+            "mode": "share",
+            "tab": "shelf",
+            "share": "purchases",
+            "range": "day",
+            "date": timezone.localdate().isoformat(),
+        }
+        page = self.client.get(self.url, params)
+        self.assertEqual(page.status_code, 200)
+        card = next(
+            card
+            for card in page.context["share_reports"]
+            if card["key"] == "purchases"
+        )
+        self.assertEqual(card["count"], 1)
+        rows = card["document"]["report_rows"]
+        self.assertEqual(len(rows), 2)  # one purchase + the Total row
+        self.assertIn("360.00", rows[0])
+        self.assertIn("ACME", rows[0][-2])
+
+        sheet = self.client.get(self.url, {**params, "paper": "80"})
+        self.assertEqual(sheet.status_code, 200)
+        self.assertContains(sheet, "Purchases")
+        self.assertContains(sheet, "IT SHELF WIDGET")
+
+        pdf = self.client.get(self.url, {**params, "download": "1"})
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("shelf-purchases", pdf["Content-Disposition"])
+
+    def test_shelf_tab_share_sidebar_link(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        self._shelf_item()
+
+        page = self.client.get(self.url, {"mode": "view", "tab": "shelf"})
+        self.assertEqual(page.status_code, 200)
+        hrefs = {
+            item["label"]: item.get("href", "")
+            for item in page.context["page_sidebar"]["primary"]
+        }
+        self.assertIn("Share reports", hrefs)
+        self.assertIn("mode=share", hrefs["Share reports"])
+        self.assertIn("tab=shelf", hrefs["Share reports"])
 
     def test_settings_sidebar_splits_item_and_shelf_links(self):
         from shops.services import set_company_pos_setting
@@ -7506,6 +7741,395 @@ class ShelfRequisitionDocTests(TestCase):
         self.req.refresh_from_db()
         self.assertEqual(self.req.status, "pending")
         self.assertIsNone(self.req.approved_by_id)
+
+    def test_approve_rejects_a_non_approver_staff_id(self):
+        """Only accounts / cashiers / managers count as approvers."""
+        staff_user = User.objects.create_user(
+            username="850013",
+            password=self.password,
+            first_name="Plain",
+            last_name="Staff",
+            is_active=True,
+        )
+        staff = EmployeeProfile.objects.create(
+            user=staff_user,
+            employee_id="850013",
+            phone_country_code="+254",
+            phone_number="700001013",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.EMPLOYEE,
+        )
+        self.client.login(username="850011", password=self.password)
+        self._approve_post(req_approver_code=staff.employee_id)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "pending")
+        self.assertIsNone(self.req.approved_by_id)
+
+    def test_non_approver_viewer_cannot_self_approve(self):
+        """A non-approver role holding the doc still needs a staff ID —
+        IT support can open the doc but isn't an approver role."""
+        staff_user = User.objects.create_user(
+            username="850014",
+            password=self.password,
+            first_name="Tech",
+            last_name="Support",
+            is_active=True,
+        )
+        EmployeeProfile.objects.create(
+            user=staff_user,
+            employee_id="850014",
+            phone_country_code="+254",
+            phone_number="700001014",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.IT_SUPPORT,
+        )
+        self.client.login(username="850014", password=self.password)
+        # The doc shows the approver-code popover, not one-click approve.
+        response = self.client.get(
+            "/it-support/stock-management/"
+            f"?mode=requisition-doc&tab=shelf&req={self.req.pk}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="req_approver_code"')
+        self.assertNotContains(response, "Approve and submit requisition")
+        self.assertNotContains(response, "Edit this requisition")
+        self.client.post(
+            "/it-support/stock-management/"
+            f"?mode=requisition-doc&tab=shelf&req={self.req.pk}",
+            {
+                "mode": "requisition-doc",
+                "req": str(self.req.pk),
+                "req_action": "approve",
+            },
+        )
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "pending")
+
+    def test_doc_edit_link_only_for_approver_roles(self):
+        self.client.login(username="850012", password=self.password)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Edit this requisition")
+        self.assertContains(response, "mode=requisition-edit")
+
+        # The raiser can also edit while it's still pending.
+        self.client.login(username="850011", password=self.password)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Edit this requisition")
+
+    def test_requisition_edit_prefills_and_saves(self):
+        from items.models import ShelfItem
+
+        item = ShelfItem.objects.create(
+            shop=self.shop,
+            name="RICE",
+            unit="KG",
+            quantity=Decimal("5"),
+            created_by=self.profile,
+        )
+        self.client.login(username="850012", password=self.password)
+        edit_url = (
+            "/shop-store-manager/stock-management/"
+            f"?mode=requisition-edit&tab=shelf&req={self.req.pk}"
+        )
+        page = self.client.get(edit_url)
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'value="2"')
+        self.assertContains(page, "Save changes")
+
+        response = self.client.post(
+            edit_url,
+            {
+                "mode": "requisition-edit",
+                "req": str(self.req.pk),
+                "line_item_id": [str(item.pk), ""],
+                "line_name": ["", "CUSTOM LINE"],
+                "line_unit": ["KG", "PCS"],
+                "line_qty": ["4", "1"],
+                "line_price": ["120.50", ""],
+                "req_note": "Adjusted",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.item_count, 2)
+        self.assertEqual(self.req.note, "Adjusted")
+        first = self.req.lines.get(shelf_item=item)
+        self.assertEqual(first.quantity, Decimal("4"))
+        self.assertEqual(first.unit_price, Decimal("120.50"))
+        self.assertEqual(self.req.grand_total, Decimal("482.00"))
+
+    def test_submitted_requisition_stays_editable_for_approvers(self):
+        from items.shelf_requisition import submit_requisition
+
+        submit_requisition(self.req, approver=self.approver)
+        self.client.login(username="850012", password=self.password)
+        page = self.client.get(
+            "/shop-store-manager/stock-management/"
+            f"?mode=requisition-edit&tab=shelf&req={self.req.pk}"
+        )
+        self.assertEqual(page.status_code, 200)
+
+    def test_issued_requisition_cannot_be_edited(self):
+        from items.shelf_requisition import (
+            apply_requisition_action,
+            submit_requisition,
+        )
+
+        submit_requisition(self.req, approver=self.approver)
+        apply_requisition_action(
+            self.req, action="issue", actor=self.approver
+        )
+        self.client.login(username="850012", password=self.password)
+        page = self.client.get(
+            "/shop-store-manager/stock-management/"
+            f"?mode=requisition-edit&tab=shelf&req={self.req.pk}"
+        )
+        self.assertEqual(page.status_code, 302)
+
+
+class StoreManagementPageTests(TestCase):
+    """The shared store management workspace — requisitions / stock in /
+    reports for the approver roles (accounts, cashiers, managers)."""
+
+    def setUp(self):
+        from items.models import ShelfRequisitionStatus
+        from items.shelf_requisition import create_requisition
+        from shops.models import CompanyPosSettings, ShopPosSettings
+        from shops.services import (
+            _invalidate_pos_settings_cache,
+            _invalidate_stock_settings_cache,
+        )
+
+        self.password = "mgmt-pass"
+        self.cashier_user = User.objects.create_user(
+            username="850021",
+            password=self.password,
+            first_name="Till",
+            last_name="Cashier",
+            is_active=True,
+        )
+        self.cashier = EmployeeProfile.objects.create(
+            user=self.cashier_user,
+            employee_id="850021",
+            phone_country_code="+254",
+            phone_number="700001021",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_CASHIER,
+        )
+        self.raiser_user = User.objects.create_user(
+            username="850022",
+            password=self.password,
+            first_name="Shelf",
+            last_name="Raiser",
+            is_active=True,
+        )
+        self.raiser = EmployeeProfile.objects.create(
+            user=self.raiser_user,
+            employee_id="850022",
+            phone_country_code="+254",
+            phone_number="700001022",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.SHOP_STORE_MANAGER,
+        )
+        self.shop = Shop.objects.create(
+            name="MGMT SHOP",
+            location="NAIROBI",
+            email="mgmt-shop@test.local",
+            phone_number="0700001021",
+            login_code="850221",
+            password_hash="x",
+            created_by=self.cashier,
+        )
+        self.shop.assigned_employees.add(self.cashier, self.raiser)
+        CompanyPosSettings.objects.update_or_create(
+            pk=1, defaults={"enable_shelf_mode": True}
+        )
+        ShopPosSettings.objects.filter(shop=self.shop).delete()
+        _invalidate_pos_settings_cache()
+        _invalidate_stock_settings_cache()
+        self.addCleanup(_invalidate_pos_settings_cache)
+        self.addCleanup(_invalidate_stock_settings_cache)
+        self.req = create_requisition(
+            lines=[
+                {
+                    "item_id": None,
+                    "shop_id": self.shop.pk,
+                    "shop_name": self.shop.name,
+                    "name": "SUGAR 1KG",
+                    "category": "GROCERY",
+                    "unit": "PCS",
+                    "on_hand_display": "4",
+                    "qty": Decimal("2"),
+                    "unit_price": Decimal("150.00"),
+                    "total": Decimal("300.00"),
+                    "custom": True,
+                }
+            ],
+            shop=self.shop,
+            shop_label=self.shop.name,
+            requested_by=self.raiser,
+            requested_by_label="850022 — Shelf Raiser",
+            status=ShelfRequisitionStatus.PENDING,
+        )
+        self.url = "/shop-cashier/store-management/"
+
+    def test_cashier_reaches_the_workspace(self):
+        self.client.login(username="850021", password=self.password)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.req.number)
+        self.assertContains(response, "Requisitions")
+        self.assertContains(response, "Stock in")
+        self.assertContains(response, "Reports")
+
+    def test_cashier_approves_from_the_doc_page(self):
+        self.client.login(username="850021", password=self.password)
+        doc_url = f"{self.url}?page=requisition-doc&req={self.req.pk}"
+        response = self.client.get(doc_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Approve requisition")
+
+        response = self.client.post(
+            doc_url,
+            {
+                "page": "requisition-doc",
+                "req": str(self.req.pk),
+                "req_action": "approve",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "submitted")
+        self.assertEqual(self.req.approved_by_id, self.cashier.pk)
+
+    def test_cashier_edits_line_details_and_prices(self):
+        self.client.login(username="850021", password=self.password)
+        edit_url = f"{self.url}?page=requisition-edit&req={self.req.pk}"
+        response = self.client.get(edit_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Save changes")
+
+        response = self.client.post(
+            edit_url,
+            {
+                "page": "requisition-edit",
+                "req": str(self.req.pk),
+                "line_item_id": [""],
+                "line_name": ["SUGAR 1KG"],
+                "line_unit": ["PCS"],
+                "line_qty": ["3"],
+                "line_price": ["140.00"],
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.req.refresh_from_db()
+        line = self.req.lines.get()
+        self.assertEqual(line.quantity, Decimal("3"))
+        self.assertEqual(line.unit_price, Decimal("140.00"))
+        self.assertEqual(self.req.grand_total, Decimal("420.00"))
+
+    def test_cashier_cannot_issue_the_goods(self):
+        """Issuing stays with staff holding shelf stock permission."""
+        from items.shelf_requisition import submit_requisition
+
+        from employees.models import EmployeeModulePermission
+
+        submit_requisition(self.req, approver=self.cashier)
+        # Take the cashier's shelf stock write away — approval roles
+        # alone never issue goods.
+        EmployeeModulePermission.objects.create(
+            employee=self.cashier,
+            module_slug="my-shop",
+            submodule_slug="shelf_stock",
+            allowed=False,
+        )
+        self.client.login(username="850021", password=self.password)
+        doc_url = f"{self.url}?page=requisition-doc&req={self.req.pk}"
+        response = self.client.get(doc_url)
+        self.assertNotContains(response, "Mark as issued")
+        self.client.post(
+            doc_url,
+            {
+                "page": "requisition-doc",
+                "req": str(self.req.pk),
+                "req_action": "issue",
+            },
+        )
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "submitted")
+
+    def test_stock_in_records_a_shelf_movement(self):
+        from items.models import ShelfItem, ShelfStockMovement
+
+        item = ShelfItem.objects.create(
+            shop=self.shop,
+            name="RICE",
+            unit="KG",
+            quantity=Decimal("5"),
+            created_by=self.cashier,
+        )
+        self.client.login(username="850021", password=self.password)
+        page = self.client.get(f"{self.url}?page=stock-in")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Record shelf stock in")
+
+        response = self.client.post(
+            f"{self.url}?page=stock-in",
+            {
+                "page": "stock-in",
+                "shop": str(self.shop.pk),
+                f"qty_{item.pk}": "4",
+                f"price_{item.pk}": "95.00",
+                "supplier_name": "KAMAU FARMS",
+                "supplier_phone": "+254700001099",
+                "payment_status": "paid",
+                "note": "Morning delivery",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        item.refresh_from_db()
+        self.assertEqual(item.quantity, Decimal("9"))
+        movement = ShelfStockMovement.objects.get(shelf_item=item)
+        self.assertEqual(movement.quantity, Decimal("4"))
+        self.assertEqual(movement.buying_price, Decimal("95.00"))
+
+    def test_report_page_renders(self):
+        from items.models import ShelfItem
+
+        item = ShelfItem.objects.create(
+            shop=self.shop,
+            name="RICE",
+            unit="KG",
+            quantity=Decimal("5"),
+            created_by=self.cashier,
+        )
+        self.client.login(username="850021", password=self.password)
+        page = self.client.get(f"{self.url}?page=report&shop={self.shop.pk}")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Stock report")
+
+    def test_unauthorised_role_is_sent_home(self):
+        rider_user = User.objects.create_user(
+            username="850023",
+            password=self.password,
+            first_name="Road",
+            last_name="Rider",
+            is_active=True,
+        )
+        EmployeeProfile.objects.create(
+            user=rider_user,
+            employee_id="850023",
+            phone_country_code="+254",
+            phone_number="700001023",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.RIDER,
+        )
+        self.client.login(username="850023", password=self.password)
+        response = self.client.get("/rider/store-management/")
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn("store-management", response["Location"])
 
 
 class ShelfRequisitionLineParseTests(TestCase):

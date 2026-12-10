@@ -82,6 +82,12 @@
 
       <div class="stock-report-filter-actions">
         <button type="submit" class="stock-report-apply">Apply</button>
+        {% if share_reports_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_reports_url }}">
+          <i data-lucide="share-2" aria-hidden="true"></i>
+          Share reports
+        </a>
+        {% endif %}
         {% if receipts_print_modal %}
         <button
           type="button"

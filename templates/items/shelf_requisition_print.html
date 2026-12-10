@@ -375,8 +375,8 @@
       </div>
     </div>
     {% if back_url %}<a href="{{ back_url }}">Back</a>{% endif %}
-    {% if edit_url %}<a href="{{ edit_url }}">Edit this requisition</a>{% endif %}
-    {% if can_action and document.status == "pending" and action_url %}
+    {% if can_edit and edit_url %}<a href="{{ edit_url }}">Edit this requisition</a>{% endif %}
+    {% if can_approve and document.status == "pending" and action_url %}
     <span class="toolbar-spacer"></span>
     {% if approve_self %}
     <form method="post" action="{{ action_url }}" onsubmit="return confirm('Approve and submit requisition {{ document.number }}?');">
@@ -411,7 +411,7 @@
     </div>
     {% endif %}
     {% endif %}
-    {% if can_action and document.status == "submitted" and action_url %}
+    {% if can_issue and document.status == "submitted" and action_url %}
     <span class="toolbar-spacer"></span>
     <form method="post" action="{{ action_url }}" onsubmit="return confirm('Mark requisition {{ document.number }} as issued?');">
       {% csrf_token %}

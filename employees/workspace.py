@@ -1257,10 +1257,128 @@ def sidebar_for_store_stock(role, *, profile=None, active="in"):
     primary = [
         *primary,
         *_store_till_link(role, profile, active=active),
+        *_store_management_link(role, profile, active=active),
     ]
     return resolve_sidebar_hrefs(
         {
             "page": "store_stock",
+            "dashboard_url": dashboard_url,
+            "primary": primary,
+            "footer": _footer_site_links(
+                profile=profile,
+                tail=[
+                    _link("Sign out", "log-out", url_name="employees:logout", danger=True),
+                ],
+            ),
+        }
+    )
+
+
+def store_management_url(role, *, page="requisitions"):
+    """Shared store management workspace — approver / issuer roles."""
+    base = reverse(
+        "employees:role_store_management",
+        kwargs={"role_segment": role_url_segment(role)},
+    )
+    if page and page != "requisitions":
+        return f"{base}?page={page}"
+    return base
+
+
+def _store_management_badge(profile) -> int:
+    """Actionable requisitions in scope — pending approvals for approver
+    roles plus submitted docs awaiting issue for shelf stockers."""
+    from items.services import actionable_shops_for_profile
+    from items.shelf_requisition import (
+        approvable_requisition_count,
+        pending_requisition_count,
+        profile_can_approve_requisition,
+    )
+    from .module_permissions import employee_may
+    from .store_stock_views import shelf_mode_shops
+
+    if profile is None:
+        return 0
+    shelf_ids = {shop.pk for shop in shelf_mode_shops()}
+    shops = [
+        shop
+        for shop in actionable_shops_for_profile(profile)
+        if shop.pk in shelf_ids
+    ]
+    count = 0
+    if profile_can_approve_requisition(profile):
+        count += approvable_requisition_count(shops, profile)
+    if employee_may(profile, "my-shop", "shelf_stock"):
+        count += pending_requisition_count(shops, profile)
+    return count
+
+
+def _store_management_link(role, profile, *, active=None):
+    """Store management entry — approver roles and anyone who may stock
+    the shelf get the link."""
+    from items.shelf_requisition import profile_can_approve_requisition
+    from .store_stock_views import profile_can_view_shelf_stock
+
+    if profile is not None and (
+        profile.role == EmployeeRole.RIDER
+        or not (
+            profile_can_approve_requisition(profile)
+            or profile_can_view_shelf_stock(profile)
+        )
+    ):
+        return []
+    return [
+        _link(
+            "Store management",
+            "warehouse",
+            href=store_management_url(role),
+            active=active == "store-management",
+            badge=(
+                _store_management_badge(profile)
+                if profile is not None
+                else None
+            ),
+        )
+    ]
+
+
+def sidebar_for_store_management(role, *, profile=None, active="requisitions"):
+    """Sidebar for the shared store management workspace — the
+    Requisitions / Stock in / Reports tabs."""
+    from .module_permissions import employee_may
+
+    dashboard_url = reverse(role_home_url_name(role))
+    base = store_management_url(role)
+    primary = [
+        _link(
+            "Requisitions",
+            "files",
+            href=f"{base}?page=requisitions",
+            active=active
+            in ("requisitions", "requisition-doc", "requisition-edit"),
+            badge=_store_management_badge(profile),
+        ),
+    ]
+    if profile is None or employee_may(profile, "my-shop", "shelf_stock"):
+        primary.append(
+            _link(
+                "Stock in",
+                "package-plus",
+                href=f"{base}?page=stock-in",
+                active=active == "stock-in",
+            )
+        )
+    primary.append(
+        _link(
+            "Reports",
+            "bar-chart-3",
+            href=f"{base}?page=report",
+            active=active == "report",
+        )
+    )
+    return resolve_sidebar_hrefs(
+        {
+            "page": "store_management",
             "dashboard_url": dashboard_url,
             "primary": primary,
             "footer": _footer_site_links(
@@ -2641,6 +2759,9 @@ def sidebar_for_role_dashboard(
                     active=active_slug == "receipts",
                 )
             )
+    primary.extend(
+        _store_management_link(role, profile, active=active_slug)
+    )
     primary.append(
         _link(
             "Clock in / out",
@@ -3419,7 +3540,7 @@ def stock_management_url(
         params.append(("shop_id", sid))
     if mode == "request" and requested_from_shop_id:
         params.append(("requested_from_shop_id", str(requested_from_shop_id)))
-    if mode in ("report", "movements") and report_params:
+    if mode in ("report", "movements", "share") and report_params:
         for key, value in report_params.items():
             if value in (None, "", [], (), False):
                 continue
@@ -3478,6 +3599,9 @@ def sidebar_for_stock_management(
     )
     movements_href = stock_management_url(
         role, "movements", report_params=report_params or default_report_params
+    )
+    share_href = stock_management_url(
+        role, "share", report_params=report_params or default_report_params
     )
 
     full_workflow_roles = FULL_STOCK_WORKFLOW_ROLES
@@ -3935,6 +4059,21 @@ def sidebar_for_stock_management(
                         href=_tabbed(report_href),
                         active=active_mode == "report",
                     ),
+                ),
+                *(
+                    [
+                        (
+                            "share",
+                            _link(
+                                "Share reports",
+                                "share-2",
+                                href=_tabbed(share_href),
+                                active=active_mode == "share",
+                            ),
+                        ),
+                    ]
+                    if shelf_tab
+                    else []
                 ),
                 *(
                     [

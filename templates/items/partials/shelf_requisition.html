@@ -1,5 +1,5 @@
 {% load static %}
-<section class="store-stock-panel store-stock-panel--list req-panel" data-req-root data-req-options='{{ req_options_json }}'>
+<section class="store-stock-panel store-stock-panel--list req-panel" data-req-root{% if req_editing %} data-req-no-approve{% endif %} data-req-options='{{ req_options_json }}'>
   <div class="req-compose">
     <div class="item-combo-picker req-picker">
       <label class="req-search">
@@ -61,6 +61,7 @@
                 min="0"
                 step="any"
                 inputmode="decimal"
+                value="{{ line.qty_input }}"
                 placeholder="0"
                 required
                 aria-label="Quantity for {{ line.name }}"
@@ -215,11 +216,12 @@
     </a>
     {% endif %}
     <button type="submit" class="store-stock-btn store-stock-btn--primary req-submit" data-req-submit disabled>
-      <i data-lucide="send" aria-hidden="true"></i> Submit requisition
+      <i data-lucide="{% if req_editing %}save{% else %}send{% endif %}" aria-hidden="true"></i> {% if req_editing %}Save changes{% else %}Submit requisition{% endif %}
     </button>
   </div>
 </div>
 
+{% if not req_editing %}
 <div class="req-approve-pop" data-req-approve-pop hidden>
   <div class="req-approve-pop-backdrop" data-req-approve-close></div>
   <div
@@ -230,7 +232,7 @@
   >
     <span class="req-approve-icon" aria-hidden="true"><i data-lucide="badge-check"></i></span>
     <h4 id="req-approve-title">Approve requisition</h4>
-    <p class="req-approve-lead">Enter the approver's staff ID — any active employee except yours.</p>
+    <p class="req-approve-lead">Enter the approver's staff ID — an accounts, cashier or manager's ID, not yours.</p>
     <label class="req-approve-field">
       <span>Approver staff ID</span>
       <input
@@ -254,7 +256,9 @@
   </div>
   <input type="hidden" name="req_approver_code" value="" data-req-approver-code>
 </div>
+{% endif %}
 
+{% if not req_editing %}
 <div class="req-approve-pop" data-req-register-pop hidden>
   <div class="req-approve-pop-backdrop" data-req-register-close></div>
   <div
@@ -306,3 +310,4 @@
     </div>
   </div>
 </div>
+{% endif %}

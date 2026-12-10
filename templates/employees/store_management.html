@@ -1,0 +1,395 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}{{ meta.title }} — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="store-stock shelf-stock" data-animate="rise">
+  <header class="store-stock-hero">
+    <div class="store-stock-hero-copy">
+      <p class="store-stock-kicker">
+        <span class="store-stock-mode-pill" aria-hidden="true">
+          <i data-lucide="{{ meta.icon }}"></i>
+        </span>
+        Store management
+      </p>
+      <h2>{{ meta.headline }}</h2>
+      <p class="store-stock-lead">{{ meta.summary }}</p>
+    </div>
+  </header>
+
+  {% if mgmt_tabs %}
+  <nav class="ax-tabs" aria-label="Store management">
+    {% for tab in mgmt_tabs %}
+    <a class="ax-tab{% if tab.active %} is-active{% endif %}"{% if tab.active %} aria-current="page"{% endif %} href="{{ tab.url }}">
+      <i data-lucide="{{ tab.icon }}" aria-hidden="true"></i><span>{{ tab.label }}</span>
+    </a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+
+  {% if mgmt_page == "requisitions" %}
+  {% include "items/partials/shelf_requisitions_list.html" %}
+
+  {% elif mgmt_page == "requisition-edit" %}
+  <form class="store-stock-form" method="post" data-req-form>
+    {% csrf_token %}
+    <input type="hidden" name="page" value="requisition-edit">
+    <input type="hidden" name="req" value="{{ requisition.pk }}">
+    {% include "items/partials/shelf_requisition.html" %}
+  </form>
+
+  {% elif mgmt_page == "stock-in" %}
+  <section class="store-stock-panel" aria-labelledby="mgmt-shop-title">
+    <div class="store-stock-panel-head">
+      <div>
+        <h3 id="mgmt-shop-title">Shop</h3>
+        <p>Pick the shop whose shelf stock you want to add to.</p>
+      </div>
+    </div>
+    <form method="get" class="shelf-stock-staff-field">
+      <input type="hidden" name="page" value="stock-in">
+      <label class="store-stock-field">
+        <span>Shop</span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="store" aria-hidden="true"></i>
+          <select name="shop" onchange="this.form.submit()">
+            {% for row in shops %}
+            <option value="{{ row.pk }}"{% if shop and row.pk == shop.pk %} selected{% endif %}>{{ row.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </label>
+    </form>
+  </section>
+
+  <form
+    class="store-stock-form"
+    method="post"
+    data-store-stock
+    data-mode="in"
+    {% if stock_req.shelf_require_buying_price_on_in %}data-require-price="always"{% endif %}
+    data-store-stock-form
+  >
+    {% csrf_token %}
+    <input type="hidden" name="page" value="stock-in">
+    <input type="hidden" name="shop" value="{{ shop.pk }}">
+
+    <section class="store-stock-panel" aria-labelledby="mgmt-in-meta-title">
+      <div class="store-stock-panel-head">
+        <div>
+          <h3 id="mgmt-in-meta-title">Movement details</h3>
+          <p>Shelf stock in for {{ shop.name }} — recorded by {{ profile.user.get_full_name|default:profile.user.username }}.</p>
+        </div>
+      </div>
+      <div class="store-stock-meta-grid">
+        <label class="store-stock-field">
+          <span>Note <em>optional</em></span>
+          <div class="store-stock-input-wrap">
+            <i data-lucide="notebook-pen" aria-hidden="true"></i>
+            <input type="text" name="note" maxlength="255" placeholder="Delivery note, reference…">
+          </div>
+        </label>
+        <label class="store-stock-field">
+          <span>Supplier name{% if not stock_req.shelf_require_supplier_on_in %} <em>optional</em>{% endif %}</span>
+          <div class="store-stock-input-wrap">
+            <i data-lucide="truck" aria-hidden="true"></i>
+            <input
+              type="text"
+              name="supplier_name"
+              maxlength="160"
+              placeholder="e.g. Brookside Distributors"
+              autocomplete="off"
+              data-uppercase
+              {% if stock_req.shelf_require_supplier_on_in %}required{% endif %}
+            >
+          </div>
+        </label>
+        <label class="store-stock-field">
+          <span>Supplier phone{% if not stock_req.shelf_require_supplier_on_in %} <em>optional</em>{% endif %}</span>
+          <div class="store-stock-input-wrap">
+            <i data-lucide="phone" aria-hidden="true"></i>
+            <input
+              type="tel"
+              name="supplier_phone"
+              maxlength="40"
+              placeholder="e.g. 0722 000 000"
+              autocomplete="off"
+              {% if stock_req.shelf_require_supplier_on_in %}required{% endif %}
+            >
+          </div>
+        </label>
+        <label class="store-stock-field">
+          <span>Payment{% if not stock_req.shelf_require_payment_status_on_in %} <em>optional</em>{% endif %}</span>
+          <div class="store-stock-input-wrap">
+            <i data-lucide="banknote" aria-hidden="true"></i>
+            <select name="payment_status"{% if stock_req.shelf_require_payment_status_on_in %} required{% endif %}>
+              <option value="">Select</option>
+              <option value="unpaid">Not paid</option>
+              <option value="paid">Paid</option>
+              <option value="partial">Partially paid</option>
+            </select>
+          </div>
+        </label>
+      </div>
+    </section>
+
+    <section class="store-stock-panel store-stock-panel--list" aria-labelledby="mgmt-in-list-title">
+      <div class="store-stock-panel-head store-stock-panel-head--list">
+        <div>
+          <h3 id="mgmt-in-list-title">Shelf items</h3>
+          <p>Enter qty only on the lines you need. Blank rows are ignored.</p>
+        </div>
+      </div>
+
+      {% if shelf_items %}
+      <div class="store-stock-table-wrap">
+        <table class="store-stock-table">
+          <thead>
+            <tr>
+              <th scope="col">Shelf item</th>
+              <th scope="col" class="store-stock-col-qty">On shelf</th>
+              <th scope="col" class="store-stock-col-input">In qty</th>
+              <th scope="col" class="store-stock-col-input">Buying price{% if stock_req.shelf_require_buying_price_on_in %} <em>required</em>{% else %} <em>optional</em>{% endif %}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in shelf_items %}
+            <tr class="store-stock-row" data-store-item-row>
+              <td data-label="Item">
+                <div class="store-stock-item-cell">
+                  <span class="store-stock-item-head">
+                    {% if row.image_url %}<img class="item-thumb" src="{{ row.image_url }}" alt="" width="32" height="32" loading="lazy">{% endif %}
+                    <span class="store-stock-item-name">{{ row.name }}</span>
+                  </span>
+                  {% if row.category or row.unit %}<span class="store-stock-item-cat-mobile">{% if row.category %}{{ row.category }}{% endif %}{% if row.category and row.unit %} · {% endif %}{% if row.unit %}{{ row.unit }}{% endif %}</span>{% endif %}
+                </div>
+              </td>
+              <td class="store-stock-col-qty" data-label="On shelf">
+                <span class="store-stock-balance-pill"{% if row.is_low %} data-shelf-low{% endif %}>{{ row.quantity_display }}{% if row.unit %} {{ row.unit }}{% endif %}</span>
+              </td>
+              <td class="store-stock-col-input" data-label="Qty">
+                <input
+                  class="store-stock-qty-input"
+                  type="number"
+                  name="qty_{{ row.id }}"
+                  min="0"
+                  step="any"
+                  inputmode="decimal"
+                  placeholder="0"
+                  aria-label="Quantity for {{ row.name }}"
+                  data-store-qty-input
+                >
+              </td>
+              <td class="store-stock-col-input" data-label="Buying price">
+                <input
+                  class="store-stock-qty-input"
+                  type="number"
+                  name="price_{{ row.id }}"
+                  min="0"
+                  step="any"
+                  inputmode="decimal"
+                  placeholder="0.00"
+                  aria-label="Buying price for {{ row.name }}"
+                  data-store-price-input
+                >
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="store-stock-empty">
+        <i data-lucide="layers" aria-hidden="true"></i>
+        <p><strong>No shelf stock yet.</strong> Register shelf stock on the Shelf stock page first.</p>
+      </div>
+      {% endif %}
+    </section>
+
+    {% if shelf_items %}
+    <div class="store-stock-footer">
+      <p class="store-stock-footer-summary"><span>Blank rows are ignored.</span></p>
+      <div class="store-stock-actions">
+        <button type="submit" class="store-stock-btn store-stock-btn--primary">Record shelf stock in</button>
+      </div>
+    </div>
+    {% endif %}
+  </form>
+
+  {% elif mgmt_page == "report" %}
+  <section class="store-stock-panel store-stock-panel--list" aria-labelledby="mgmt-report-title">
+    <div class="store-stock-panel-head">
+      <div>
+        <h3 id="mgmt-report-title">Stock report</h3>
+        <p>
+          {{ report_range_label }} · {{ report_period_label }} — opening,
+          movement and closing shelf stock{% if shop %} for {{ shop.name }}{% endif %}{% if shelf_report.selected_item_id %}, one item only{% endif %}.
+        </p>
+      </div>
+    </div>
+    <form method="get" class="shelf-audit-filters" data-stock-report-filters>
+      <input type="hidden" name="page" value="report">
+      <label class="store-stock-field shelf-audit-field">
+        <span>Shop</span>
+        <select name="shop" aria-label="Report shop">
+          {% for row in shops %}
+          <option value="{{ row.pk }}"{% if shop and row.pk == shop.pk %} selected{% endif %}>{{ row.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="store-stock-field shelf-audit-field">
+        <span>Time</span>
+        <select name="range" data-stock-report-range aria-label="Time range">
+          <option value="day"{% if report_range == "day" %} selected{% endif %}>Day</option>
+          <option value="period"{% if report_range == "period" %} selected{% endif %}>Period</option>
+          <option value="month"{% if report_range == "month" %} selected{% endif %}>Month</option>
+          <option value="year"{% if report_range == "year" %} selected{% endif %}>Year</option>
+        </select>
+      </label>
+      <label class="store-stock-field shelf-audit-field" data-range-field="day"{% if report_range != "day" %} hidden{% endif %}>
+        <span>Date</span>
+        <input type="date" name="date" value="{{ report_date_value }}" required aria-label="Select day">
+      </label>
+      <label class="store-stock-field shelf-audit-field" data-range-field="period"{% if report_range != "period" %} hidden{% endif %}>
+        <span>From</span>
+        <input type="date" name="date_from" value="{{ report_date_from }}" required aria-label="Period start">
+      </label>
+      <label class="store-stock-field shelf-audit-field" data-range-field="period"{% if report_range != "period" %} hidden{% endif %}>
+        <span>To</span>
+        <input type="date" name="date_to" value="{{ report_date_to }}" required aria-label="Period end">
+      </label>
+      <label class="store-stock-field shelf-audit-field" data-range-field="month"{% if report_range != "month" %} hidden{% endif %}>
+        <span>Month</span>
+        <input type="month" name="month" value="{{ report_month_value }}" required aria-label="Select month">
+      </label>
+      <label class="store-stock-field shelf-audit-field" data-range-field="year"{% if report_range != "year" %} hidden{% endif %}>
+        <span>Year</span>
+        <input
+          type="number"
+          name="year"
+          min="2000"
+          max="2100"
+          step="1"
+          value="{{ report_year_value|slice:':4' }}"
+          required
+          aria-label="Select year"
+        >
+      </label>
+      <label class="store-stock-field shelf-audit-field">
+        <span>Item</span>
+        <select name="item" aria-label="Filter by shelf item">
+          <option value="">All items</option>
+          {% for opt in shelf_report.item_options %}
+          <option value="{{ opt.id }}"{% if opt.id == shelf_report.selected_item_id %} selected{% endif %}>{{ opt.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit" class="store-stock-btn store-stock-btn--primary shelf-audit-apply">Apply</button>
+      {% if shelf_report_download_url %}
+      <a class="store-stock-btn store-stock-btn--ghost" href="{{ shelf_report_download_url }}">
+        <i data-lucide="download" aria-hidden="true"></i> Download PDF
+      </a>
+      {% endif %}
+    </form>
+    {% if shelf_report.rows %}
+    <div class="store-stock-table-wrap">
+      <table class="store-stock-table">
+        <thead>
+          <tr>
+            <th scope="col">Shelf item</th>
+            <th scope="col">Unit</th>
+            <th scope="col" class="store-stock-col-qty" title="Starting stock">Start</th>
+            <th scope="col" class="store-stock-col-qty" title="Stock in">In</th>
+            <th scope="col" class="store-stock-col-qty" title="Transfers in − transfers out">Transfers</th>
+            <th scope="col" class="store-stock-col-qty" title="Trades in − trades out">Trades</th>
+            <th scope="col" class="store-stock-col-qty" title="Stock out">Out</th>
+            <th scope="col" class="store-stock-col-qty" title="Closing stock">Close</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in shelf_report.rows %}
+          <tr class="store-stock-row">
+            <td data-label="Shelf item">
+              <div class="store-stock-item-cell">
+                <span class="store-stock-item-head">
+                  {% if row.image_url %}<img class="item-thumb" src="{{ row.image_url }}" alt="" width="32" height="32" loading="lazy">{% endif %}
+                  <span class="store-stock-item-name">{{ row.name }}</span>
+                </span>
+                <span class="store-stock-item-cat-mobile">
+                  {% if row.category %}{{ row.category }}{% endif %}
+                  {% if row.is_suspended %} · Suspended{% endif %}
+                  {% if row.is_archived %} · Archived{% endif %}
+                </span>
+              </div>
+            </td>
+            <td data-label="Unit">{{ row.unit|default:"—" }}</td>
+            <td class="store-stock-col-qty" data-label="Starting stock">{{ row.start_display }}</td>
+            <td class="store-stock-col-qty" data-label="Stock in"><span class="shelf-delta shelf-delta--in">{{ row.in_display }}</span></td>
+            <td class="store-stock-col-qty" data-label="Stock transfers"><span class="shelf-delta{% if row.transfers > 0 %} shelf-delta--in{% elif row.transfers < 0 %} shelf-delta--out{% endif %}">{{ row.transfers_display }}</span></td>
+            <td class="store-stock-col-qty" data-label="Stock trades"><span class="shelf-delta{% if row.trades > 0 %} shelf-delta--in{% elif row.trades < 0 %} shelf-delta--out{% endif %}">{{ row.trades_display }}</span></td>
+            <td class="store-stock-col-qty" data-label="Stock out"><span class="shelf-delta shelf-delta--out">{{ row.out_display }}</span></td>
+            <td class="store-stock-col-qty" data-label="Closing stock"><strong>{{ row.close_display }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr class="store-stock-row">
+            <td data-label="Shelf item"><strong>Total</strong></td>
+            <td data-label="Unit"></td>
+            <td class="store-stock-col-qty" data-label="Starting stock"><strong>{{ shelf_report.totals.start_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Stock in"><strong>{{ shelf_report.totals.in_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Stock transfers"><strong>{{ shelf_report.totals.transfers_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Stock trades"><strong>{{ shelf_report.totals.trades_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Stock out"><strong>{{ shelf_report.totals.out_display }}</strong></td>
+            <td class="store-stock-col-qty" data-label="Closing stock"><strong>{{ shelf_report.totals.close_display }}</strong></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    {% else %}
+    <div class="store-stock-empty">
+      <i data-lucide="bar-chart-3" aria-hidden="true"></i>
+      <p><strong>Nothing to report.</strong> No shelf stock moved in this period.</p>
+    </div>
+    {% endif %}
+  </section>
+
+  <script>
+  (function () {
+    // Report period filter: show only the fields for the picked range.
+    var reportForm = document.querySelector("[data-stock-report-filters]");
+    if (reportForm) {
+      var rangeSelect = reportForm.querySelector("[data-stock-report-range]");
+      var rangeFields = Array.prototype.slice.call(
+        reportForm.querySelectorAll("[data-range-field]")
+      );
+      var syncRangeFields = function (range) {
+        rangeFields.forEach(function (field) {
+          var match = (field.getAttribute("data-range-field") || "").split(" ").includes(range);
+          field.hidden = !match;
+          field.querySelectorAll("input").forEach(function (input) {
+            input.disabled = !match;
+          });
+        });
+      };
+      if (rangeSelect) {
+        rangeSelect.addEventListener("change", function () {
+          syncRangeFields(rangeSelect.value);
+        });
+        syncRangeFields(rangeSelect.value);
+      }
+    }
+  })();
+  </script>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script defer src="{% static 'js/store-stock.js' %}?v=8"></script>
+{% if mgmt_page == "requisition-edit" %}
+<script defer src="{% static 'js/shelf-requisition.js' %}?v=20261210-req-edit"></script>
+{% endif %}
+{% endblock %}

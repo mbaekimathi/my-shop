@@ -147,6 +147,28 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   right-aligned numeric cells start; `report_table_title`/
   `report_table_subtitle`/`report_numeric_from` document keys let
   `_movement_print_tables` title non-movements tables).
+- **Share reports** (`?mode=share&tab=shelf`, sidebar "Share reports" —
+  shelf tab only, `_shelf_share_reports` →
+  `items/stock_shelf_share.html`) is the send-it-out surface for the
+  shelf tab: one card per shareable report — **Issued requisitions**
+  (`ShelfRequisition`s whose `actioned_at` falls in the period, legacy
+  issued rows fall back on `created_at`, scoped like the requisitions
+  inbox) and **Purchases** (the period's `REGISTER`/`IN`
+  `ShelfStockMovement`s minus `trade_in`/`transfer` reasons — the same
+  "in" bucket as `_build_shelf_report`, so trades and transfers are not
+  purchases). Same shop/date filters as the shelf report; each card
+  carries a preview table plus a `report_headers`/`report_rows` document
+  built by `_shelf_share_documents` that feeds three actions — WhatsApp
+  PDF (`data-share-wa` + `requisition-share.js`: `navigator.share` with
+  the fetched PDF, falling back to a PDF download + prefilled wa.me
+  text), Download PDF (`&share=<key>&download=1` →
+  `build_stock_report_pdf`), and Print (`&share=<key>&paper=a4|80|58` →
+  `items/movement_report_print.html`; `&estimate=1` returns the A4
+  page-count JSON). `mode=share` normalizes to the
+  `stock-management/report` permission; hitting it without `tab=shelf`
+  (or without shelf view access) bounces onto the shelf tab / plain
+  report. The shelf report page links in via a "Share reports" filter
+  button (`share_reports_url`).
 - **Manual reports** (`?mode=manual-report&tab=shelf`, sidebar "Manual
   reports" — shelf-scoped links only, `_shelf_manual_report_page` in
   `items/views.py` → `items/manual_report.html`) is the shop's editable
@@ -426,12 +448,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (`req_action=issue|cancel` on submitted docs, same
   `apply_requisition_action`/`can_shelf_stock` gate on both views).
   **Approve** (`req_action=approve` on `pending` docs) runs
-  `approve_requisition` (`items/shelf_requisition.py`): a viewer who isn't
-  the raiser gets a one-click confirm and is stamped `approved_by`; the
-  raiser gets a popover asking for the approver's 6-digit staff ID
-  (`req_approver_code` → `resolve_requisition_approver`, same
-  not-the-raiser rule as the register modal), then
-  `submit_requisition` flips pending → submitted. The doc template also
+  `approve_requisition` (`items/shelf_requisition.py`): approver roles
+  are **accounts, cashiers and managers**
+  (`_requisition_approver_roles` = COMPANY_ACCOUNTANT, SHOP_CASHIER,
+  both store managers, both managers, SUPER_ADMIN;
+  `profile_can_approve_requisition`/`profile_can_edit_requisition`). A
+  non-raiser viewer with an approver role gets a one-click confirm and
+  is stamped `approved_by`; anyone else gets the popover asking for the
+  approver's 6-digit staff ID (`req_approver_code` →
+  `resolve_requisition_approver`, which rejects non-approver roles and
+  the raiser), then `submit_requisition` flips pending → submitted. The
+  doc toolbar's `can_approve` (pending) / `can_issue` (submitted,
+  `can_shelf_stock`) / `can_edit` flags gate the action forms.
+  **Editing** (`req_action=edit` → `update_requisition_lines`) rewrites
+  lines + prices on pending/submitted docs — approver roles always, the
+  raiser only while pending; the doc's "Edit this requisition" link
+  opens `?mode=requisition-edit` (`requisition_edit_context` prefills
+  the shared editor partial — `req_editing` flips the submit button to
+  "Save changes" and `data-req-no-approve` skips the approver popup).
+  The doc template also
   renders queued Django `messages` (`.doc-messages`) so action feedback
   isn't lost on the redirect. Line price is **optional** —
   `parse_requisition_lines` accepts a blank `line_price`
@@ -441,6 +476,19 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   the input with `last_buying_price_display`, and an edited price is
   stored on the requisition line only — never written back to the
   `ShelfItem`.
+  The **Store management** workspace
+  (`/<role>/store-management/` → `employees/store_management_views.py`,
+  `employees/store_management.html`, `sidebar_for_store_management`)
+  gives the approver roles — including cashiers and the accountant,
+  who can't reach the stock-management requisition pages — a shared
+  multi-role home: Requisitions (list + doc + edit at
+  `?page=requisitions|requisition-doc|requisition-edit`), Stock in
+  (`?page=stock-in` — `my-shop/shelf_stock` gated shelf in-form), and
+  Reports (`?page=report` — `build_shelf_stock_report` +
+  `_shelf_report_download`). The dashboard sidebar link
+  (`_store_management_link`) shows for approver roles / shelf viewers
+  with a badge counting pending approvals plus submitted docs awaiting
+  issue.
 - **Low stock popup** (`low_stock_popup` context →
   `items/partials/stock_low_stock_modal.html` + `stock-low-stock-alert.js`):
   the same alerts also pop up as a `.workspace-modal` (`data-modal=

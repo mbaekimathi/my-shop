@@ -8,7 +8,7 @@
   class="stock-layout{% if stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %} stock-layout--action{% endif %}"
   method="post"
   data-stock-layout
-  data-stock-bulk-form
+  {% if stock_mode != 'requisition-edit' %}data-stock-bulk-form{% endif %}
   {% if stock_mode == 'in' %}data-supplier-search-url="{{ supplier_search_url }}"{% endif %}
   {% if stock_mode == 'in' %}data-serial-check-url="{{ serial_check_url }}"{% endif %}
   {% if stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %}data-serial-scan-extract="gpon-sn"{% endif %}
@@ -375,6 +375,10 @@
 
     {% if stock_mode == 'requisitions' %}
     {% include "items/partials/shelf_requisitions_list.html" %}
+    {% elif stock_mode == 'requisition-edit' %}
+    <input type="hidden" name="req" value="{{ requisition.pk }}">
+    <input type="hidden" name="req_action" value="edit">
+    {% include "items/partials/shelf_requisition.html" %}
     {% elif stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %}
     {% if not shops %}
     <div class="dashboard-placeholder">
@@ -2308,8 +2312,8 @@
 <script defer src="{% static 'js/stock-low-stock-alert.js' %}?v=1"></script>
 {% endif %}
 <script defer src="{% static 'js/stock-shelf.js' %}?v=20261209-move-edit"></script>
-{% if requisition_modal %}
-<script defer src="{% static 'js/shelf-requisition.js' %}?v=20261209-req-price"></script>
+{% if requisition_modal or stock_mode == 'requisition-edit' %}
+<script defer src="{% static 'js/shelf-requisition.js' %}?v=20261210-req-edit"></script>
 {% endif %}
 {% include "employees/partials/movement_print_root.html" %}
 {% endblock %}

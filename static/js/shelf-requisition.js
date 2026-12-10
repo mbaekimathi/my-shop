@@ -580,7 +580,9 @@
       addInput?.focus();
       return;
     }
-    if (codeField?.value) return;
+    if (codeField?.value || root.hasAttribute("data-req-no-approve")) {
+      return;
+    }
     event.preventDefault();
     setApprovePopOpen(true);
   });

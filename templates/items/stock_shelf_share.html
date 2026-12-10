@@ -1,0 +1,223 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}Share Reports — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="stock-panel stock-panel--report stock-panel--shelf-report" data-animate="rise" data-stock-mode="share">
+  <header class="stock-panel-head">
+    <div class="stock-panel-head-top">
+      <div>
+        <p class="stock-kicker">Shelf stock · Stock management</p>
+        <h2>Share reports</h2>
+        <p>{{ shelf_shop.name|default:"All shops" }} · {{ report_range_label }} · {{ report_period_label }}</p>
+      </div>
+    </div>
+
+    <form class="stock-report-filters" method="get" data-stock-report-filters>
+      <input type="hidden" name="mode" value="share">
+      {% if shelf_tab %}<input type="hidden" name="tab" value="shelf">{% endif %}
+      <label class="stock-report-field">
+        <span>Shop</span>
+        <select name="shop_id" aria-label="Shop">
+          <option value="">All shops</option>
+          {% for shop in filter_shops %}
+          <option value="{{ shop.pk }}"{% if shop.pk in selected_shop_ids %} selected{% endif %}>{{ shop.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="stock-report-field">
+        <span>Time</span>
+        <select name="range" data-stock-report-range aria-label="Time range">
+          <option value="day"{% if report_range == 'day' %} selected{% endif %}>Day</option>
+          <option value="period"{% if report_range == 'period' %} selected{% endif %}>Period</option>
+          <option value="month"{% if report_range == 'month' %} selected{% endif %}>Month</option>
+          <option value="year"{% if report_range == 'year' %} selected{% endif %}>Year</option>
+        </select>
+      </label>
+
+      <label class="stock-report-field" data-range-field="day"{% if report_range != 'day' %} hidden{% endif %}>
+        <span>Date</span>
+        <input type="date" name="date" value="{{ report_date_value }}" data-stock-report-calendar required aria-label="Select day">
+      </label>
+      <label class="stock-report-field" data-range-field="period"{% if report_range != 'period' %} hidden{% endif %}>
+        <span>From</span>
+        <input type="date" name="date_from" value="{{ report_date_from }}" data-stock-report-calendar required aria-label="Period start">
+      </label>
+      <label class="stock-report-field" data-range-field="period"{% if report_range != 'period' %} hidden{% endif %}>
+        <span>To</span>
+        <input type="date" name="date_to" value="{{ report_date_to }}" data-stock-report-calendar required aria-label="Period end">
+      </label>
+      <label class="stock-report-field" data-range-field="month"{% if report_range != 'month' %} hidden{% endif %}>
+        <span>Month</span>
+        <input type="month" name="month" value="{{ report_month_value }}" data-stock-report-calendar required aria-label="Select month">
+      </label>
+      <label class="stock-report-field" data-range-field="year"{% if report_range != 'year' %} hidden{% endif %}>
+        <span>Year</span>
+        <input
+          type="number"
+          name="year"
+          min="2000"
+          max="2100"
+          step="1"
+          value="{{ report_year_value|slice:':4' }}"
+          data-stock-report-calendar
+          required
+          aria-label="Select year"
+        >
+      </label>
+
+      <div class="stock-report-filter-actions">
+        <button type="submit" class="stock-report-apply">Apply</button>
+        {% if back_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ back_url }}">
+          <i data-lucide="arrow-left" aria-hidden="true"></i>
+          Shelf report
+        </a>
+        {% endif %}
+      </div>
+    </form>
+  </header>
+
+  {% for card in share_reports %}
+  <section class="store-stock-panel store-stock-panel--list stock-shelf-report share-report" data-share-report>
+    <div class="shelf-report-head">
+      <div class="shelf-report-head-copy">
+        <h3>
+          <i data-lucide="{{ card.icon }}" aria-hidden="true"></i>
+          {{ card.title }}
+        </h3>
+        <p>{{ card.lead }}</p>
+      </div>
+      <div class="shelf-report-side">
+        <ul class="shelf-report-metrics">
+          <li>
+            <span>{{ card.count_label_plural|capfirst }}</span>
+            <strong>{{ card.count }}</strong>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    {% if card.preview_rows %}
+    <div class="staff-table-wrap stock-report-table-wrap">
+      <table class="staff-table stock-report-table share-report-table">
+        <thead>
+          <tr>
+            {% for header in card.headers %}
+            <th scope="col">{{ header }}</th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in card.preview_rows %}
+          <tr{% if row.is_total %} class="is-total"{% endif %}>
+            {% for cell in row.cells %}
+            <td{% if cell.num %} class="num"{% endif %}>
+              {% if cell.url %}<a class="share-report-link" href="{{ cell.url }}">{{ cell.value }}</a>{% else %}{{ cell.value }}{% endif %}
+            </td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if card.more_count %}
+    <p class="store-stock-panel-note">
+      Showing the latest {{ card.preview_rows|length }} rows — the PDF and
+      print sheet list all {{ card.count }} {{ card.count_label_plural }}.
+    </p>
+    {% endif %}
+    {% else %}
+    <div class="dashboard-placeholder">
+      <i data-lucide="{{ card.icon }}" aria-hidden="true"></i>
+      <p>{{ card.empty_text }}</p>
+    </div>
+    {% endif %}
+
+    <div class="share-report-actions">
+      <a
+        class="store-stock-btn store-stock-btn--primary"
+        href="{{ card.whatsapp_url }}"
+        data-share-wa
+        data-pdf-url="{{ card.pdf_url }}"
+        data-file-name="{{ card.filename }}"
+        data-share-title="{{ card.share_title }}"
+        data-share-text="{{ card.share_text }}"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <i data-lucide="message-circle" aria-hidden="true"></i>
+        WhatsApp PDF
+      </a>
+      <a class="store-stock-btn store-stock-btn--ghost" href="{{ card.pdf_url }}">
+        <i data-lucide="download" aria-hidden="true"></i>
+        Download PDF
+      </a>
+      <label class="share-report-paper">
+        <span>Paper</span>
+        <select data-share-paper aria-label="Paper size">
+          <option value="a4" selected>A4</option>
+          <option value="80">80 mm</option>
+          <option value="58">58 mm</option>
+        </select>
+      </label>
+      <a
+        class="store-stock-btn store-stock-btn--ghost"
+        href="{{ card.print_url }}"
+        target="_blank"
+        rel="noopener noreferrer"
+        data-share-print
+      >
+        <i data-lucide="printer" aria-hidden="true"></i>
+        Print
+      </a>
+    </div>
+  </section>
+  {% endfor %}
+</section>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script defer src="{% static 'js/requisition-share.js' %}?v=1"></script>
+<script>
+  (() => {
+    const form = document.querySelector("[data-stock-report-filters]");
+    if (form) {
+      const rangeSelect = form.querySelector("[data-stock-report-range]");
+      const rangeFields = [...form.querySelectorAll("[data-range-field]")];
+      const syncRangeFields = (range) => {
+        rangeFields.forEach((field) => {
+          const match = (field.getAttribute("data-range-field") || "").split(" ").includes(range);
+          field.hidden = !match;
+          field.classList.toggle("is-hidden", !match);
+          field.querySelectorAll("input").forEach((input) => {
+            input.disabled = !match;
+            if (match) input.setAttribute("required", "required");
+            else input.removeAttribute("required");
+          });
+        });
+      };
+      if (rangeSelect) {
+        rangeSelect.addEventListener("change", () => syncRangeFields(rangeSelect.value));
+        syncRangeFields(rangeSelect.value);
+      }
+    }
+
+    document.querySelectorAll("[data-share-report]").forEach((card) => {
+      const paper = card.querySelector("[data-share-paper]");
+      const link = card.querySelector("[data-share-print]");
+      if (!paper || !link) return;
+      paper.addEventListener("change", () => {
+        try {
+          const url = new URL(link.href, window.location.origin);
+          url.searchParams.set("paper", paper.value);
+          link.href = url.toString();
+        } catch (_) { /* keep the default A4 link */ }
+      });
+    });
+  })();
+</script>
+{% endblock %}

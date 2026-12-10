@@ -205,18 +205,24 @@ def normalize_submodule(module_slug: str, submodule_slug: str) -> str:
         "requisition",
         "requisitions",
         "requisition-doc",
+        "requisition-edit",
         "manual-report",
+        "share",
     }:
         if slug in (
             "requisition",
             "requisitions",
             "requisition-doc",
+            "requisition-edit",
             "manual-report",
         ):
             # Shelf read surfaces — printable requisition doc and the daily
             # manual report share the Current Stock permission like the
             # shelf tab itself.
             return "view"
+        if slug == "share":
+            # Shelf share reports — same gate as the stock report page.
+            return "report"
         if slug == "request-audits":
             return "request"
         if slug == "shop-analytics":
