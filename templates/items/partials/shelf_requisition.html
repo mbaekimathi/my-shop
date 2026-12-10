@@ -116,18 +116,32 @@
     {% for unit in shelf_unit_choices %}<option value="{{ unit }}">{% endfor %}
   </datalist>
 
-  <label class="req-note">
-    <i data-lucide="notebook-pen" aria-hidden="true"></i>
-    <span class="req-note-label">Note</span>
-    <input
-      type="text"
-      name="req_note"
-      maxlength="255"
-      value="{{ req_note }}"
-      placeholder="What this requisition is for — optional"
-      autocomplete="off"
-    >
-  </label>
+  <div class="req-meta">
+    {% if req_editing %}
+    <label class="req-note req-meta-date">
+      <i data-lucide="calendar-days" aria-hidden="true"></i>
+      <span class="req-note-label">Date</span>
+      <input
+        type="date"
+        name="req_date"
+        value="{{ req_date }}"
+        aria-label="Requisition date"
+      >
+    </label>
+    {% endif %}
+    <label class="req-note req-meta-note">
+      <i data-lucide="notebook-pen" aria-hidden="true"></i>
+      <span class="req-note-label">Note</span>
+      <input
+        type="text"
+        name="req_note"
+        maxlength="255"
+        value="{{ req_note }}"
+        placeholder="What this requisition is for — optional"
+        autocomplete="off"
+      >
+    </label>
+  </div>
 
   <template data-req-template>
     <tr class="store-stock-row req-row" data-req-line>
@@ -208,12 +222,18 @@
     <strong data-req-count>{{ req_lines|length }} item{{ req_lines|length|pluralize }}</strong>
     <span class="req-footer-sep" aria-hidden="true">·</span>
     <span class="req-footer-total">Total <strong data-req-grand>KSh 0</strong></span>
+    <span class="req-approve-status req-save-status" data-req-save-status hidden></span>
   </p>
   <div class="store-stock-actions req-footer-actions">
     {% if req_back_url %}
     <a class="store-stock-btn store-stock-btn--ghost" href="{{ req_back_url }}">
       <i data-lucide="arrow-left" aria-hidden="true"></i> Back
     </a>
+    {% endif %}
+    {% if not req_editing %}
+    <button type="button" class="store-stock-btn store-stock-btn--ghost" data-req-save disabled>
+      <i data-lucide="save" aria-hidden="true"></i> Save for approval
+    </button>
     {% endif %}
     <button type="submit" class="store-stock-btn store-stock-btn--primary req-submit" data-req-submit disabled>
       <i data-lucide="{% if req_editing %}save{% else %}send{% endif %}" aria-hidden="true"></i> {% if req_editing %}Save changes{% else %}Submit requisition{% endif %}

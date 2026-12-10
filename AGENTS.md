@@ -460,6 +460,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   the raiser), then `submit_requisition` flips pending → submitted. The
   doc toolbar's `can_approve` (pending) / `can_issue` (submitted,
   `can_shelf_stock`) / `can_edit` flags gate the action forms.
+  **Save for approval** (`data-req-save` in the editor footer, hidden
+  while `req_editing`) posts `req_generate=1` via fetch — the
+  `req_generate` handler creates (or `req_pk`-updates) the **pending**
+  draft without needing an approver code and returns the doc URL, so
+  the raiser lands on the printable doc to share; accounts / managers
+  then approve it there. The editor's normal **Submit requisition**
+  button still demands the approver's staff ID and submits directly.
   **Editing** (`req_action=edit` → `update_requisition_lines`) rewrites
   lines + prices on pending/submitted docs — approver roles always, the
   raiser only while pending; the doc's "Edit this requisition" link

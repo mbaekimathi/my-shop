@@ -110,6 +110,8 @@
   const addInput = root.querySelector("[data-req-add-input]");
   const resultsEl = root.querySelector("[data-req-results]");
   const submitBtn = document.querySelector("[data-req-submit]");
+  const saveBtn = document.querySelector("[data-req-save]");
+  const saveStatus = document.querySelector("[data-req-save-status]");
   const approvePop = document.querySelector("[data-req-approve-pop]");
   const approverInput = approvePop?.querySelector(
     "[data-req-approver-input]"
@@ -172,6 +174,7 @@
       grandLabelEl.textContent = `Total ${moneyLabel(grand)}`;
     }
     if (submitBtn) submitBtn.disabled = count === 0;
+    if (saveBtn) saveBtn.disabled = count === 0;
   };
 
   const addLine = (option, { custom = false, name = "" } = {}) => {
@@ -453,6 +456,36 @@
       return { ok: false, payload: {} };
     }
   };
+
+  // ── Save for approval: persist the requisition as pending — no
+  // approver staff ID needed. The printable doc it lands on is what the
+  // accounts / managers approve from. ──
+  const setSaveStatus = (text, isError = false) => {
+    if (!saveStatus) return;
+    saveStatus.textContent = text || "";
+    saveStatus.classList.toggle("is-error", Boolean(isError));
+    saveStatus.hidden = !text;
+  };
+
+  saveBtn?.addEventListener("click", async () => {
+    if (!rows().length) {
+      if (emptyEl) emptyEl.hidden = false;
+      addInput?.focus();
+      return;
+    }
+    saveBtn.disabled = true;
+    setSaveStatus("Saving the requisition…");
+    const { ok, payload } = await postForm({ req_generate: "1" });
+    saveBtn.disabled = false;
+    if (!ok) {
+      setSaveStatus(
+        payload.error || "Couldn't save the requisition.",
+        true
+      );
+      return;
+    }
+    window.location.assign(payload.doc_url || window.location.href);
+  });
 
   const verifyApprover = async () => {
     const code = (approverInput?.value || "").trim();

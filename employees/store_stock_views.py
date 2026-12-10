@@ -589,6 +589,7 @@ def store_shelf_stock(request):
             from items.shelf_requisition import (
                 apply_requisition_action,
                 approve_requisition,
+                parse_requisition_date,
                 parse_requisition_lines,
                 profile_can_edit_requisition,
                 update_requisition_lines,
@@ -632,6 +633,7 @@ def store_shelf_stock(request):
                         req,
                         lines=lines,
                         note=request.POST.get("req_note") or "",
+                        req_date=parse_requisition_date(request.POST),
                     )
                     messages.success(
                         request, f"Requisition {req.number} updated."

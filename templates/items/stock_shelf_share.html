@@ -1,7 +1,7 @@
 {% extends "employees/workspace_base.html" %}
 {% load static %}
 
-{% block title %}Share Reports — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+{% block title %}{{ share_page_title|default:"Share reports" }} — {{ company_name|default:"MY-SHOP" }}{% endblock %}
 
 {% block workspace_content %}
 <section class="stock-panel stock-panel--report stock-panel--shelf-report" data-animate="rise" data-stock-mode="share">
@@ -9,7 +9,7 @@
     <div class="stock-panel-head-top">
       <div>
         <p class="stock-kicker">Shelf stock · Stock management</p>
-        <h2>Share reports</h2>
+        <h2>{{ share_page_title|default:"Share reports" }}</h2>
         <p>{{ shelf_shop.name|default:"All shops" }} · {{ report_range_label }} · {{ report_period_label }}</p>
       </div>
     </div>
@@ -17,6 +17,7 @@
     <form class="stock-report-filters" method="get" data-stock-report-filters>
       <input type="hidden" name="mode" value="share">
       {% if shelf_tab %}<input type="hidden" name="tab" value="shelf">{% endif %}
+      {% if share_key %}<input type="hidden" name="share" value="{{ share_key }}">{% endif %}
       <label class="stock-report-field">
         <span>Shop</span>
         <select name="shop_id" aria-label="Shop">
@@ -70,6 +71,12 @@
 
       <div class="stock-report-filter-actions">
         <button type="submit" class="stock-report-apply">Apply</button>
+        {% if share_index_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_index_url }}">
+          <i data-lucide="share-2" aria-hidden="true"></i>
+          All share reports
+        </a>
+        {% endif %}
         {% if back_url %}
         <a class="stock-report-apply stock-report-apply--ghost" href="{{ back_url }}">
           <i data-lucide="arrow-left" aria-hidden="true"></i>

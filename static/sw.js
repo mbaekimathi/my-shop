@@ -1,5 +1,5 @@
 /* MY-SHOP service worker — offline shell with network-first when online */
-const CACHE_VERSION = "myshop-v46";
+const CACHE_VERSION = "myshop-v48";
 
 // Shop-floor workspace pages live in a separate cache that survives asset
 // version bumps — a SW update must not strand a till that is mid-outage.

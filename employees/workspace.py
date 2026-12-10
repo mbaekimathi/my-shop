@@ -3565,6 +3565,7 @@ def sidebar_for_stock_management(
     shelf_tab=False,
     settings_stock="",
     minimal=False,
+    share_key="",
 ):
     """Sidebar for stock-management. Full workflow links for shop/store manager and IT support.
 
@@ -3865,6 +3866,24 @@ def sidebar_for_stock_management(
                             href=f"{print_href}{sep}print=1",
                         )
                     )
+        elif shelf_tab and active_mode == "share":
+            # Share reports is a family of pages — one link per report.
+            primary.extend(
+                [
+                    _link(
+                        "Issued requisitions",
+                        "files",
+                        href=f"{_tabbed(share_href)}&share=requisitions",
+                        active=share_key == "requisitions",
+                    ),
+                    _link(
+                        "Purchases",
+                        "package-plus",
+                        href=f"{_tabbed(share_href)}&share=purchases",
+                        active=share_key == "purchases",
+                    ),
+                ]
+            )
         elif shelf_tab and active_mode in (
             "manual-report",
             "manual-report-saved",
@@ -4065,14 +4084,25 @@ def sidebar_for_stock_management(
                         (
                             "share",
                             _link(
-                                "Share reports",
-                                "share-2",
-                                href=_tabbed(share_href),
-                                active=active_mode == "share",
+                                "Issued requisitions",
+                                "files",
+                                href=f"{_tabbed(share_href)}&share=requisitions",
+                                active=active_mode == "share"
+                                and share_key == "requisitions",
+                            ),
+                        ),
+                        (
+                            "share",
+                            _link(
+                                "Purchases",
+                                "package-plus",
+                                href=f"{_tabbed(share_href)}&share=purchases",
+                                active=active_mode == "share"
+                                and share_key == "purchases",
                             ),
                         ),
                     ]
-                    if shelf_tab
+                    if shelf_tab and active_mode != "view"
                     else []
                 ),
                 *(

@@ -2248,6 +2248,32 @@ tr[data-item-row][hidden] + tr[data-shelf-row-inputs] {
   outline: none;
 }
 
+.req-meta {
+  display: flex;
+  align-items: stretch;
+  gap: 0.6rem;
+  margin: 0.9rem 1.25rem;
+}
+
+.req-meta .req-note {
+  margin: 0;
+  flex: 1 1 auto;
+}
+
+.req-meta .req-meta-date {
+  flex: 0 0 auto;
+}
+
+.req-meta .req-meta-date input {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 560px) {
+  .req-meta {
+    flex-direction: column;
+  }
+}
+
 .req-note {
   display: flex;
   align-items: center;

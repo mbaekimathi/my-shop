@@ -4791,11 +4791,13 @@ class ItSupportItemStockPagesTests(TestCase):
         }
         page = self.client.get(self.url, params)
         self.assertEqual(page.status_code, 200)
-        card = next(
-            card
-            for card in page.context["share_reports"]
-            if card["key"] == "purchases"
+        self.assertEqual(
+            [card["key"] for card in page.context["share_reports"]],
+            ["purchases"],
         )
+        self.assertEqual(page.context["share_key"], "purchases")
+        self.assertEqual(page.context["share_page_title"], "Purchases")
+        card = page.context["share_reports"][0]
         self.assertEqual(card["count"], 1)
         rows = card["document"]["report_rows"]
         self.assertEqual(len(rows), 2)  # one purchase + the Total row
@@ -4820,13 +4822,60 @@ class ItSupportItemStockPagesTests(TestCase):
 
         page = self.client.get(self.url, {"mode": "view", "tab": "shelf"})
         self.assertEqual(page.status_code, 200)
+        labels = {
+            item["label"] for item in page.context["page_sidebar"]["primary"]
+        }
+        self.assertNotIn("Issued requisitions", labels)
+        self.assertNotIn("Purchases", labels)
+
+        page = self.client.get(self.url, {"mode": "in", "tab": "shelf"})
+        self.assertEqual(page.status_code, 200)
         hrefs = {
             item["label"]: item.get("href", "")
             for item in page.context["page_sidebar"]["primary"]
         }
-        self.assertIn("Share reports", hrefs)
-        self.assertIn("mode=share", hrefs["Share reports"])
-        self.assertIn("tab=shelf", hrefs["Share reports"])
+        for label, key in (
+            ("Issued requisitions", "requisitions"),
+            ("Purchases", "purchases"),
+        ):
+            self.assertIn(label, hrefs)
+            self.assertIn("mode=share", hrefs[label])
+            self.assertIn("tab=shelf", hrefs[label])
+            self.assertIn(f"share={key}", hrefs[label])
+
+    def test_shelf_tab_share_single_report_page(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        self._shelf_item()
+        req = self._issued_requisition()
+
+        page = self.client.get(
+            self.url,
+            {"mode": "share", "tab": "shelf", "share": "requisitions"},
+        )
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(
+            [card["key"] for card in page.context["share_reports"]],
+            ["requisitions"],
+        )
+        self.assertEqual(
+            page.context["share_page_title"], "Issued requisitions"
+        )
+        self.assertEqual(page.context["share_key"], "requisitions")
+        self.assertContains(page, req.number)
+        self.assertContains(page, 'name="share" value="requisitions"')
+        # The Purchases card is not rendered on the requisitions page.
+        self.assertNotContains(page, "Shelf stock in for the period")
+        sidebar = {
+            item["label"]: item
+            for item in page.context["page_sidebar"]["primary"]
+        }
+        self.assertIn("Issued requisitions", sidebar)
+        self.assertIn("Purchases", sidebar)
+        self.assertTrue(sidebar["Issued requisitions"]["active"])
+        self.assertFalse(sidebar["Purchases"]["active"])
+        self.assertIn("share=purchases", sidebar["Purchases"]["href"])
 
     def test_settings_sidebar_splits_item_and_shelf_links(self):
         from shops.services import set_company_pos_setting
@@ -7819,6 +7868,8 @@ class ShelfRequisitionDocTests(TestCase):
         self.assertContains(response, "Edit this requisition")
 
     def test_requisition_edit_prefills_and_saves(self):
+        from datetime import date
+
         from items.models import ShelfItem
 
         item = ShelfItem.objects.create(
@@ -7849,12 +7900,18 @@ class ShelfRequisitionDocTests(TestCase):
                 "line_qty": ["4", "1"],
                 "line_price": ["120.50", ""],
                 "req_note": "Adjusted",
+                "req_date": "2026-01-15",
             },
         )
         self.assertEqual(response.status_code, 302)
         self.req.refresh_from_db()
         self.assertEqual(self.req.item_count, 2)
         self.assertEqual(self.req.note, "Adjusted")
+        # The doc re-dates to the posted day, keeping the time-of-day.
+        self.assertEqual(
+            timezone.localtime(self.req.created_at).date(),
+            date(2026, 1, 15),
+        )
         first = self.req.lines.get(shelf_item=item)
         self.assertEqual(first.quantity, Decimal("4"))
         self.assertEqual(first.unit_price, Decimal("120.50"))
@@ -7887,6 +7944,85 @@ class ShelfRequisitionDocTests(TestCase):
             f"?mode=requisition-edit&tab=shelf&req={self.req.pk}"
         )
         self.assertEqual(page.status_code, 302)
+
+    def _save_post(self, **extra):
+        data = {
+            "req_generate": "1",
+            "line_item_id": [""],
+            "line_name": ["CUSTOM LINE"],
+            "line_unit": ["PCS"],
+            "line_qty": ["3"],
+            "line_price": ["140.00"],
+            "req_note": "Restock",
+        }
+        data.update(extra)
+        return self.client.post(
+            "/shop-store-manager/stock-management/"
+            "?mode=requisitions&tab=shelf",
+            data,
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+
+    def test_list_page_offers_save_for_approval(self):
+        """The raise popup saves the requisition pending — approval
+        stays with accounts / managers on the doc page."""
+        self.client.login(username="850011", password=self.password)
+        response = self.client.get(
+            "/shop-store-manager/stock-management/",
+            {"mode": "requisitions", "tab": "shelf"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "data-req-save")
+        self.assertContains(response, "Save for approval")
+
+    def test_save_for_approval_creates_a_pending_requisition(self):
+        from items.models import ShelfRequisition
+
+        self.client.login(username="850011", password=self.password)
+        response = self._save_post()
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        req = ShelfRequisition.objects.get(pk=payload["pk"])
+        self.assertEqual(req.status, "pending")
+        self.assertEqual(req.requested_by_id, self.profile.pk)
+        self.assertIsNone(req.approved_by_id)
+        self.assertEqual(req.note, "Restock")
+        self.assertIn(str(req.pk), payload["doc_url"])
+
+    def test_saving_again_updates_the_same_pending_draft(self):
+        from items.models import ShelfRequisition
+
+        self.client.login(username="850011", password=self.password)
+        first = self._save_post().json()
+        second = self._save_post(
+            req_pk=str(first["pk"]), line_qty=["9"]
+        ).json()
+        self.assertEqual(second["pk"], first["pk"])
+        req = ShelfRequisition.objects.get(pk=first["pk"])
+        self.assertEqual(req.status, "pending")
+        self.assertEqual(req.lines.get().quantity, Decimal("9"))
+
+    def test_saved_requisition_is_approved_from_the_doc(self):
+        from items.models import ShelfRequisition
+
+        self.client.login(username="850011", password=self.password)
+        req_pk = self._save_post(line_price=[""]).json()["pk"]
+        # The approver opens the shared doc and approves it as themselves.
+        self.client.login(username="850012", password=self.password)
+        response = self.client.post(
+            "/shop-store-manager/stock-management/"
+            f"?mode=requisition-doc&tab=shelf&req={req_pk}",
+            {
+                "mode": "requisition-doc",
+                "req": str(req_pk),
+                "req_action": "approve",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        req = ShelfRequisition.objects.get(pk=req_pk)
+        self.assertEqual(req.status, "submitted")
+        self.assertEqual(req.approved_by_id, self.approver.pk)
 
 
 class StoreManagementPageTests(TestCase):

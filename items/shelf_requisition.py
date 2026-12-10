@@ -238,6 +238,26 @@ def parse_requisition_lines(data, shops) -> list[dict]:
     return lines
 
 
+def parse_requisition_date(data):
+    """Posted ``req_date`` → ``date``; None when blank (keep as is)."""
+    from datetime import date, datetime
+
+    raw = ""
+    if hasattr(data, "get"):
+        raw = (data.get("req_date") or "").strip()
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        try:
+            return datetime.strptime(raw, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValidationError(
+                "Enter a valid requisition date, or leave it blank."
+            )
+
+
 def requisition_number(seq) -> str:
     """Human doc number, e.g. REQ0042 — sequential like the other stock docs."""
     from shops.services import DOC_NUMBER_PREFIX, format_simple_doc_number
@@ -674,9 +694,12 @@ def approve_requisition(requisition, *, actor, code=""):
     )
 
 
-def update_requisition_lines(requisition, *, lines, note=None):
+def update_requisition_lines(requisition, *, lines, note=None, req_date=None):
     """Rewrite a pending/submitted requisition's lines — approvers fix
-    details and prices before the goods are issued."""
+    details and prices before the goods are issued. ``req_date`` re-dates
+    the document (the time-of-day on ``created_at`` is kept)."""
+    from django.utils import timezone
+
     from .models import ShelfRequisitionStatus
 
     if requisition.status not in (
@@ -693,6 +716,14 @@ def update_requisition_lines(requisition, *, lines, note=None):
     if note is not None:
         requisition.note = (note or "").strip()[:255]
         update_fields.append("note")
+    if req_date is not None:
+        current = timezone.localtime(requisition.created_at)
+        requisition.created_at = current.replace(
+            year=req_date.year,
+            month=req_date.month,
+            day=req_date.day,
+        )
+        update_fields.append("created_at")
     requisition.save(update_fields=update_fields)
     return requisition
 
@@ -701,6 +732,8 @@ def requisition_edit_context(requisition, *, shops) -> dict:
     """Editor context prefilled from a saved requisition — same shape as
     ``shelf_requisition_context`` so the editor partial renders the
     stored lines for adjusting details and prices."""
+    from django.utils import timezone
+
     shops = list(shops)
     rows = list_shelf_items(shops=shops) if shops else []
     lines = []
@@ -735,6 +768,9 @@ def requisition_edit_context(requisition, *, shops) -> dict:
         "req_scope_shops": shops,
         "req_selected_shop": requisition.shop,
         "req_note": requisition.note,
+        "req_date": timezone.localtime(requisition.created_at).strftime(
+            "%Y-%m-%d"
+        ),
         "req_editing": True,
         "req_editing_number": requisition.number,
     }

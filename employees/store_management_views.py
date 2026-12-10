@@ -177,6 +177,7 @@ def role_store_management(request, role_segment):
         apply_requisition_action,
         approve_requisition,
         list_requisitions,
+        parse_requisition_date,
         parse_requisition_lines,
         profile_can_edit_requisition,
         requisition_edit_context,
@@ -336,6 +337,7 @@ def role_store_management(request, role_segment):
                     req,
                     lines=lines,
                     note=request.POST.get("req_note") or "",
+                    req_date=parse_requisition_date(request.POST),
                 )
                 messages.success(
                     request, f"Requisition {req.number} updated."

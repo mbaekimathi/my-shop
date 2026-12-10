@@ -8381,6 +8381,10 @@ def _shelf_share_reports(
     report_params = _shelf_share_report_params(
         range_type, selected_shop_ids, filter_context
     )
+    # ?share=<key> scopes the page to that one report — each shareable
+    # report is its own page with its own sidebar link. No key (or an
+    # unknown one) shows the combined index.
+    active_card = by_key.get(share_key)
     page_sidebar = sidebar_for_stock_management(
         profile.role,
         active_mode="share",
@@ -8388,7 +8392,7 @@ def _shelf_share_reports(
         report_params=report_params,
         profile=profile,
         shelf_tab=shelf_tab,
-        minimal=True,
+        share_key=active_card["key"] if active_card else "",
     )
     return render(
         request,
@@ -8405,7 +8409,16 @@ def _shelf_share_reports(
             "filter_shops": filter_shops,
             "selected_shop_ids": set(selected_shop_ids),
             "shelf_shop": shelf_shop,
-            "share_reports": cards,
+            "share_reports": [active_card] if active_card else cards,
+            "share_key": active_card["key"] if active_card else "",
+            "share_page_title": (
+                active_card["title"] if active_card else "Share reports"
+            ),
+            "share_index_url": (
+                _shelf_share_url(request.path, report_params=report_params)
+                if active_card
+                else ""
+            ),
             "back_url": (
                 f"{request.path}?mode=report&tab=shelf&"
                 f"{urlencode(report_params)}"
@@ -12823,6 +12836,7 @@ def _shelf_requisition_dispatch(
         create_requisition,
         document_from_requisition,
         list_requisitions,
+        parse_requisition_date,
         parse_requisition_lines,
         posted_pending_draft,
         profile_can_approve_requisition,
@@ -12916,6 +12930,7 @@ def _shelf_requisition_dispatch(
                     req,
                     lines=lines,
                     note=request.POST.get("req_note") or "",
+                    req_date=parse_requisition_date(request.POST),
                 )
                 messages.success(
                     request, f"Requisition {req.number} updated."
@@ -13000,6 +13015,7 @@ def _shelf_requisition_dispatch(
                         req,
                         lines=lines,
                         note=request.POST.get("req_note") or "",
+                        req_date=parse_requisition_date(request.POST),
                     )
                     messages.success(
                         request,
