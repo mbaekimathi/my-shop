@@ -390,10 +390,13 @@ def _requisition_approver_roles():
 
 
 def profile_can_approve_requisition(profile) -> bool:
-    """Approver-role check — accounts / cashiers / managers."""
+    """Approver-role check — accounts / cashiers / managers, whether held
+    as the primary role or an extra role."""
     return (
         profile is not None
-        and profile.role in _requisition_approver_roles()
+        and bool(
+            set(profile.role_values()) & _requisition_approver_roles()
+        )
     )
 
 
@@ -418,7 +421,9 @@ def resolve_requisition_approver(code, *, requested_by_id=None):
             "The approver can't be the person who raised the "
             "requisition — ask another staff member for their ID."
         )
-    if approver.role not in _requisition_approver_roles():
+    if not (
+        set(approver.role_values()) & _requisition_approver_roles()
+    ):
         raise ValidationError(
             "Requisitions are approved by accounts, a cashier or a "
             "manager — that staff ID isn't one of them."

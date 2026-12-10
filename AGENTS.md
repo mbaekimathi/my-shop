@@ -452,7 +452,9 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   are **accounts, cashiers and managers**
   (`_requisition_approver_roles` = COMPANY_ACCOUNTANT, SHOP_CASHIER,
   both store managers, both managers, SUPER_ADMIN;
-  `profile_can_approve_requisition`/`profile_can_edit_requisition`). A
+  `profile_can_approve_requisition`/`profile_can_edit_requisition` —
+  both check `role_values()` so an approver role held as an *extra*
+  role counts). A
   non-raiser viewer with an approver role gets a one-click confirm and
   is stamped `approved_by`; anyone else gets the popover asking for the
   approver's 6-digit staff ID (`req_approver_code` →

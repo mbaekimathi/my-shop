@@ -5711,6 +5711,22 @@ class ShopStoreManagerRoleTests(TestCase):
         labels = [item["label"] for item in sidebar["primary"]]
         self.assertIn("Analytics", labels)
 
+    def test_store_management_link_hidden_on_dashboard_only(self):
+        self.manager.assigned_shops.add(self.shop_a)
+        sidebar = self.sidebar_for_role_dashboard(
+            EmployeeRole.SHOP_STORE_MANAGER, profile=self.manager
+        )
+        labels = [item["label"] for item in sidebar["primary"]]
+        self.assertNotIn("Store management", labels)
+
+        sidebar = self.sidebar_for_role_dashboard(
+            EmployeeRole.SHOP_STORE_MANAGER,
+            profile=self.manager,
+            active_slug="store-till",
+        )
+        labels = [item["label"] for item in sidebar["primary"]]
+        self.assertIn("Store management", labels)
+
     def test_dashboard_shelf_stock_link_follows_shelf_mode(self):
         from shops.services import set_company_pos_setting
 

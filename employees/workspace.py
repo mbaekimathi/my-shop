@@ -2759,9 +2759,10 @@ def sidebar_for_role_dashboard(
                     active=active_slug == "receipts",
                 )
             )
-    primary.extend(
-        _store_management_link(role, profile, active=active_slug)
-    )
+    if not (role == EmployeeRole.SHOP_STORE_MANAGER and not active_slug):
+        primary.extend(
+            _store_management_link(role, profile, active=active_slug)
+        )
     primary.append(
         _link(
             "Clock in / out",

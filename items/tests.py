@@ -7814,6 +7814,69 @@ class ShelfRequisitionDocTests(TestCase):
         self.assertEqual(self.req.status, "pending")
         self.assertIsNone(self.req.approved_by_id)
 
+    def test_approve_accepts_an_approver_extra_role_staff_id(self):
+        """An approver role held as an extra role still counts — the
+        primary role alone isn't the whole picture."""
+        staff_user = User.objects.create_user(
+            username="850015",
+            password=self.password,
+            first_name="Part",
+            last_name="Timer",
+            is_active=True,
+        )
+        staff = EmployeeProfile.objects.create(
+            user=staff_user,
+            employee_id="850015",
+            phone_country_code="+254",
+            phone_number="700001015",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.EMPLOYEE,
+            extra_roles=EmployeeRole.SHOP_CASHIER,
+        )
+        self.client.login(username="850011", password=self.password)
+        self._approve_post(req_approver_code=staff.employee_id)
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "submitted")
+        self.assertEqual(self.req.approved_by_id, staff.pk)
+
+    def test_approver_extra_role_viewer_can_self_approve(self):
+        """IT support holding an accounts extra role gets the one-click
+        approve, not the staff-ID popover."""
+        staff_user = User.objects.create_user(
+            username="850016",
+            password=self.password,
+            first_name="Tech",
+            last_name="Accounts",
+            is_active=True,
+        )
+        EmployeeProfile.objects.create(
+            user=staff_user,
+            employee_id="850016",
+            phone_country_code="+254",
+            phone_number="700001016",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.IT_SUPPORT,
+            extra_roles=EmployeeRole.COMPANY_ACCOUNTANT,
+        )
+        self.client.login(username="850016", password=self.password)
+        response = self.client.get(
+            "/it-support/stock-management/"
+            f"?mode=requisition-doc&tab=shelf&req={self.req.pk}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Approve and submit requisition")
+        self.client.post(
+            "/it-support/stock-management/"
+            f"?mode=requisition-doc&tab=shelf&req={self.req.pk}",
+            {
+                "mode": "requisition-doc",
+                "req": str(self.req.pk),
+                "req_action": "approve",
+            },
+        )
+        self.req.refresh_from_db()
+        self.assertEqual(self.req.status, "submitted")
+
     def test_non_approver_viewer_cannot_self_approve(self):
         """A non-approver role holding the doc still needs a staff ID —
         IT support can open the doc but isn't an approver role."""
