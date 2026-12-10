@@ -2896,9 +2896,13 @@ class ShelfManualReportTests(TestCase):
 
     def test_manual_report_sidebar_link_shows_on_shelf_tab(self):
         page = self.client.get(
-            f"{self.url}?mode=view&tab=shelf&shop_id={self.shop.pk}"
+            f"{self.url}?mode=report&tab=shelf&shop_id={self.shop.pk}"
         )
         self.assertContains(page, "mode=manual-report", status_code=200)
+        page = self.client.get(
+            f"{self.url}?mode=view&tab=shelf&shop_id={self.shop.pk}"
+        )
+        self.assertNotContains(page, "mode=manual-report", status_code=200)
 
     def test_manual_report_save_then_variation(self):
         from django.utils import timezone

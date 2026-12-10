@@ -147,8 +147,7 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   right-aligned numeric cells start; `report_table_title`/
   `report_table_subtitle`/`report_numeric_from` document keys let
   `_movement_print_tables` title non-movements tables).
-- **Share reports** (`?mode=share&tab=shelf`, sidebar "Share reports" —
-  shelf tab only, `_shelf_share_reports` →
+- **Share reports** (`?mode=share&tab=shelf`, `_shelf_share_reports` →
   `items/stock_shelf_share.html`) is the send-it-out surface for the
   shelf tab: one card per shareable report — **Issued requisitions**
   (`ShelfRequisition`s whose `actioned_at` falls in the period, legacy
@@ -156,7 +155,16 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   inbox) and **Purchases** (the period's `REGISTER`/`IN`
   `ShelfStockMovement`s minus `trade_in`/`transfer` reasons — the same
   "in" bucket as `_build_shelf_report`, so trades and transfers are not
-  purchases). Same shop/date filters as the shelf report; each card
+  purchases). Purchases is two-level: the card opens on a **per-day
+  index** (one row per day that had stock-ins — Day / Stock-ins / Qty /
+  Amount, shareable itself), and each day links to
+  `&share=purchases&day=<YYYY-MM-DD>` — the day's own purchases sheet
+  (`_parse_share_day`; an "All days" filter button —
+  `share_day_index_url` — returns to the index). The day sheet carries
+  a **Stock now** column — the shelf item's
+  live `quantity`, Total row sums it over the listed items — plus
+  `report_col_weights` for the PDF column widths). Same shop/date
+  filters as the shelf report; each card
   carries a preview table plus a `report_headers`/`report_rows` document
   built by `_shelf_share_documents` that feeds three actions — WhatsApp
   PDF (`data-share-wa` + `requisition-share.js`: `navigator.share` with
@@ -168,9 +176,14 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `stock-management/report` permission; hitting it without `tab=shelf`
   (or without shelf view access) bounces onto the shelf tab / plain
   report. The shelf report page links in via a "Share reports" filter
-  button (`share_reports_url`).
+  button (`share_reports_url`) and carries the per-report sidebar
+  links — "Issued requisitions" / "Purchases" (`&share=<key>`) sit in
+  the shelf report's minimal sidebar (`sidebar_for_stock_management`,
+  `active_mode="report"` + shelf scope); the share pages themselves
+  keep a focused Dashboard-only sidebar.
 - **Manual reports** (`?mode=manual-report&tab=shelf`, sidebar "Manual
-  reports" — shelf-scoped links only, `_shelf_manual_report_page` in
+  reports" — the link lives only on the shelf report page's minimal
+  sidebar, `?mode=report&tab=shelf`; `_shelf_manual_report_page` in
   `items/views.py` → `items/manual_report.html`) is the shop's editable
   daily shelf sheet: one row per live shelf item (a suspended item stays
   listed only while it already holds a saved line) with Opening (from the

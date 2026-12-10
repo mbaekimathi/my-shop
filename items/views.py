@@ -7841,6 +7841,19 @@ def _share_cells(row, numeric_from, *, link_cells=None):
     ]
 
 
+def _parse_share_day(raw):
+    """``?day=<YYYY-MM-DD>`` drill-down date for the purchases share card."""
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    from datetime import date
+
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
 def _shelf_share_issued_requisitions(*, shops, profile, day_start, day_end):
     """Issued requisitions inside the period, scoped like the shared inbox.
 
@@ -7969,10 +7982,14 @@ def _shelf_share_documents(
         share_total,
         filename_prefix,
         data_rows,
+        col_weights=None,
+        card_period_label="",
+        url_extra=(),
     ):
+        card_period = (card_period_label or "").strip() or period_label
         filename = _stock_report_download_filename(
             "report",
-            filter_context,
+            {**filter_context, "report_period_label": card_period},
             filename_prefix=filename_prefix,
         )
         preview = page_rows[:SHELF_SHARE_PREVIEW_ROWS]
@@ -7985,7 +8002,7 @@ def _shelf_share_documents(
         share_text = "\n".join(
             [
                 f"{title} — {company_name}",
-                f"Shop: {shop_label} · Period: {period_label}",
+                f"Shop: {shop_label} · Period: {card_period}",
                 "",
                 *share_lines[:15],
                 *(
@@ -8000,7 +8017,7 @@ def _shelf_share_documents(
             "filename": filename,
             "page_mode": "report",
             "report_kind": "actual",
-            "period_label": period_label,
+            "period_label": card_period,
             "shop_label": shop_label,
             "event_filter_label": title,
             "view_label": lead,
@@ -8014,7 +8031,7 @@ def _shelf_share_documents(
             "pdf_params": {
                 "company_name": company_name,
                 "page_mode": "report",
-                "period_label": period_label,
+                "period_label": card_period,
                 "event_filter_label": title,
                 "view_label": lead,
                 "shop_label": shop_label,
@@ -8034,6 +8051,9 @@ def _shelf_share_documents(
                 "report_headers": headers,
                 "report_rows": doc_rows,
                 "report_numeric_from": numeric_from,
+                "report_table_title": title,
+                "report_table_subtitle": lead,
+                "report_col_weights": list(col_weights or []),
             },
         }
         return {
@@ -8059,13 +8079,13 @@ def _shelf_share_documents(
                 request.path,
                 report_params=report_params,
                 share_key=key,
-                extra=(("download", "1"),),
+                extra=(*url_extra, ("download", "1")),
             ),
             "print_url": _shelf_share_url(
                 request.path,
                 report_params=report_params,
                 share_key=key,
-                extra=(("paper", "a4"), ("auto", "1")),
+                extra=(*url_extra, ("paper", "a4"), ("auto", "1")),
             ),
         }
 
@@ -8165,35 +8185,156 @@ def _shelf_share_documents(
     ]
 
     # ── Purchases (shelf stock in) ──
+    # ?day=<date> drills into one day's purchases sheet; without it the
+    # card lists the period's purchases grouped per day.
+    share_day = _parse_share_day(request.GET.get("day"))
+    if share_day is not None:
+        from datetime import datetime, time, timedelta
+
+        tz = dj_timezone.get_current_timezone()
+        pur_start = dj_timezone.make_aware(
+            datetime.combine(share_day, time.min), tz
+        )
+        pur_end = pur_start + timedelta(days=1)
+    else:
+        pur_start, pur_end = day_start, day_end
     purchases = _shelf_share_purchases(
         shops=report_shops,
-        day_start=day_start,
-        day_end=day_end,
+        day_start=pur_start,
+        day_end=pur_end,
     )
+
+    def _purchase_line_amount(mv):
+        if mv.buying_price is not None:
+            return (mv.buying_price * mv.quantity).quantize(
+                Decimal("0.01")
+            )
+        if mv.amount_paid:
+            return mv.amount_paid
+        return None
+
+    if share_day is None:
+        # Per-day index — each day links into its own purchases sheet.
+        day_groups = {}
+        for mv in purchases:
+            day = dj_timezone.localtime(mv.created_at).date()
+            group = day_groups.setdefault(
+                day,
+                {
+                    "count": 0,
+                    "qty": Decimal("0"),
+                    "amount": Decimal("0"),
+                },
+            )
+            group["count"] += 1
+            group["qty"] += mv.quantity
+            amount = _purchase_line_amount(mv)
+            if amount is not None:
+                group["amount"] += amount
+
+        day_doc_rows = []
+        day_page_rows = []
+        day_share_lines = []
+        day_qty_total = Decimal("0")
+        day_amount_total = Decimal("0")
+        day_count_total = 0
+        for day in sorted(day_groups, reverse=True):
+            group = day_groups[day]
+            day_label = day.strftime("%a %d %b %Y")
+            day_count_total += group["count"]
+            day_qty_total += group["qty"]
+            day_amount_total += group["amount"]
+            cells = [
+                day_label,
+                group["count"],
+                _qty_num(group["qty"]),
+                _format_money_pdf(group["amount"]),
+            ]
+            day_doc_rows.append(cells)
+            day_page_rows.append(
+                {
+                    "cells": _share_cells(
+                        cells,
+                        1,
+                        link_cells={
+                            0: _shelf_share_url(
+                                request.path,
+                                report_params=report_params,
+                                share_key="purchases",
+                                extra=(("day", day.isoformat()),),
+                            )
+                        },
+                    ),
+                }
+            )
+            day_share_lines.append(
+                f"{day_label} — {group['count']} "
+                f"stock-in{'s' if group['count'] != 1 else ''} — "
+                f"{_qty_display(group['qty'])} units — "
+                f"{_format_money_pdf(group['amount'])}"
+            )
+        if day_doc_rows:
+            total_row = [
+                "Total",
+                day_count_total,
+                _qty_num(day_qty_total),
+                _format_money_pdf(day_amount_total),
+            ]
+            day_doc_rows.append(total_row)
+            day_page_rows.append(
+                {"cells": _share_cells(total_row, 1), "is_total": True}
+            )
+
+        cards.append(
+            _card(
+                key="purchases",
+                icon="package-plus",
+                title="Purchases",
+                lead=(
+                    "Shelf stock in grouped by day — open a day to share "
+                    "its purchases sheet. Trades and transfers are not "
+                    "purchases."
+                ),
+                empty_text="No shelf stock came in during this period.",
+                count_unit="day",
+                headers=["Day", "Stock-ins", "Qty", "Amount"],
+                numeric_from=1,
+                doc_rows=day_doc_rows,
+                page_rows=day_page_rows,
+                share_lines=day_share_lines,
+                share_total=(
+                    f"Total: {_qty_display(day_qty_total)} units · "
+                    f"{_format_money_pdf(day_amount_total)} · "
+                    f"{len(day_groups)} "
+                    f"day{'s' if len(day_groups) != 1 else ''}"
+                ),
+                filename_prefix="shelf-purchases",
+                data_rows=list(day_groups.values()),
+                col_weights=[1.8, 0.9, 0.8, 1.1],
+            )
+        )
+        return cards
+
+    day_label = share_day.strftime("%a %d %b %Y")
     pur_headers = ["When", "Shelf item"]
     if multi_shop:
         pur_headers.append("Shop")
-    pur_headers += ["Qty", "Unit price", "Amount", "Supplier", "By"]
+    pur_headers += ["Qty", "Stock now", "Unit price", "Amount", "Supplier", "By"]
     pur_numeric_from = 2 if multi_shop else 1
     pur_doc_rows = []
     pur_page_rows = []
     pur_share_lines = []
     pur_qty_total = Decimal("0")
     pur_amount_total = Decimal("0")
+    pur_stock_items = {}
     for mv in purchases:
         item = mv.shelf_item
         label = (item.name or "").strip()
         if (item.unit or "").strip():
             label = f"{label} · {item.unit.strip()}"
         pur_qty_total += mv.quantity
-        if mv.buying_price is not None:
-            line_amount = (mv.buying_price * mv.quantity).quantize(
-                Decimal("0.01")
-            )
-        elif mv.amount_paid:
-            line_amount = mv.amount_paid
-        else:
-            line_amount = None
+        pur_stock_items[item.pk] = item.quantity or Decimal("0")
+        line_amount = _purchase_line_amount(mv)
         if line_amount is not None:
             pur_amount_total += line_amount
         supplier_bits = [
@@ -8219,6 +8360,7 @@ def _shelf_share_documents(
             cells.append(item.shop.name)
         cells += [
             _qty_num(mv.quantity),
+            _qty_display(item.quantity),
             (
                 _format_money_pdf(mv.buying_price)
                 if mv.buying_price is not None
@@ -8245,11 +8387,13 @@ def _shelf_share_documents(
             f"{_format_money_pdf(line_amount) if line_amount is not None else '—'}"
         )
     if pur_doc_rows:
+        pur_stock_total = sum(pur_stock_items.values(), Decimal("0"))
         total_row = ["Total", ""]
         if multi_shop:
             total_row.append("")
         total_row += [
             _qty_num(pur_qty_total),
+            _qty_display(pur_stock_total),
             "",
             _format_money_pdf(pur_amount_total),
             "",
@@ -8269,10 +8413,10 @@ def _shelf_share_documents(
             icon="package-plus",
             title="Purchases",
             lead=(
-                "Shelf stock in for the period, shared as the purchases "
-                "sheet — trades and transfers are not purchases."
+                f"Shelf stock in on {day_label} — the day's purchases "
+                "sheet. Trades and transfers are not purchases."
             ),
-            empty_text="No shelf stock came in during this period.",
+            empty_text="No shelf stock came in on this day.",
             count_unit="stock-in",
             headers=pur_headers,
             numeric_from=pur_numeric_from,
@@ -8285,6 +8429,13 @@ def _shelf_share_documents(
             ),
             filename_prefix="shelf-purchases",
             data_rows=purchases,
+            col_weights=(
+                [1.1, 1.0, 1.9, 0.6, 0.8, 0.9, 1.0, 1.5, 1.1]
+                if multi_shop
+                else [1.1, 1.9, 0.6, 0.8, 0.9, 1.0, 1.5, 1.1]
+            ),
+            card_period_label=day_label,
+            url_extra=(("day", share_day.isoformat()),),
         )
     )
     return cards
@@ -8417,6 +8568,17 @@ def _shelf_share_reports(
             "share_index_url": (
                 _shelf_share_url(request.path, report_params=report_params)
                 if active_card
+                else ""
+            ),
+            "share_day_index_url": (
+                _shelf_share_url(
+                    request.path,
+                    report_params=report_params,
+                    share_key="purchases",
+                )
+                if active_card
+                and active_card["key"] == "purchases"
+                and _parse_share_day(request.GET.get("day")) is not None
                 else ""
             ),
             "back_url": (

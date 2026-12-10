@@ -71,6 +71,12 @@
 
       <div class="stock-report-filter-actions">
         <button type="submit" class="stock-report-apply">Apply</button>
+        {% if share_day_index_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_day_index_url }}">
+          <i data-lucide="calendar-days" aria-hidden="true"></i>
+          All days
+        </a>
+        {% endif %}
         {% if share_index_url %}
         <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_index_url }}">
           <i data-lucide="share-2" aria-hidden="true"></i>

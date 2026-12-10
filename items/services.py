@@ -6091,6 +6091,9 @@ def build_stock_report_pdf(
     report_rows: list | None = None,
     report_headers: list | None = None,
     report_numeric_from: int = 2,
+    report_table_title: str = "",
+    report_table_subtitle: str = "",
+    report_col_weights: list | None = None,
     title_override: str = "",
     approval_label: str = "",
 ) -> bytes:
@@ -6404,6 +6407,15 @@ def build_stock_report_pdf(
                 fill=1,
                 stroke=0,
             )
+            # Hairline accent under the brand bar
+            self.rect(
+                left_m - 1.5 * mm,
+                height - header_h - 0.4 * mm,
+                width - left_m - right_m + 3 * mm,
+                0.4 * mm,
+                fill=1,
+                stroke=0,
+            )
 
             text_x = left_m + 1.5 * mm
             if resolved_logo:
@@ -6682,19 +6694,30 @@ def build_stock_report_pdf(
         )
     kpi_w = doc.width / max(len(kpi_cols), 1)
     kpi_table = Table([kpi_cols], colWidths=[kpi_w] * len(kpi_cols))
+    # Modern stat strip: soft tinted band, hairline dividers, accent top rule.
     kpi_cmds = [
-        ("BACKGROUND", (0, 0), (-1, -1), white),
-        ("BOX", (0, 0), (-1, -1), 0.5, line_strong),
-        ("INNERGRID", (0, 0), (-1, -1), 0.35, line),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("BACKGROUND", (0, 0), (-1, -1), surface),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.5, line_strong),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
     ]
     for idx in range(len(kpi_cols)):
-        # Colored top accent per card via LINEABOVE isn't enough; use BACKGROUND strip via nested feel
-        kpi_cmds.append(("LINEABOVE", (idx, 0), (idx, 0), 1.6, accent if idx % 2 == 0 else accent_deep))
+        kpi_cmds.append(
+            (
+                "LINEABOVE",
+                (idx, 0),
+                (idx, 0),
+                1.6,
+                accent if idx % 2 == 0 else accent_deep,
+            )
+        )
+        if idx:
+            kpi_cmds.append(
+                ("LINEBEFORE", (idx, 0), (idx, 0), 0.4, line_strong)
+            )
     kpi_table.setStyle(TableStyle(kpi_cmds))
     story.append(kpi_table)
     story.append(Spacer(1, 2.5 * mm))
@@ -6751,26 +6774,34 @@ def build_stock_report_pdf(
                     cells.append(Paragraph(text, cell))
             body.append(cells)
 
-        grid_color = line_strong if strong_grid else line
-        grid_width = 0.55 if strong_grid else 0.25
-        box_width = 1.1 if strong_grid else 0.6
+        # Modern data-table chrome: regular tables get horizontal rules only
+        # (no outer box, no verticals); the audit fill-in sheet keeps the
+        # full grid so cells can be ticked/annotated on paper.
         cmds = [
             ("BACKGROUND", (0, 0), (-1, 0), head_fill),
             ("TEXTCOLOR", (0, 0), (-1, 0), white),
             ("FONTNAME", (0, 0), (-1, 0), MANROPE_PDF_BOLD),
             ("BACKGROUND", (0, 1), (-1, -1), white),
             ("TEXTCOLOR", (0, 1), (-1, -1), ink),
-            ("LINEBELOW", (0, 0), (-1, 0), 1.8 if strong_grid else 1.4, accent),
-            ("LINEBELOW", (0, 1), (-1, -2), 0.55 if strong_grid else 0.3, grid_color),
-            ("BOX", (0, 0), (-1, -1), box_width, line_strong),
-            ("INNERGRID", (0, 0), (-1, -1), grid_width, grid_color),
+            ("LINEBELOW", (0, 0), (-1, 0), 1.8 if strong_grid else 1.2, accent),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 2.8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 2.8),
-            ("TOPPADDING", (0, 0), (-1, -1), 2.0),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.0),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3.2),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3.2),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.4 if strong_grid else 2.8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2.4 if strong_grid else 2.8),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [white, row_alt]),
         ]
+        if strong_grid:
+            cmds += [
+                ("LINEBELOW", (0, 1), (-1, -2), 0.55, line_strong),
+                ("BOX", (0, 0), (-1, -1), 1.1, line_strong),
+                ("INNERGRID", (0, 0), (-1, -1), 0.55, line_strong),
+            ]
+        else:
+            cmds += [
+                ("LINEBELOW", (0, 1), (-1, -2), 0.4, line),
+                ("LINEBELOW", (0, -1), (-1, -1), 0.8, line_strong),
+            ]
         if col_fills:
             last_data = len(body) - (2 if emphasize_last and len(body) > 1 else 1)
             for col_idx, fill in col_fills.items():
@@ -6791,7 +6822,7 @@ def build_stock_report_pdf(
             last = len(body) - 1
             cmds.append(("BACKGROUND", (0, last), (-1, last), accent_soft))
             cmds.append(("FONTNAME", (0, last), (-1, last), MANROPE_PDF_BOLD))
-            cmds.append(("LINEABOVE", (0, last), (-1, last), 1.4 if strong_grid else 1.1, accent))
+            cmds.append(("LINEABOVE", (0, last), (-1, last), 1.4 if strong_grid else 1.0, accent))
             cmds.append(("TEXTCOLOR", (0, last), (-1, last), accent_deep))
             if strong_grid:
                 cmds.append(("BOX", (0, last), (-1, last), 1.0, accent))
@@ -6970,16 +7001,24 @@ def build_stock_report_pdf(
         story.append(
             _section(
                 "01  OVERVIEW",
-                "Item stock summary",
-                "Opening, movement, and closing positions for the period.",
+                (report_table_title or "").strip() or "Item stock summary",
+                (report_table_subtitle or "").strip()
+                or "Opening, movement, and closing positions for the period.",
             )
         )
         widths = None
         if report_headers:
             n = len(report_headers)
-            item_w = doc.width * 0.22
-            rest = (doc.width - item_w) / max(1, n - 1)
-            widths = [item_w] + [rest] * (n - 1)
+            if report_col_weights and len(report_col_weights) == n:
+                total_w = float(sum(report_col_weights)) or 1.0
+                widths = [
+                    doc.width * float(w) / total_w
+                    for w in report_col_weights
+                ]
+            else:
+                item_w = doc.width * 0.22
+                rest = (doc.width - item_w) / max(1, n - 1)
+                widths = [item_w] + [rest] * (n - 1)
         story.append(
             _styled_table(
                 report_headers or [],

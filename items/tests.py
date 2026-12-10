@@ -4674,8 +4674,12 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertContains(page, "Purchases")
         self.assertContains(page, "data-share-wa")
         self.assertContains(page, req.number)
-        self.assertContains(page, "IT SHELF WIDGET")
         self.assertContains(page, "mode=requisition-doc")
+        # Purchases previews days, not movements — the item shows on the
+        # day's own sheet.
+        self.assertContains(
+            page, f"day={timezone.localdate().isoformat()}"
+        )
 
         cards = {card["key"]: card for card in page.context["share_reports"]}
         self.assertEqual(set(cards), {"requisitions", "purchases"})
@@ -4797,19 +4801,49 @@ class ItSupportItemStockPagesTests(TestCase):
         )
         self.assertEqual(page.context["share_key"], "purchases")
         self.assertEqual(page.context["share_page_title"], "Purchases")
-        card = page.context["share_reports"][0]
-        self.assertEqual(card["count"], 1)
-        rows = card["document"]["report_rows"]
-        self.assertEqual(len(rows), 2)  # one purchase + the Total row
-        self.assertIn("360.00", rows[0])
-        self.assertIn("ACME", rows[0][-2])
 
-        sheet = self.client.get(self.url, {**params, "paper": "80"})
+        # The card opens on the per-day index — one row per day that had
+        # purchases, each linking into that day's purchases sheet.
+        card = page.context["share_reports"][0]
+        self.assertEqual(card["count"], 1)  # one day with purchases
+        rows = card["document"]["report_rows"]
+        self.assertEqual(len(rows), 2)  # one day + the Total row
+        self.assertEqual(rows[0][1], 1)  # one stock-in that day
+        self.assertIn("360.00", rows[0][-1])
+        day_url = card["preview_rows"][0]["cells"][0]["url"]
+        day_iso = timezone.localdate().isoformat()
+        self.assertIn("share=purchases", day_url)
+        self.assertIn(f"day={day_iso}", day_url)
+
+        # Drilling into the day lists its purchases and shares them.
+        day_page = self.client.get(self.url, {**params, "day": day_iso})
+        self.assertEqual(day_page.status_code, 200)
+        day_card = day_page.context["share_reports"][0]
+        self.assertEqual(day_card["count"], 1)
+        day_rows = day_card["document"]["report_rows"]
+        self.assertEqual(len(day_rows), 2)  # one purchase + the Total row
+        self.assertIn("360.00", day_rows[0])
+        self.assertIn("ACME", day_rows[0][-2])
+        self.assertIn("day=", day_card["pdf_url"])
+        self.assertIn("day=", day_card["print_url"])
+        self.assertIn(
+            "share=purchases", day_page.context["share_day_index_url"]
+        )
+        self.assertNotIn(
+            "day=", day_page.context["share_day_index_url"]
+        )
+
+        sheet = self.client.get(
+            self.url, {**params, "day": day_iso, "paper": "80"}
+        )
         self.assertEqual(sheet.status_code, 200)
         self.assertContains(sheet, "Purchases")
         self.assertContains(sheet, "IT SHELF WIDGET")
 
-        pdf = self.client.get(self.url, {**params, "download": "1"})
+        pdf = self.client.get(
+            self.url,
+            {**params, "day": day_iso, "download": "1"},
+        )
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
         self.assertIn("shelf-purchases", pdf["Content-Disposition"])
@@ -4828,7 +4862,10 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertNotIn("Issued requisitions", labels)
         self.assertNotIn("Purchases", labels)
 
-        page = self.client.get(self.url, {"mode": "in", "tab": "shelf"})
+        # The share links live on the shelf report page's sidebar.
+        page = self.client.get(
+            self.url, {"mode": "report", "tab": "shelf"}
+        )
         self.assertEqual(page.status_code, 200)
         hrefs = {
             item["label"]: item.get("href", "")
@@ -4842,6 +4879,15 @@ class ItSupportItemStockPagesTests(TestCase):
             self.assertIn("mode=share", hrefs[label])
             self.assertIn("tab=shelf", hrefs[label])
             self.assertIn(f"share={key}", hrefs[label])
+
+        # The share page itself keeps a focused sidebar without them.
+        page = self.client.get(self.url, {"mode": "share", "tab": "shelf"})
+        self.assertEqual(page.status_code, 200)
+        labels = {
+            item["label"] for item in page.context["page_sidebar"]["primary"]
+        }
+        self.assertNotIn("Issued requisitions", labels)
+        self.assertNotIn("Purchases", labels)
 
     def test_shelf_tab_share_single_report_page(self):
         from shops.services import set_company_pos_setting
@@ -4867,15 +4913,12 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertContains(page, 'name="share" value="requisitions"')
         # The Purchases card is not rendered on the requisitions page.
         self.assertNotContains(page, "Shelf stock in for the period")
-        sidebar = {
-            item["label"]: item
-            for item in page.context["page_sidebar"]["primary"]
+        # Share links live on the shelf report sidebar, not the share page.
+        sidebar_labels = {
+            item["label"] for item in page.context["page_sidebar"]["primary"]
         }
-        self.assertIn("Issued requisitions", sidebar)
-        self.assertIn("Purchases", sidebar)
-        self.assertTrue(sidebar["Issued requisitions"]["active"])
-        self.assertFalse(sidebar["Purchases"]["active"])
-        self.assertIn("share=purchases", sidebar["Purchases"]["href"])
+        self.assertNotIn("Issued requisitions", sidebar_labels)
+        self.assertNotIn("Purchases", sidebar_labels)
 
     def test_settings_sidebar_splits_item_and_shelf_links(self):
         from shops.services import set_company_pos_setting

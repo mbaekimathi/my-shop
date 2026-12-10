@@ -189,7 +189,7 @@ def _with_request_query(url, request, *, drop=()):
 
 
 def _same_origin_previous_path(request):
-    """Previous same-origin page, if it is a different path from the current one."""
+    """Previous same-origin page, if it is a different URL from the current one."""
     from urllib.parse import urlparse
 
     raw = (request.META.get("HTTP_REFERER") or "").strip()
@@ -211,12 +211,15 @@ def _same_origin_previous_path(request):
         for marker in ("/logout", "/login", "/static/", "/sw.js", "/api/")
     ):
         return None
-    current = (request.path or "").rstrip("/") or "/"
-    if (path.rstrip("/") or "/") == current:
+    previous = f"{path}?{parsed.query}" if parsed.query else path
+
+    def _norm(url):
+        url_path, _, query = url.partition("?")
+        return (url_path.rstrip("/") or "/", query)
+
+    if _norm(previous) == _norm(request.get_full_path() or "/"):
         return None
-    if parsed.query:
-        return f"{path}?{parsed.query}"
-    return path
+    return previous
 
 
 def _my_shop_workspace_href(kwargs):
@@ -3868,23 +3871,9 @@ def sidebar_for_stock_management(
                         )
                     )
         elif shelf_tab and active_mode == "share":
-            # Share reports is a family of pages — one link per report.
-            primary.extend(
-                [
-                    _link(
-                        "Issued requisitions",
-                        "files",
-                        href=f"{_tabbed(share_href)}&share=requisitions",
-                        active=share_key == "requisitions",
-                    ),
-                    _link(
-                        "Purchases",
-                        "package-plus",
-                        href=f"{_tabbed(share_href)}&share=purchases",
-                        active=share_key == "purchases",
-                    ),
-                ]
-            )
+            # The share links live on the shelf report page's sidebar —
+            # share pages keep a focused sidebar (Dashboard only).
+            pass
         elif shelf_tab and active_mode in (
             "manual-report",
             "manual-report-saved",
@@ -4080,52 +4069,6 @@ def sidebar_for_stock_management(
                         active=active_mode == "report",
                     ),
                 ),
-                *(
-                    [
-                        (
-                            "share",
-                            _link(
-                                "Issued requisitions",
-                                "files",
-                                href=f"{_tabbed(share_href)}&share=requisitions",
-                                active=active_mode == "share"
-                                and share_key == "requisitions",
-                            ),
-                        ),
-                        (
-                            "share",
-                            _link(
-                                "Purchases",
-                                "package-plus",
-                                href=f"{_tabbed(share_href)}&share=purchases",
-                                active=active_mode == "share"
-                                and share_key == "purchases",
-                            ),
-                        ),
-                    ]
-                    if shelf_tab and active_mode != "view"
-                    else []
-                ),
-                *(
-                    [
-                        (
-                            "view",
-                            _link(
-                                "Manual reports",
-                                "notebook-pen",
-                                href=stock_management_url(
-                                    role,
-                                    "manual-report",
-                                    shop_id=view_shop_id,
-                                )
-                                + "&tab=shelf",
-                                active=active_mode == "manual-report",
-                            ),
-                        ),
-                    ]
-                    if shelf_scope
-                    else []
-                ),
                 (
                     "settings",
                     _link(
@@ -4312,6 +4255,49 @@ def sidebar_for_stock_management(
 
     if minimal:
         primary = []
+        # The shelf report page keeps the share + manual report links in
+        # its focused (minimal) sidebar.
+        if (
+            role in full_workflow_roles
+            and active_mode == "report"
+            and (
+                shelf_tab
+                or _sidebar_shelf_scope(resolved_shop_ids, profile)
+            )
+        ):
+            if _allowed("share"):
+                primary.extend(
+                    [
+                        _link(
+                            "Issued requisitions",
+                            "files",
+                            href=f"{share_href}&tab=shelf&share=requisitions",
+                            active=share_key == "requisitions",
+                        ),
+                        _link(
+                            "Purchases",
+                            "package-plus",
+                            href=f"{share_href}&tab=shelf&share=purchases",
+                            active=share_key == "purchases",
+                        ),
+                    ]
+                )
+            if _allowed("view"):
+                manual_shop_id = (
+                    resolved_shop_ids[0]
+                    if len(resolved_shop_ids) == 1
+                    else ""
+                )
+                primary.append(
+                    _link(
+                        "Manual reports",
+                        "notebook-pen",
+                        href=stock_management_url(
+                            role, "manual-report", shop_id=manual_shop_id
+                        )
+                        + "&tab=shelf",
+                    )
+                )
 
     return resolve_sidebar_hrefs(
         {
