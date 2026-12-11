@@ -39,6 +39,7 @@
               {% if entry.editing %}<em class="ax-session-editing">Open for editing</em>{% endif %}
             </span>
             <span class="ax-session-shop">{{ entry.shop }}</span>
+            <span class="ax-session-sales" title="Total sales — confirmed + pending + credit + gift receipts">{{ entry.sales }}</span>
             <span class="ax-status is-{{ entry.status_tone }}">{{ entry.status }}</span>
             <span class="ax-session-go">Open <i data-lucide="arrow-right" aria-hidden="true"></i></span>
           </a>

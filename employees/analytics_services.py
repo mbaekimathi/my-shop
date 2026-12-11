@@ -157,7 +157,10 @@ ANALYTICS_SECTIONS = (
         "slug": "employees",
         "label": "Employees",
         "icon": "users",
-        "summary": "Cashier sales by shop — receipts and value, plus totals.",
+        "summary": (
+            "Cashier total sales by shop — confirmed, pending, credit and "
+            "gift receipts, plus totals."
+        ),
     },
     {
         "slug": "suppliers",
@@ -9874,6 +9877,7 @@ def _day_balance_data(filters) -> dict:
 
     activity_sessions = list(closed_sessions) + list(open_now_sessions)
     sales_by_shop: dict[int, list] = defaultdict(list)
+    sale_value_by_shop: dict[int, list] = defaultdict(list)
     refunds_by_shop: dict[int, list] = defaultdict(list)
     expenses_by_shop: dict[int, list] = defaultdict(list)
     suppliers_by_shop: dict[int, list] = defaultdict(list)
@@ -9964,6 +9968,24 @@ def _day_balance_data(filters) -> dict:
             "return_payment_events",
         ):
             cleared_by_shop[row["shop_id"]].append(row)
+        # Total sales per session — every non-cancelled sale, credit and
+        # gift receipt stamped inside the window (confirmed + pending +
+        # credit + gift), unscoped by the receipt-status pick.
+        for row in (
+            ShopReceipt.objects.filter(
+                shop_id__in=shop_ids,
+                kind__in=(
+                    ShopReceiptKind.SALE,
+                    ShopReceiptKind.CREDIT,
+                    ShopReceiptKind.GIFT,
+                ),
+                created_at__gte=min_opened,
+                created_at__lt=max_closed,
+            )
+            .exclude(status=ShopReceiptStatus.CANCELLED)
+            .values("shop_id", "created_at", "total")
+        ):
+            sale_value_by_shop[row["shop_id"]].append(row)
         refunds_by_shop.update(
             _collect_return_payment_events_for_shops(
                 shop_ids=shop_ids, start=min_opened, end=max_closed
@@ -10195,6 +10217,20 @@ def _day_balance_data(filters) -> dict:
             "expected_card": expected_card,
         }
 
+    def _total_sales_for(session, *, window_end):
+        """Session's total sales — confirmed + pending + credit + gift."""
+        from shops.services import session_activity_start
+
+        window_start = session_activity_start(session)
+        return sum(
+            (
+                Decimal(row["total"] or 0)
+                for row in sale_value_by_shop.get(session.shop_id, [])
+                if window_start <= row["created_at"] < window_end
+            ),
+            _zero(),
+        )
+
     session_rows = []
     for session in closed_sessions:
         entry = by_shop[session.shop_id]
@@ -10303,6 +10339,9 @@ def _day_balance_data(filters) -> dict:
                 "cash_variance": cash_variance,
                 "mpesa_variance": mpesa_variance,
                 "card_variance": card_variance,
+                "total_sales": _total_sales_for(
+                    session, window_end=session.closed_at
+                ),
             }
         )
 
@@ -10416,6 +10455,7 @@ def _day_balance_data(filters) -> dict:
                 "cash_variance": _zero(),
                 "mpesa_variance": _zero(),
                 "card_variance": _zero(),
+                "total_sales": _total_sales_for(session, window_end=now),
             }
         )
 
@@ -12127,12 +12167,15 @@ def _build_balances(filters):
                 "tag": day_tag,
                 "sessions": 0,
                 "flags": 0,
+                "sales": _zero(),
                 "entries": [],
             }
         profile = profiles.get(row.get("opened_by_id"))
         cashier_name = _cashier_name(row.get("opened_by_id"))
         cashier_code = getattr(profile, "employee_id", "") or ""
+        total_sales = Decimal(row.get("total_sales") or 0)
         group["sessions"] += 1
+        group["sales"] += total_sales
         group["entries"].append(
             {
                 "type": "session",
@@ -12142,6 +12185,7 @@ def _build_balances(filters):
                 "cashier": cashier_name,
                 "cashier_sub": f"ID {cashier_code}" if cashier_code else "",
                 "shop": shop_name,
+                "sales": _money_ksh(total_sales),
                 "status": status_label,
                 "status_tone": status_tone,
                 "is_open": is_open_row,
@@ -12183,7 +12227,10 @@ def _build_balances(filters):
         for key in sorted(session_days, reverse=True)
     ]
     for group in session_days:
-        parts = [f"{group['sessions']} session{'s' if group['sessions'] != 1 else ''}"]
+        parts = [
+            f"{group['sessions']} session{'s' if group['sessions'] != 1 else ''}",
+            f"{_money_ksh(group['sales'])} total sales",
+        ]
         if group["flags"]:
             parts.append(
                 f"{group['flags']} mismatch{'es' if group['flags'] != 1 else ''}"
@@ -12229,8 +12276,8 @@ def _build_balances_report(filters):
     the picked window lands in ``filters["start"]``/``filters["end"]`` and
     Sessions are the same set the feed lists — closed inside the window
     or still open now. The sales columns mirror each session's day report:
-    Expected = till sales plus still-pending, credit and gift slips (the
-    ``day_session_sales_profit`` expected-sales math), Actual =
+    Total sales = till sales plus still-pending, credit and gift slips
+    (the ``day_session_sales_profit`` expected-sales math), Actual =
     ``summary["sales_total"]``, and Variance is the money-flow till
     variance from ``day_session_balance_summary`` (counted − expected
     till). Print and PDF paths flatten ``page["tables"]`` via
@@ -12529,7 +12576,10 @@ def _build_balances_report(filters):
                     {
                         "kind": "money",
                         "label": _money_ksh(expected_sales),
-                        "title": _money_ksh(expected_sales),
+                        "title": (
+                            f"{_money_ksh(expected_sales)} — confirmed, "
+                            "pending, credit and gift sales"
+                        ),
                     },
                     {
                         "kind": "money",
@@ -12688,7 +12738,7 @@ def _build_balances_report(filters):
                 "Cashier",
                 "Shop",
                 "Hours",
-                {"label": "Expected", "money": True},
+                {"label": "Total sales", "money": True},
                 {"label": "Actual", "money": True},
                 {"label": "Variance", "money": True},
                 {"label": "Target %", "money": True},
@@ -12700,9 +12750,9 @@ def _build_balances_report(filters):
             "table_class": "ax-table--fill ax-table--metrics",
             "scroll_hint": True,
             "footnote": (
-                "Expected / Actual are each session's day-report sales — "
-                "expected counts till sales plus still-pending, credit and "
-                "gift slips; actual is the money that reached the till. "
+                "Total sales / Actual are each session's day-report sales — "
+                "total sales counts till sales plus still-pending, credit "
+                "and gift slips; actual is the money that reached the till. "
                 "Variance is the money that actually varied in the day's "
                 "money flow — counted − expected till (M-Pesa Till "
                 "included when in use). Target % is the session's actual "
@@ -12751,9 +12801,9 @@ def _build_balances_report(filters):
             "hint": f"{open_count} still open" if open_count else "All closed",
         },
         {
-            "label": "Expected sales",
+            "label": "Total sales",
             "value": _money_ksh(totals["expected_sales"]),
-            "hint": "Till sales + pending + credit + gifts",
+            "hint": "Confirmed + pending + credit + gift receipts",
         },
         {
             "label": "Actual sales",
@@ -20101,12 +20151,18 @@ def _build_clients(filters):
 def _build_employees(filters):
     shop_ids = filters["active_shop_ids"]
     shops = [shop for shop in filters["filter_shops"] if shop.pk in set(shop_ids)]
+    # Total sales per employee — every non-cancelled sale, credit and gift
+    # receipt they issued (pending + confirmed), unscoped by the
+    # receipt-status pick so the column is the full figure.
     sales = _receipts_qs(
         shop_ids=shop_ids,
         start=filters["start"],
         end=filters["end"],
-        kinds=[ShopReceiptKind.SALE],
-        receipt_status=filters.get("receipt_status"),
+        kinds=[
+            ShopReceiptKind.SALE,
+            ShopReceiptKind.CREDIT,
+            ShopReceiptKind.GIFT,
+        ],
     )
 
     # staff_key -> {label, by_shop: {shop_id: (count, total)}, totals}
@@ -20203,10 +20259,15 @@ def _build_employees(filters):
         "insights": [],
         "tables": [
             _table(
-                "Cashier sales by shop",
+                "Cashier total sales by shop",
                 columns,
                 table_rows,
                 empty="No cashier sales for selected shops and period.",
+                footnote=(
+                    "Docs and amounts count every non-cancelled sale, "
+                    "credit and gift receipt the employee issued — "
+                    "confirmed, pending, credit and gift sales together."
+                ),
             )
         ],
     }

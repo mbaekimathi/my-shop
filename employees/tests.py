@@ -1896,6 +1896,44 @@ class AnalyticsDaySessionReportTests(TestCase):
         self.assertIn("back=", entry["href"])
         self.assertIn("session", page["sessions_hint"])
 
+    def test_session_rows_show_total_sales(self):
+        """Feed cards show confirmed + pending + credit + gift sales."""
+        self._session()
+        self._sale(number="SL-T1", total=250)
+        self._sale(
+            number="SL-T2",
+            total=100,
+            status=ShopReceiptStatus.CONFIRMED,
+        )
+        for number, kind, total in (
+            ("CR-T1", ShopReceiptKind.CREDIT, 400),
+            ("GF-T1", ShopReceiptKind.GIFT, 60),
+        ):
+            ShopReceipt.objects.create(
+                shop=self.shop,
+                kind=kind,
+                status=ShopReceiptStatus.ACTIVE,
+                receipt_number=number,
+                client_name="Walk-in",
+                subtotal=total,
+                tax_percent=0,
+                tax_amount=0,
+                total=total,
+                payment_method="cash",
+                created_by=self.staff,
+            )
+        self._sale(
+            number="SL-TX",
+            total=999,
+            status=ShopReceiptStatus.CANCELLED,
+        )
+        page = self._balances_page()
+        entry = next(
+            row for row in self._entries(page) if row["type"] == "session"
+        )
+        self.assertEqual(entry["sales"], "KSh 810.00")
+        self.assertIn("KSh 810.00 total sales", page["session_days"][0]["meta"])
+
     def test_day_session_page_lists_all_reports(self):
         from django.test import RequestFactory
         from django.utils import timezone
@@ -6542,7 +6580,9 @@ class AnalyticsEmployeePageTests(TestCase):
         self._sale(shop=self.shop_a, number="SL-EMP1", item_name="Charger")
         page = self._employees_page()
         table = next(
-            t for t in page["tables"] if t["title"] == "Cashier sales by shop"
+            t
+            for t in page["tables"]
+            if t["title"] == "Cashier total sales by shop"
         )
         row = table["rows"][0]
         cells = row["cells"] if isinstance(row, dict) else row
@@ -6552,6 +6592,65 @@ class AnalyticsEmployeePageTests(TestCase):
             f"/it-support/analytics/employees/{self.cashier.pk}/",
             staff_cell["href"],
         )
+
+    def test_employees_table_counts_total_sales(self):
+        """Rows count pending + confirmed + credit + gift receipts."""
+        self._sale(
+            shop=self.shop_a, number="SL-EMP5", item_name="Charger", total=250
+        )
+        self._sale(
+            shop=self.shop_a,
+            number="SL-EMP6",
+            item_name="Cable",
+            total=100,
+        )
+        ShopReceipt.objects.filter(receipt_number="SL-EMP6").update(
+            status=ShopReceiptStatus.CONFIRMED
+        )
+        for number, kind, total in (
+            ("CR-EMP1", ShopReceiptKind.CREDIT, 400),
+            ("GF-EMP1", ShopReceiptKind.GIFT, 60),
+        ):
+            ShopReceipt.objects.create(
+                shop=self.shop_a,
+                kind=kind,
+                status=ShopReceiptStatus.ACTIVE,
+                receipt_number=number,
+                client_name="Walk-in",
+                subtotal=total,
+                tax_percent=0,
+                tax_amount=0,
+                total=total,
+                payment_method="cash",
+                created_by=self.cashier,
+            )
+        # Cancelled receipts never count.
+        ShopReceipt.objects.create(
+            shop=self.shop_a,
+            kind=ShopReceiptKind.SALE,
+            status=ShopReceiptStatus.CANCELLED,
+            receipt_number="SL-EMPX",
+            client_name="Walk-in",
+            subtotal=999,
+            tax_percent=0,
+            tax_amount=0,
+            total=999,
+            payment_method="cash",
+            created_by=self.cashier,
+        )
+        page = self._employees_page()
+        table = next(
+            t
+            for t in page["tables"]
+            if t["title"] == "Cashier total sales by shop"
+        )
+        row = table["rows"][0]
+        cells = row["cells"] if isinstance(row, dict) else row
+        # 4 docs · KSh 810 across shop A (pending 250 + confirmed 100 +
+        # credit 400 + gift 60).
+        total_cell = cells[-1]
+        self.assertEqual(total_cell["qty"], "4")
+        self.assertIn("KSh 810.00", total_cell["title"])
 
     def test_employee_page_lists_items_sold(self):
         from django.utils import timezone

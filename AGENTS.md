@@ -862,10 +862,11 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `date_from`/`date_to` (+ shop/cashier filters), so the window lands in
   `filters["start"]/["end"]` — the session set matches the feed (closed
   inside the window or still open now). The Sessions table mirrors each
-  session's day report: **Expected** / **Actual** are the sales columns
-  (expected = till sales + still-pending + credit + gift slips — the
-  `day_session_sales_profit` math, collected in one batched pass over the
-  sessions' activity windows since `day_session_report_details` is
+  session's day report: **Total sales** / **Actual** are the sales columns
+  (total sales = till sales + still-pending + credit + gift slips — the
+  `day_session_sales_profit` expected-sales math, collected in one batched
+  pass over the sessions' activity windows since
+  `day_session_report_details` is
   per-session heavy; actual = `summary["sales_total"]`), **Variance** is
   the money-flow till variance from `day_session_balance_summary`
   (counted − expected till, honouring the viewer's item/shelf
@@ -892,8 +893,10 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   analytics_sessions_list.html`, included for `sessions_layout` instead
   of the generic `_table` loop — `page["tables"]` stays empty). Each day
   group has a band header (weekday date + "Today"/"Yesterday" tag +
-  "N sessions · N mismatches" meta) and session rows are a five-part
-  grid — time (dot + hours), cashier + ID, shop, status pill, "Open →"
+  "N sessions · Ksh X total sales · N mismatches" meta) and session rows
+  are a six-part
+  grid — time (dot + hours), cashier + ID, shop, total sales, status
+  pill, "Open →"
   — linking to `<role>/analytics/balances/<session_id>/`
   (`analytics_day_session`, gated by `analytics/balances` + shop
   allocation). The card head shows `sessions_hint`/`sessions_hint_tone`
@@ -904,7 +907,9 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   to whoever opened it) — parsed in `build_analytics_page`
   (`filters["selected_employee_id"]`), the dropdown renders only for
   `section_slug == "balances"`. `_day_balance_data` carries
-  `id`/`opened_by_id`/`closed_by_id` on every `session_rows` entry.
+  `id`/`opened_by_id`/`closed_by_id`/`total_sales` (confirmed + pending +
+  credit + gift receipt value in the session window) on every
+  `session_rows` entry.
 - **Close↔open hand-over flags**: `_day_balance_data` computes each
   session's `expected_opening_*` (the previous closed session's recorded
   `closing_*` at that shop) and `opening_*_variance` (actual − expected)
@@ -1203,7 +1208,10 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `test_close_till_edit_*`, `test_till_edit_*`.
 
 ## Employees report (Analytics → Employees, slug `employees`)
-- `_build_employees` lists cashier sales by shop; each Staff cell links to
+- `_build_employees` lists cashier total sales by shop — each staff row's
+  Docs/Amt cells count every non-cancelled sale + credit + gift receipt
+  they issued (confirmed + pending; the `receipt_status` scope pick does
+  not narrow this table). Each Staff cell links to
   `<role>/analytics/employees/<profile_pk>/` (`analytics_employee`,
   `analytics_employee_url` in `employees/analytics_services.py`) carrying the
   current query string so the drill-down keeps the picked period + shops.

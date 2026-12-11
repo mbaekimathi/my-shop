@@ -10117,8 +10117,8 @@ body.ax-credit-due-open {
 
 .ax.ax--sessions .ax-session-link {
   display: grid;
-  grid-template-columns: 8.5rem minmax(9rem, 1fr) minmax(7rem, auto) auto auto;
-  grid-template-areas: "time who shop status go";
+  grid-template-columns: 8.5rem minmax(9rem, 1fr) minmax(7rem, auto) auto auto auto;
+  grid-template-areas: "time who shop sales status go";
   align-items: center;
   gap: 0.4rem 1rem;
   padding: 0.6rem 1.1rem;
@@ -10218,6 +10218,16 @@ body.ax-credit-due-open {
   color: var(--mist);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ax.ax--sessions .ax-session-sales {
+  grid-area: sales;
+  justify-self: end;
+  font-size: 0.78rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
   white-space: nowrap;
 }
 
@@ -10467,9 +10477,13 @@ body.ax-credit-due-open {
     grid-template-areas:
       "time status"
       "who shop"
-      "go go";
+      "sales go";
     gap: 0.45rem 0.8rem;
     padding: 0.65rem 1rem;
+  }
+
+  .ax.ax--sessions .ax-session-sales {
+    justify-self: start;
   }
 
   .ax.ax--sessions .ax-session-shop {
