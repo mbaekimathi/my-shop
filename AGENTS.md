@@ -1396,13 +1396,12 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   the dashboard Sell modal's document types, payment channels, and price
   editing in place of the company/shop POS toggles (see "Sell" action below).
 - The "Day report" group is a **per-employee** one-of pick of which receipt
-  statuses count as sales in the day accounting report — `confirmed`
-  (confirmed + partially returned, the default), `pending`, or `all`
-  (pending + confirmed + partially returned). A pending receipt is an
-  expected sale, never a counted sale — `confirmed` is the built-in default
-  (`cashier_default_day_report_status` falls back to it when no company
-  default/employee pick is stored); `all`/`pending` stay opt-in for
-  reviewing what's still owed. Stored as `sidebar_prefs
+  statuses count as sales in the day accounting report — `all`
+  (pending + confirmed + partially returned, the default), `confirmed`
+  (confirmed + partially returned), or `pending`. `all` is the built-in
+  default (`cashier_default_day_report_status` falls back to it when no
+  company default/employee pick is stored); `confirmed`/`pending` stay
+  opt-in for reviewing only what's collected or still owed. Stored as `sidebar_prefs
   ["day_report_status"]` — `day_report_status_mode` /
   `day_report_counted_statuses` / `set_day_report_status_pref` in
   employees/workspace.py reuse the `CASHIER_SALES_STATUSES` buckets; the
