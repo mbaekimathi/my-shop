@@ -1,0 +1,453 @@
+{% extends "employees/workspace_base.html" %}
+{% load static %}
+
+{% block title %}Shelf Usage Report — {{ company_name|default:"MY-SHOP" }}{% endblock %}
+
+{% block workspace_content %}
+<section class="stock-panel stock-panel--report stock-panel--shelf-report" data-animate="rise" data-stock-mode="usage-report">
+  <header class="stock-panel-head">
+    <div class="stock-panel-head-top">
+      <div>
+        <p class="stock-kicker">Shelf stock · Stock management</p>
+        <h2>Usage report</h2>
+        <p>
+          {{ usage_shop.name|default:"All shops" }} · {{ report_range_label }} · {{ report_period_label }}
+          — expected usage = linked sales ÷ portions per unit.
+        </p>
+      </div>
+    </div>
+
+    <form class="stock-report-filters" method="get" data-stock-report-filters>
+      <input type="hidden" name="mode" value="usage-report">
+      <input type="hidden" name="tab" value="shelf">
+      <label class="stock-report-field">
+        <span>Shop</span>
+        <select name="shop_id" aria-label="Shop">
+          <option value="">All shops</option>
+          {% for shop in filter_shops %}
+          <option value="{{ shop.pk }}"{% if shop.pk in selected_shop_ids %} selected{% endif %}>{{ shop.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label class="stock-report-field">
+        <span>Time</span>
+        <select name="range" data-stock-report-range aria-label="Time range">
+          <option value="day"{% if report_range == 'day' %} selected{% endif %}>Day</option>
+          <option value="period"{% if report_range == 'period' %} selected{% endif %}>Period</option>
+          <option value="month"{% if report_range == 'month' %} selected{% endif %}>Month</option>
+          <option value="year"{% if report_range == 'year' %} selected{% endif %}>Year</option>
+        </select>
+      </label>
+
+      <label class="stock-report-field" data-range-field="day"{% if report_range != 'day' %} hidden{% endif %}>
+        <span>Date</span>
+        <input type="date" name="date" value="{{ report_date_value }}" data-stock-report-calendar required aria-label="Select day">
+      </label>
+      <label class="stock-report-field" data-range-field="period"{% if report_range != 'period' %} hidden{% endif %}>
+        <span>From</span>
+        <input type="date" name="date_from" value="{{ report_date_from }}" data-stock-report-calendar required aria-label="Period start">
+      </label>
+      <label class="stock-report-field" data-range-field="period"{% if report_range != 'period' %} hidden{% endif %}>
+        <span>To</span>
+        <input type="date" name="date_to" value="{{ report_date_to }}" data-stock-report-calendar required aria-label="Period end">
+      </label>
+      <label class="stock-report-field" data-range-field="month"{% if report_range != 'month' %} hidden{% endif %}>
+        <span>Month</span>
+        <input type="month" name="month" value="{{ report_month_value }}" data-stock-report-calendar required aria-label="Select month">
+      </label>
+      <label class="stock-report-field" data-range-field="year"{% if report_range != 'year' %} hidden{% endif %}>
+        <span>Year</span>
+        <input
+          type="number"
+          name="year"
+          min="2000"
+          max="2100"
+          step="1"
+          value="{{ report_year_value|slice:':4' }}"
+          data-stock-report-calendar
+          required
+          aria-label="Select year"
+        >
+      </label>
+
+      <div class="stock-report-filter-actions">
+        <button type="submit" class="stock-report-apply">Apply</button>
+      </div>
+    </form>
+  </header>
+
+  {% if usage_report.rows %}
+  <section class="store-stock-panel store-stock-panel--list stock-shelf-report" aria-labelledby="usage-report-title" data-usage-report>
+    <div class="shelf-report-head">
+      <div class="shelf-report-head-copy">
+        <h3 id="usage-report-title">
+          Shelf items{% if usage_shop %} — {{ usage_shop.name }}{% endif %}
+        </h3>
+        <p>
+          Everything is read from records — no typed figures.
+          Difference = (stocked out + traded out) − expected usage.
+        </p>
+      </div>
+      <div class="shelf-report-side">
+        <ul class="shelf-report-metrics">
+          <li><span>Items</span><strong data-usage-report-count>{{ usage_report.row_count }}</strong></li>
+          <li><span>Stocked out</span><strong>{{ usage_report.totals.out_display }}</strong></li>
+          <li><span>Traded out</span><strong>{{ usage_report.totals.trade_out_display }}</strong></li>
+          <li class="is-out"><span>Expected usage</span><strong>{{ usage_report.totals.usage_display }}</strong></li>
+          <li><span>Difference</span><strong>{{ usage_report.totals.difference_display }}</strong></li>
+        </ul>
+        <label class="store-stock-filter shelf-report-filter">
+          <i data-lucide="search" aria-hidden="true"></i>
+          <input
+            type="search"
+            placeholder="Filter items…"
+            autocomplete="off"
+            data-usage-report-filter
+            aria-label="Filter shelf items"
+          >
+        </label>
+      </div>
+    </div>
+
+    <div class="staff-table-wrap stock-report-table-wrap stock-report-table-wrap--items">
+      <table class="staff-table stock-report-table stock-report-table--items stock-report-table--shelf">
+        <thead>
+          <tr>
+            <th scope="col" data-col="item">Shelf item</th>
+            {% if usage_report.multi_shop %}<th scope="col" data-col="shop">Shop</th>{% endif %}
+            <th scope="col" data-col="num" class="is-center" title="On the shelf at the period start">Opening</th>
+            <th scope="col" data-col="num" class="is-center" title="Recorded stock in — registrations count as in">In</th>
+            <th scope="col" data-col="num" class="is-center" title="Recorded stock out — waste, display, supplier return, gift or custom">Out</th>
+            <th scope="col" data-col="num" class="is-center" title="Recorded trade out — shelf stock given out to stock items in the store">Trade out</th>
+            <th scope="col" data-col="num" class="is-center" title="Linked-item sales ÷ portions per unit">Usage</th>
+            <th scope="col" data-col="num" class="is-center" title="(Stocked out + traded out) − expected usage — positive means more left the shelf than sales explain">Diff</th>
+            <th scope="col" data-col="num" class="is-center" title="On the shelf at the period end">Close</th>
+            <th scope="col" data-col="sold" class="is-center" title="Sales of items linked to this shelf item">Sales</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in usage_report.rows %}
+          <tr
+            class="{% if row.is_suspended %}is-suspended{% endif %}"
+            data-usage-report-row
+            data-search="{{ row.name|lower }} {{ row.unit|lower }}{% if usage_report.multi_shop %} {{ row.shop_name|lower }}{% endif %}"
+          >
+            <td data-label="Item">
+              <strong>{{ row.name }}</strong>
+              {% if row.is_suspended %}<span class="stock-item-badge">Suspended</span>{% endif %}
+              {% if row.unit %}<span class="stock-report-from">{{ row.unit }}</span>{% endif %}
+            </td>
+            {% if usage_report.multi_shop %}<td data-label="Shop">{{ row.shop_name }}</td>{% endif %}
+            <td data-label="Opening">
+              <span class="stock-matrix-qty{% if row.opening == 0 %} is-empty{% endif %}">{{ row.opening_display }}</span>
+            </td>
+            <td data-label="In">
+              <span class="stock-matrix-qty stock-report-qty--in{% if row.in_qty == 0 %} is-empty{% endif %}">{{ row.in_display }}</span>
+            </td>
+            <td data-label="Out">
+              <span class="stock-matrix-qty{% if row.out_qty == 0 %} is-empty{% endif %}">{{ row.out_display }}</span>
+            </td>
+            <td data-label="Trade out">
+              <span class="stock-matrix-qty{% if row.trade_qty == 0 %} is-empty{% endif %}">{{ row.trade_out_display }}</span>
+            </td>
+            <td data-label="Usage">
+              <span class="stock-matrix-qty stock-report-qty--out{% if row.usage == 0 %} is-empty{% endif %}">{{ row.usage_display }}</span>
+            </td>
+            <td data-label="Difference">
+              <span class="stock-count-variance{% if row.difference > 0 %} is-short{% elif row.difference < 0 %} is-excess{% else %} is-match{% endif %}">{{ row.difference_display }}</span>
+            </td>
+            <td data-label="Close">
+              <span class="stock-matrix-qty stock-matrix-qty--total{% if row.closing == 0 %} is-empty{% endif %}">{{ row.closing_display }}</span>
+            </td>
+            <td data-label="Sales" class="is-center">
+              {% if row.linked %}
+                <button
+                  type="button"
+                  class="store-stock-btn store-stock-btn--ghost usage-eye-btn"
+                  data-usage-detail-open
+                  data-usage-detail="{{ row.detail_json }}"
+                  title="View the sales linked to {{ row.name }}"
+                  aria-label="View the sales linked to {{ row.name }}"
+                >
+                  <i data-lucide="eye" aria-hidden="true"></i>
+                </button>
+              {% else %}
+                <span class="stock-report-from">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          <tr class="shelf-report-noresults" data-usage-report-no-results hidden>
+            <td colspan="10">No shelf items match this filter.</td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td data-label="Item"><strong>Total</strong></td>
+            {% if usage_report.multi_shop %}<td data-label="Shop"></td>{% endif %}
+            <td data-label="Opening">
+              <span class="stock-matrix-qty">{{ usage_report.totals.opening_display }}</span>
+            </td>
+            <td data-label="In">
+              <span class="stock-matrix-qty stock-report-qty--in">{{ usage_report.totals.in_display }}</span>
+            </td>
+            <td data-label="Out">
+              <span class="stock-matrix-qty">{{ usage_report.totals.out_display }}</span>
+            </td>
+            <td data-label="Trade out">
+              <span class="stock-matrix-qty">{{ usage_report.totals.trade_out_display }}</span>
+            </td>
+            <td data-label="Usage">
+              <span class="stock-matrix-qty stock-report-qty--out">{{ usage_report.totals.usage_display }}</span>
+            </td>
+            <td data-label="Difference">
+              <span class="stock-count-variance{% if usage_report.totals.difference > 0 %} is-short{% elif usage_report.totals.difference < 0 %} is-excess{% else %} is-match{% endif %}">{{ usage_report.totals.difference_display }}</span>
+            </td>
+            <td data-label="Close">
+              <span class="stock-matrix-qty stock-matrix-qty--total">{{ usage_report.totals.closing_display }}</span>
+            </td>
+            <td data-label="From sales"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </section>
+  {% else %}
+  <div class="dashboard-placeholder">
+    <i data-lucide="archive" aria-hidden="true"></i>
+    <p>No shelf items registered{% if usage_shop %} for {{ usage_shop.name }}{% endif %}.</p>
+  </div>
+  {% endif %}
+
+  <div
+    class="workspace-modal usage-detail-modal"
+    data-modal="usage-detail"
+    hidden
+    aria-hidden="true"
+  >
+    <div class="workspace-modal-backdrop" data-modal-close></div>
+    <div
+      class="workspace-modal-dialog usage-detail-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="usage-detail-title"
+    >
+      <div class="workspace-modal-head">
+        <div>
+          <h2 id="usage-detail-title" data-usage-detail-title>Linked sales</h2>
+          <p class="usage-detail-lead" data-usage-detail-meta></p>
+        </div>
+        <button
+          type="button"
+          class="workspace-icon-btn"
+          data-modal-close
+          aria-label="Close"
+        >
+          <i data-lucide="x" aria-hidden="true"></i>
+        </button>
+      </div>
+
+      <div class="usage-detail-body">
+        <section class="usage-detail-section">
+          <h3 class="usage-detail-heading">
+            <i data-lucide="link" aria-hidden="true"></i>
+            Expected usage
+          </h3>
+          <div class="usage-detail-table-wrap">
+            <table class="staff-table usage-detail-table">
+              <thead>
+                <tr>
+                  <th scope="col">Sold item</th>
+                  <th scope="col" class="is-center">Qty sold</th>
+                  <th scope="col" class="is-center">Portions / unit</th>
+                  <th scope="col" class="is-center">Units used</th>
+                </tr>
+              </thead>
+              <tbody data-usage-detail-legs></tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="3"><strong>Total expected usage</strong></td>
+                  <td class="is-center">
+                    <strong data-usage-detail-total></strong>
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+
+        <section class="usage-detail-section">
+          <h3 class="usage-detail-heading">
+            <i data-lucide="receipt" aria-hidden="true"></i>
+            Sales
+          </h3>
+          <div class="usage-detail-table-wrap" data-usage-detail-sales-wrap>
+            <table class="staff-table usage-detail-table">
+              <thead>
+                <tr>
+                  <th scope="col">When</th>
+                  <th scope="col">Receipt</th>
+                  <th scope="col">Item</th>
+                  <th scope="col" class="is-center">Qty</th>
+                  <th scope="col" class="is-center">Amount</th>
+                </tr>
+              </thead>
+              <tbody data-usage-detail-sales></tbody>
+            </table>
+          </div>
+          <p class="usage-detail-empty" data-usage-detail-sales-empty hidden>
+            No sales of the linked items in this period.
+          </p>
+        </section>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+{{ block.super }}
+<script>
+  (() => {
+    const form = document.querySelector("[data-stock-report-filters]");
+    if (!form) return;
+    const rangeSelect = form.querySelector("[data-stock-report-range]");
+    const rangeFields = [...form.querySelectorAll("[data-range-field]")];
+    const syncRangeFields = (range) => {
+      rangeFields.forEach((field) => {
+        const match = (field.getAttribute("data-range-field") || "").split(" ").includes(range);
+        field.hidden = !match;
+        field.classList.toggle("is-hidden", !match);
+        field.querySelectorAll("input").forEach((input) => {
+          input.disabled = !match;
+          if (match) input.setAttribute("required", "required");
+          else input.removeAttribute("required");
+        });
+      });
+    };
+    if (rangeSelect) {
+      rangeSelect.addEventListener("change", () => syncRangeFields(rangeSelect.value));
+      syncRangeFields(rangeSelect.value);
+    }
+  })();
+
+  (() => {
+    document.querySelectorAll("[data-usage-report]").forEach((root) => {
+      if (root.dataset.usageReportBound === "1") return;
+      root.dataset.usageReportBound = "1";
+      const input = root.querySelector("[data-usage-report-filter]");
+      if (!input) return;
+      const rows = [...root.querySelectorAll("[data-usage-report-row]")];
+      const empty = root.querySelector("[data-usage-report-no-results]");
+      const count = root.querySelector("[data-usage-report-count]");
+      input.addEventListener("input", () => {
+        const q = input.value.trim().toLowerCase();
+        let shown = 0;
+        rows.forEach((row) => {
+          const show = !q || (row.getAttribute("data-search") || "").includes(q);
+          row.hidden = !show;
+          if (show) shown += 1;
+        });
+        if (empty) empty.hidden = shown > 0;
+        if (count) count.textContent = String(shown);
+      });
+    });
+  })();
+
+  // ---- Linked-sales detail modal ----
+  (() => {
+    const modal = document.querySelector("[data-modal='usage-detail']");
+    if (!modal) return;
+
+    const title = modal.querySelector("[data-usage-detail-title]");
+    const meta = modal.querySelector("[data-usage-detail-meta]");
+    const legsBody = modal.querySelector("[data-usage-detail-legs]");
+    const total = modal.querySelector("[data-usage-detail-total]");
+    const salesWrap = modal.querySelector("[data-usage-detail-sales-wrap]");
+    const salesBody = modal.querySelector("[data-usage-detail-sales]");
+    const salesEmpty = modal.querySelector("[data-usage-detail-sales-empty]");
+    const periodLabel = "{{ report_period_label|escapejs }}";
+    const rangeLabel = "{{ report_range_label|escapejs }}";
+
+    // workspace_base watches [data-modal] for scroll lock, Esc and focus.
+    const openModal = () => {
+      modal.hidden = false;
+      modal.setAttribute("aria-hidden", "false");
+      try {
+        if (window.lucide && window.lucide.createIcons) {
+          window.lucide.createIcons();
+        }
+      } catch (err) {}
+    };
+    const closeModal = () => {
+      modal.hidden = true;
+      modal.setAttribute("aria-hidden", "true");
+    };
+
+    const cell = (text, cls) => {
+      const td = document.createElement("td");
+      if (cls) td.className = cls;
+      td.textContent = text;
+      return td;
+    };
+
+    const fillModal = (detail) => {
+      const bits = [];
+      if (detail.name) bits.push(detail.name + (detail.unit ? ` (${detail.unit})` : ""));
+      if (detail.shop) bits.push(detail.shop);
+      if (rangeLabel || periodLabel) bits.push([rangeLabel, periodLabel].filter(Boolean).join(" · "));
+      if (title) title.textContent = "Linked sales";
+      if (meta) meta.textContent = bits.join(" · ");
+      if (total) total.textContent = detail.usage_display || "0";
+
+      legsBody.textContent = "";
+      (detail.legs || []).forEach((leg) => {
+        const tr = document.createElement("tr");
+        tr.appendChild(cell(leg.name || ""));
+        tr.appendChild(cell(leg.sold_display || "0", "is-center"));
+        tr.appendChild(cell(leg.portions_display || "", "is-center"));
+        tr.appendChild(cell(leg.used_display || "0", "is-center usage-detail-used"));
+        legsBody.appendChild(tr);
+      });
+
+      salesBody.textContent = "";
+      const sales = detail.sales || [];
+      sales.forEach((sale) => {
+        const tr = document.createElement("tr");
+        tr.appendChild(cell(sale.when || ""));
+        tr.appendChild(cell(sale.receipt || ""));
+        tr.appendChild(cell(sale.item || ""));
+        tr.appendChild(
+          cell(sale.qty + (sale.returned ? ` (−${sale.returned})` : ""), "is-center")
+        );
+        tr.appendChild(cell(sale.amount || "", "is-center"));
+        salesBody.appendChild(tr);
+      });
+      if (salesWrap) salesWrap.hidden = sales.length === 0;
+      if (salesEmpty) salesEmpty.hidden = sales.length > 0;
+    };
+
+    document
+      .querySelectorAll("[data-usage-detail-open]")
+      .forEach((trigger) => {
+        trigger.addEventListener("click", (event) => {
+          event.preventDefault();
+          let detail = null;
+          try {
+            detail = JSON.parse(trigger.getAttribute("data-usage-detail") || "null");
+          } catch (err) {}
+          if (!detail) return;
+          fillModal(detail);
+          openModal();
+        });
+      });
+    modal.querySelectorAll("[data-modal-close]").forEach((el) => {
+      el.addEventListener("click", (event) => {
+        event.preventDefault();
+        closeModal();
+      });
+    });
+  })();
+</script>
+{% endblock %}

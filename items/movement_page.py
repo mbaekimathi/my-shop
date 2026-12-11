@@ -57,6 +57,7 @@ from .views import (
     _qty_num,
     _report_page_urls,
     _report_range_bounds,
+    _stock_report_column_flags,
     _stock_report_document,
     _stock_report_pdf_response,
     _suspended_item_ids,
@@ -1336,6 +1337,7 @@ def build_movement_ledger_page(
         ),
         "is_item_movement_summary": is_item_movement_summary,
         "is_item_movement_detail": is_item_movement_detail,
+        "report_col_flags": _stock_report_column_flags(),
         "detail_item": detail_item,
         "detail_item_hide_id": (
             detail_item.pk if (detail_item is not None and source == "store") else None

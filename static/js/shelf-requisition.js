@@ -98,6 +98,10 @@
   // Shop names only earn a place on the line when the scope spans shops.
   const multiShop =
     new Set(options.map((o) => o.shop_name).filter(Boolean)).size > 1;
+  // On-hand wording follows the requisition kind — "On shelf" for shelf
+  // requisitions, "In stock" for item requisitions.
+  const onhandLabel =
+    root.getAttribute("data-req-onhand") || "On shelf";
 
   const tbody = document.querySelector("[data-req-lines]");
   const template = document.querySelector("[data-req-template]");
@@ -213,7 +217,7 @@
         const bits = [];
         if (option.category) bits.push(option.category);
         if (option.on_hand_display) {
-          bits.push(`On shelf ${option.on_hand_display}`);
+          bits.push(`${onhandLabel} ${option.on_hand_display}`);
         }
         if (multiShop && option.shop_name) bits.push(option.shop_name);
         subEl.textContent = bits.join(" · ");
@@ -298,7 +302,7 @@
           <span class="item-combo-result-name">Add “${escapeHtml(
             addInput.value.trim()
           )}”</span>
-          <span class="item-combo-result-cat">New item — not on shelf</span>
+          <span class="item-combo-result-cat">New item — custom line</span>
         </span>
         <span class="item-combo-result-tag">New</span>`;
       addBtn.addEventListener("click", () =>
@@ -339,7 +343,9 @@
       btn.disabled = taken;
       const meta = [
         option.category,
-        option.on_hand_display ? `On shelf ${option.on_hand_display}` : "",
+        option.on_hand_display
+          ? `${onhandLabel} ${option.on_hand_display}`
+          : "",
         multiShop ? option.shop_name : "",
       ]
         .filter(Boolean)

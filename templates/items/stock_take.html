@@ -315,6 +315,23 @@
         </form>
       </article>
     </div>
+    {% elif can_edit_stock_take and selected_take.status == 'closed' %}
+    <div class="stock-take-edit-toolbar">
+      <form method="post" class="stock-take-close-form stock-take-reopen-form">
+        {% csrf_token %}
+        <input type="hidden" name="mode" value="stock-take">
+        <input type="hidden" name="action" value="reopen_stock_take">
+        <input type="hidden" name="take_id" value="{{ selected_take.pk }}">
+        <label class="stock-take-field">
+          <span class="stock-settings-section-label">New deadline</span>
+          <input type="datetime-local" name="deadline" value="{{ stock_take_edit_deadline_value }}" required>
+        </label>
+        <button type="submit" class="btn btn--primary">
+          <i data-lucide="lock-open" aria-hidden="true"></i>
+          <span>Reopen stock take</span>
+        </button>
+      </form>
+    </div>
     {% endif %}
 
     <div class="stock-take-table-wrap">

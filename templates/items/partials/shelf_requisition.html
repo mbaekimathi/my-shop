@@ -1,5 +1,5 @@
 {% load static %}
-<section class="store-stock-panel store-stock-panel--list req-panel" data-req-root{% if req_editing %} data-req-no-approve{% endif %} data-req-options='{{ req_options_json }}'>
+<section class="store-stock-panel store-stock-panel--list req-panel" data-req-root{% if req_editing %} data-req-no-approve{% endif %} data-req-options='{{ req_options_json }}' data-req-onhand="{{ req_onhand_label|default:'On shelf' }}">
   <div class="req-compose">
     <div class="item-combo-picker req-picker">
       <label class="req-search">
@@ -37,7 +37,7 @@
                 {% if line.image_url %}<img class="item-thumb" src="{{ line.image_url }}" alt="" width="32" height="32" loading="lazy">{% endif %}
                 <span class="req-item-name" data-req-name-label>{{ line.name }}</span>
               </span>
-              <span class="req-item-sub" data-req-sub>{% if line.category %}{{ line.category }} · {% endif %}On shelf {{ line.on_hand_display }}{% if req_show_shop and line.shop_name %} · {{ line.shop_name }}{% endif %}</span>
+              <span class="req-item-sub" data-req-sub>{% if line.category %}{{ line.category }} · {% endif %}{{ req_onhand_label|default:"On shelf" }} {{ line.on_hand_display }}{% if req_show_shop and line.shop_name %} · {{ line.shop_name }}{% endif %}</span>
               <input
                 class="req-name-edit"
                 type="text"
@@ -278,7 +278,7 @@
 </div>
 {% endif %}
 
-{% if not req_editing %}
+{% if not req_editing and req_can_register %}
 <div class="req-approve-pop" data-req-register-pop hidden>
   <div class="req-approve-pop-backdrop" data-req-register-close></div>
   <div

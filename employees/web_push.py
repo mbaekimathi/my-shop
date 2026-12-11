@@ -226,6 +226,140 @@ def notify_shop(
     )
 
 
+def _requisition_recipients(requisition, *, exclude_ids=()) -> list:
+    """Active employees who may approve / action this requisition.
+
+    Approver roles (accounts, cashiers, managers — the same set
+    ``_requisition_approver_roles`` grants) scoped like the requisitions
+    inbox: company-wide roles get every requisition, shop-scoped roles
+    only when one of their actionable shops is on the document.
+    """
+    from items.services import actionable_shops_for_profile
+    from items.shelf_requisition import (
+        _company_wide_requisition_roles,
+        _requisition_approver_roles,
+    )
+
+    from .models import EmployeeProfile, EmployeeStatus
+
+    approver_roles = _requisition_approver_roles()
+    company_wide = _company_wide_requisition_roles()
+    excluded = {int(pk) for pk in exclude_ids if pk}
+
+    shop_ids = {
+        sid
+        for sid in requisition.lines.values_list("shop_id", flat=True)
+        if sid
+    }
+    if requisition.shop_id:
+        shop_ids.add(int(requisition.shop_id))
+    if not shop_ids and requisition.kind == "item":
+        # An all-shops item requisition reaches every stock-tracking
+        # shop's approvers.
+        from shops.models import Shop
+        from items.views import _shop_stock_tracking_enabled
+
+        shop_ids = {
+            shop.pk
+            for shop in Shop.objects.filter(
+                is_hidden=False, is_suspended=False
+            )
+            if _shop_stock_tracking_enabled(shop)
+        }
+
+    recipients = []
+    for profile in EmployeeProfile.objects.filter(
+        status=EmployeeStatus.ACTIVE
+    ).select_related("user"):
+        if profile.pk in excluded:
+            continue
+        roles = set(profile.role_values())
+        if not (roles & approver_roles):
+            continue
+        if roles & company_wide:
+            recipients.append(profile)
+            continue
+        scope = {shop.pk for shop in actionable_shops_for_profile(profile)}
+        if shop_ids & scope:
+            recipients.append(profile)
+    return recipients
+
+
+def _requisition_push_url(profile, requisition) -> str:
+    """Store-management doc link for the recipient's own role portal."""
+    try:
+        from .access import role_url_segment
+
+        base = reverse(
+            "employees:role_store_management",
+            kwargs={"role_segment": role_url_segment(profile.role)},
+        )
+    except Exception:
+        return "/"
+    return f"{base}?page=requisition-doc&req={requisition.pk}"
+
+
+def _requisition_summary(requisition) -> str:
+    """`Shop · 4 items · Ksh 1,234` body line for requisition pushes."""
+    from shops.services import _money_ksh
+
+    parts = [
+        requisition.shop_label
+        or ("All shops" if requisition.kind == "item" else "Shelf shops")
+    ]
+    count = requisition.item_count or 0
+    parts.append(f"{count} item{'s' if count != 1 else ''}")
+    if requisition.grand_total:
+        parts.append(_money_ksh(requisition.grand_total))
+    return " · ".join(parts)
+
+
+def _notify_requisition_roles(
+    requisition, *, exclude_ids, title: str, body: str
+) -> int:
+    if not web_push_enabled():
+        return 0
+    sent = 0
+    for profile in _requisition_recipients(
+        requisition, exclude_ids=exclude_ids
+    ):
+        sent += send_web_push_payload(
+            subscriptions=subscriptions_for_employees([profile.pk]),
+            title=title,
+            body=body,
+            url=_requisition_push_url(profile, requisition),
+            tag=f"req-{requisition.pk}",
+        )
+    return sent
+
+
+def notify_requisition_pending(requisition) -> int:
+    """Alert approver roles that a requisition needs their approval."""
+    return _notify_requisition_roles(
+        requisition,
+        exclude_ids=[requisition.requested_by_id],
+        title="Requisition awaiting approval",
+        body=(
+            f"{requisition.number or 'Requisition'} · "
+            f"{_requisition_summary(requisition)}"
+        ),
+    )
+
+
+def notify_requisition_submitted(requisition) -> int:
+    """Alert approver roles that a requisition landed in the inbox."""
+    body = _requisition_summary(requisition)
+    approver = (requisition.approved_by_label or "").strip()
+    if approver:
+        body = f"{body} · approved by {approver}"
+    return _notify_requisition_roles(
+        requisition,
+        exclude_ids=[requisition.approved_by_id],
+        title=f"Requisition {requisition.number or ''} submitted".strip(),
+        body=body,
+    )
+
+
 def notify_new_delivery(delivery) -> int:
     """Push open delivery alerts to eligible riders."""
     from .models import EmployeeProfile, EmployeeRole, EmployeeStatus

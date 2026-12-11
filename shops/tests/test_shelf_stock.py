@@ -3006,6 +3006,175 @@ class ShelfManualReportTests(TestCase):
         self.assertEqual(row["expected"], Decimal("10"))
         self.assertEqual(row["total_expected"], Decimal("30"))
 
+    def test_manual_report_usage_prefills_from_linked_item_sales(self):
+        """Linked portion targets turn the day's item sales into the
+        shelf item's expected usage — sold qty ÷ portions per unit."""
+        from items.models import ShelfItemPortionTarget
+        from shops.models import (
+            ShopPaymentMethod,
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptLine,
+            ShopReceiptStatus,
+        )
+
+        shelf = self._stocked_shelf()
+        item = Item.objects.create(
+            name="BEEF BIRYANI",
+            category="MEALS",
+            minimum_selling_price=Decimal("200"),
+            shop_price=Decimal("250"),
+        )
+        ShelfItemPortionTarget.objects.create(
+            shelf_item=shelf, item=item, portions=4, position=0
+        )
+        receipt = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="MR-SALE-1",
+            kind=ShopReceiptKind.SALE,
+            payment_method=ShopPaymentMethod.CASH,
+            subtotal=Decimal("2500"),
+            total=Decimal("2500"),
+            amount_paid=Decimal("2500"),
+            cash_amount=Decimal("2500"),
+            status=ShopReceiptStatus.CONFIRMED,
+            created_by=self.manager,
+        )
+        ShopReceiptLine.objects.create(
+            receipt=receipt,
+            item=item,
+            item_name=item.name,
+            quantity=10,
+            unit_price=Decimal("250"),
+            line_total=Decimal("2500"),
+        )
+        page = self.client.get(self._page_url())
+        row = [
+            row
+            for row in page.context["manual_report"]["rows"]
+            if row["id"] == shelf.pk
+        ][0]
+        # 10 sold ÷ 4 portions per shelf unit = 2.5 expected used.
+        self.assertEqual(row["expected_usage"], Decimal("2.500"))
+        self.assertEqual(row["usage"], Decimal("2.500"))
+        self.assertIn("BEEF BIRYANI", row["usage_hint"])
+
+        # A saved line keeps the typed figure — the sales math only
+        # prefills rows that have never been saved.
+        from django.utils import timezone
+
+        from items.models import ShelfManualReportEntry
+
+        ShelfManualReportEntry.objects.create(
+            shelf_item=shelf,
+            shop=self.shop,
+            report_date=timezone.localdate(),
+            purchases=0,
+            usage=1,
+            total_sales=0,
+            closing=0,
+            updated_by=self.manager,
+        )
+        page = self.client.get(self._page_url())
+        row = [
+            row
+            for row in page.context["manual_report"]["rows"]
+            if row["id"] == shelf.pk
+        ][0]
+        self.assertEqual(row["usage"], Decimal("1"))
+        self.assertEqual(row["expected_usage"], Decimal("2.500"))
+
+    def test_usage_report_page_and_sidebar_link(self):
+        """mode=usage-report&tab=shelf renders the system-autofilled
+        usage sheet; the shelf report's sidebar links to it."""
+        from items.models import ShelfItemPortionTarget
+        from shops.models import (
+            ShopPaymentMethod,
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptLine,
+            ShopReceiptStatus,
+        )
+
+        shelf = self._stocked_shelf()  # 20 registered yesterday + 10 in
+        item = Item.objects.create(
+            name="BEEF BIRYANI",
+            category="MEALS",
+            minimum_selling_price=Decimal("200"),
+            shop_price=Decimal("250"),
+        )
+        ShelfItemPortionTarget.objects.create(
+            shelf_item=shelf, item=item, portions=4, position=0
+        )
+        shelf.portions_per_unit = Decimal("4")
+        shelf.save(update_fields=["portions_per_unit"])
+        receipt = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="UR-SALE-1",
+            kind=ShopReceiptKind.SALE,
+            payment_method=ShopPaymentMethod.CASH,
+            subtotal=Decimal("2500"),
+            total=Decimal("2500"),
+            amount_paid=Decimal("2500"),
+            cash_amount=Decimal("2500"),
+            status=ShopReceiptStatus.CONFIRMED,
+            created_by=self.manager,
+        )
+        ShopReceiptLine.objects.create(
+            receipt=receipt,
+            item=item,
+            item_name=item.name,
+            quantity=10,
+            unit_price=Decimal("250"),
+            line_total=Decimal("2500"),
+        )
+        # One unit stocked out by hand + two traded out →
+        # Difference = (1 + 2) − 2.5 = 0.5.
+        from items.shelf_stock_services import record_shelf_movement
+
+        record_shelf_movement(
+            shop=self.shop,
+            shelf_item_id=shelf.pk,
+            mode="out",
+            qty="1",
+            reason="waste",
+            actor=self.manager,
+        )
+        record_shelf_movement(
+            shop=self.shop,
+            shelf_item_id=shelf.pk,
+            mode="out",
+            qty="2",
+            reason="trade_out",
+            actor=self.manager,
+        )
+
+        page = self.client.get(
+            f"{self.url}?mode=usage-report&tab=shelf&shop_id={self.shop.pk}"
+        )
+        self.assertEqual(page.status_code, 200)
+        report = page.context["usage_report"]
+        row = [
+            row for row in report["rows"] if row["id"] == shelf.pk
+        ][0]
+        self.assertEqual(row["opening"], Decimal("20"))
+        self.assertEqual(row["in_qty"], Decimal("10"))
+        self.assertEqual(row["usage"], Decimal("2.500"))
+        self.assertEqual(row["out_qty"], Decimal("1"))
+        self.assertEqual(row["trade_qty"], Decimal("2"))
+        self.assertEqual(row["closing"], Decimal("27"))
+        self.assertEqual(row["difference"], Decimal("0.500"))
+        self.assertEqual(report["totals"]["trade_out_display"], "2")
+        self.assertContains(page, "BEEF BIRYANI")
+
+        # The shelf report's focused sidebar carries the link.
+        report_page = self.client.get(
+            f"{self.url}?mode=report&tab=shelf&shop_id={self.shop.pk}"
+        )
+        self.assertContains(
+            report_page, "mode=usage-report", status_code=200
+        )
+
     def test_manual_report_saved_list_shows_saved_days(self):
         from django.utils import timezone
 

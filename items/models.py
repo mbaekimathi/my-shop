@@ -47,18 +47,20 @@ class Item(models.Model):
         default=True,
         db_index=True,
         help_text=(
-            "Whether POS sales/returns move this item's central store count "
-            "(StoreStock). Kept in sync with deduct_stock_on_sale — the "
-            "item-stock page and Sale stock tracking page drive one switch."
+            "Whether the till enforces this item's stock on sale — off means "
+            "sales still move its counts but are never blocked. Kept in sync "
+            "with deduct_stock_on_sale — the item-stock page and Sale stock "
+            "tracking page drive one switch."
         ),
     )
     deduct_stock_on_sale = models.BooleanField(
         default=True,
         db_index=True,
         help_text=(
-            "Whether selling/returning this item on the shop page moves its "
-            "stock counts. Kept in sync with stock_count_enabled — off on "
-            "either page means the item sells freely and its stock is manual only."
+            "Whether selling this item on the shop page enforces its stock "
+            "(insufficient stock blocks the sale). Off still deducts "
+            "silently — the item always sells and counts may go negative. "
+            "Kept in sync with stock_count_enabled."
         ),
     )
     sale_tracking_custom = models.BooleanField(
@@ -1426,6 +1428,113 @@ class ShelfManualReportApproval(models.Model):
         )
 
 
+class ItemManualReportEntry(models.Model):
+    """One saved line of a shop's daily manual item report.
+
+    Same sheet as the shelf manual report but for catalog items — the
+    manager types purchases / usage / total sales / closing for the day
+    (the form only prefills them from stock records). Opening is
+    computed from the shop's movement/sale trail when the report
+    renders — an ``opening`` value here overrides it.
+    """
+
+    item = models.ForeignKey(
+        Item,
+        on_delete=models.CASCADE,
+        related_name="manual_report_entries",
+    )
+    shop = models.ForeignKey(
+        "shops.Shop",
+        on_delete=models.CASCADE,
+        related_name="item_manual_report_entries",
+    )
+    report_date = models.DateField(db_index=True)
+    opening = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+    )
+    purchases = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    usage = models.DecimalField(max_digits=12, decimal_places=3, default=0)
+    total_sales = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    closing = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+        null=True,
+        blank=True,
+    )
+    updated_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["item__category", "item__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["item", "report_date"],
+                name="uniq_item_manual_report_line",
+            )
+        ]
+
+    def __str__(self):
+        return f"Item manual report {self.report_date} · {self.item_id}"
+
+
+class ItemManualReportApproval(models.Model):
+    """A second employee's sign-off freezing a manual item day sheet.
+
+    Same approval flow as the shelf sheet — ``payload`` is the printable
+    snapshot approved at sign-off.
+    """
+
+    shop = models.ForeignKey(
+        "shops.Shop",
+        on_delete=models.CASCADE,
+        related_name="item_manual_report_approvals",
+    )
+    report_date = models.DateField(db_index=True)
+    sheet = models.CharField(max_length=12, default="purchases")
+    payload = models.JSONField(default=dict)
+    requested_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    approved_by = models.ForeignKey(
+        "employees.EmployeeProfile",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-report_date", "shop_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["shop", "report_date", "sheet"],
+                name="uniq_item_manual_report_approval",
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"Item manual report approval {self.report_date} · "
+            f"{self.shop_id} · {self.sheet}"
+        )
+
+
 class ShelfRequisitionStatus(models.TextChoices):
     PENDING = "pending", "Pending approval"
     SUBMITTED = "submitted", "Submitted"
@@ -1433,14 +1542,27 @@ class ShelfRequisitionStatus(models.TextChoices):
     CANCELLED = "cancelled", "Cancelled"
 
 
-class ShelfRequisition(models.Model):
-    """A submitted shelf-stock requisition — the printed doc is the record.
+class RequisitionKind(models.TextChoices):
+    SHELF = "shelf", "Shelf stock"
+    ITEM = "item", "Item stock"
 
-    Stock never moves; submitting makes the document visible to the store
-    managers and the company accountant on the Requisitions list.
+
+class ShelfRequisition(models.Model):
+    """A submitted requisition — the printed doc is the record.
+
+    ``kind`` splits shelf-stock requisitions (lines pick ``ShelfItem``s)
+    from item-stock ones (lines pick catalog ``Item``s). Stock never
+    moves; submitting makes the document visible to the store managers
+    and the company accountant on the Requisitions list.
     """
 
     number = models.CharField(max_length=20, unique=True, blank=True, default="")
+    kind = models.CharField(
+        max_length=8,
+        choices=RequisitionKind.choices,
+        default=RequisitionKind.SHELF,
+        db_index=True,
+    )
     shop = models.ForeignKey(
         "shops.Shop",
         on_delete=models.SET_NULL,
@@ -1505,6 +1627,13 @@ class ShelfRequisitionLine(models.Model):
     position = models.PositiveIntegerField(default=0)
     shelf_item = models.ForeignKey(
         ShelfItem,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="requisition_lines",
+    )
+    item = models.ForeignKey(
+        Item,
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

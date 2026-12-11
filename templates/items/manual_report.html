@@ -100,7 +100,11 @@
             <th scope="col" class="store-stock-col-qty" title="Purchases made that day">Purchases</th>
             {% endif %}
             <th scope="col" class="store-stock-col-qty" title="Opening + {% if manual_sheet == 'expected' %}expected{% else %}purchases{% endif %}">Total</th>
-            <th scope="col" class="store-stock-col-qty" title="Hand-entered for now — linking to items sold is coming">Usage</th>
+            {% if manual_tab == "shelf" %}
+            <th scope="col" class="store-stock-col-qty" title="Units used — prefilled from sales of linked items (sold ÷ portions per unit)">Usage</th>
+            {% else %}
+            <th scope="col" class="store-stock-col-qty" title="Hand-entered usage">Usage</th>
+            {% endif %}
             <th scope="col" class="store-stock-col-qty" title="Hand-entered sales total">Sales</th>
             <th scope="col" class="store-stock-col-qty" title="Total − usage − closing">Variation</th>
             <th scope="col" class="store-stock-col-qty" title="Closing count — prefilled with the system balance">Closing</th>
@@ -194,6 +198,7 @@
                   step="any"
                   min="0"
                   value="{{ row.usage_display }}"
+                  title="{% if row.usage_hint %}From sales: {{ row.usage_hint }}{% else %}Hand-entered usage{% endif %}"
                   {% if not manual_can_edit %}disabled{% endif %}
                 >
               </label>

@@ -64,7 +64,7 @@
             {% elif stock_mode == 'request' %}
             {% if stock_tab == 'shelf' %}Shelf stock transfer{% else %}Transfer stock{% endif %} · {{ shop_filter_label }}
             {% elif stock_mode == 'requisitions' %}
-            Shelf requisitions · {% if selected_shop %}{{ selected_shop.name }}{% else %}All shelf shops{% endif %}
+            {% if stock_tab == 'shelf' %}Shelf requisitions{% else %}Item requisitions{% endif %} · {% if selected_shop %}{{ selected_shop.name }}{% else %}All shops{% endif %}
             {% elif stock_mode == 'in' %}
             {% if stock_tab == 'shelf' %}Shelf stock in{% else %}Stock in{% endif %} · {{ shop_filter_label }}
             {% else %}
@@ -77,7 +77,7 @@
             {% elif stock_mode == 'request' %}
             {% if stock_tab == 'shelf' %}Shelf stock transfer{% else %}Transfer stock{% endif %}
             {% elif stock_mode == 'requisitions' %}
-            Shelf requisitions
+            {% if stock_tab == 'shelf' %}Shelf requisitions{% else %}Item requisitions{% endif %}
             {% elif stock_mode == 'in' %}
             {% if stock_tab == 'shelf' %}Shelf stock in{% else %}Add stock{% endif %}
             {% else %}
@@ -90,7 +90,7 @@
             {% elif stock_mode == 'request' %}
             {% if stock_tab == 'shelf' %}Enter a quantity, then pick the flow in the submit panel — Transfer sends to another shelf shop, Trade out / Trade in records a trade with a person.{% else %}Choose the sending shop and the receiving shop. Enter quantities under the sending shop. Serial items open a picker — quantity follows the serials you select.{% endif %}
             {% elif stock_mode == 'requisitions' %}
-            Requisitions raised on the shelf stock pages — open one to print it, or mark it issued once the goods move.
+            Requisitions raised on the {% if stock_tab == 'shelf' %}shelf{% else %}item{% endif %} stock pages — open one to print it, or mark it issued once the goods move.
             {% elif stock_mode == 'in' %}
             {% if stock_tab == 'shelf' %}Enter quantity and buying price, then Add to the shelf.{% else %}Enter quantity and buying price{% if shop_filter_active %} for {{ shop_filter_label }}{% else %} per shop{% endif %}. Serial items open a popup. Set supplier details in the submit panel.{% endif %}
             {% else %}
@@ -186,13 +186,13 @@
       </section>
       {% endif %}
 
-      {% if stock_mode == 'view' or stock_tab == 'shelf' %}
+      {% if stock_mode == 'view' or stock_tab == 'shelf' or stock_mode == 'requisitions' %}
       <div class="stock-view-toolbar" data-stock-shop-bar>
-        {% if shelf_action_tabs %}
+        {% if stock_action_tabs %}
         <label class="stock-shop-pick stock-action-pick">
           <span>Do with stock</span>
-          <select data-stock-action-nav aria-label="Shelf stock action">
-            {% for tab in shelf_action_tabs %}
+          <select data-stock-action-nav aria-label="{% if stock_tab == 'shelf' %}Shelf stock action{% else %}Item stock action{% endif %}">
+            {% for tab in stock_action_tabs %}
             <option
               value="{{ tab.url }}"
               {% if tab.active %}selected{% endif %}
@@ -222,7 +222,7 @@
           >
         </label>
         {% endif %}
-        {% if can_print_stock != False and not shelf_only and stock_tab != 'shelf' %}
+        {% if can_print_stock != False and not shelf_only and stock_tab != 'shelf' and stock_mode != 'requisitions' %}
         <button
           type="button"
           class="stock-print-trigger stock-view-print"
@@ -238,6 +238,19 @@
       </div>
       {% else %}
       <div class="stock-shop-bar" data-stock-shop-bar>
+        {% if stock_action_tabs %}
+        <label class="stock-shop-pick stock-action-pick">
+          <span>Do with stock</span>
+          <select data-stock-action-nav aria-label="Item stock action">
+            {% for tab in stock_action_tabs %}
+            <option
+              value="{{ tab.url }}"
+              {% if tab.active %}selected{% endif %}
+            >{{ tab.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        {% endif %}
         {% if stock_mode == 'in' or stock_mode == 'out' %}
         <div class="stock-shop-filter" data-stock-shop-filter>
           <input
@@ -2313,7 +2326,7 @@
 {% endif %}
 <script defer src="{% static 'js/stock-shelf.js' %}?v=20261209-move-edit"></script>
 {% if requisition_modal or stock_mode == 'requisition-edit' %}
-<script defer src="{% static 'js/shelf-requisition.js' %}?v=20261210-req-save"></script>
+<script defer src="{% static 'js/shelf-requisition.js' %}?v=20261211-req-kind"></script>
 {% endif %}
 {% include "employees/partials/movement_print_root.html" %}
 {% endblock %}

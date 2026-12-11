@@ -677,11 +677,7 @@ def analytics_section(request, role_segment, section):
             if view in ("all", "items", "shelf"):
                 if session.get("suppliers_view") != view:
                     session["suppliers_view"] = view
-                saved_mode = (
-                    "supplied"
-                    if mode == "supplied" and view in ("items", "shelf")
-                    else ""
-                )
+                saved_mode = "supplied" if mode == "supplied" else ""
                 if session.get("suppliers_mode") != saved_mode:
                     session["suppliers_mode"] = saved_mode
             elif not view:
@@ -691,14 +687,19 @@ def analytics_section(request, role_segment, section):
                     params["view"] = "items"
                     params["mode"] = "supplied"
                     return redirect(f"{request.path}?{params.urlencode()}")
+                saved_mode = (
+                    session.get("suppliers_mode") or ""
+                ).strip().lower()
                 if saved and saved != "all":
                     params = request.GET.copy()
                     params["view"] = saved
-                    saved_mode = (
-                        session.get("suppliers_mode") or ""
-                    ).strip().lower()
-                    if saved in ("items", "shelf") and saved_mode == "supplied":
+                    if saved_mode == "supplied":
                         params["mode"] = "supplied"
+                    return redirect(f"{request.path}?{params.urlencode()}")
+                if saved == "all" and saved_mode == "supplied":
+                    params = request.GET.copy()
+                    params["view"] = "all"
+                    params["mode"] = "supplied"
                     return redirect(f"{request.path}?{params.urlencode()}")
 
     return _render_analytics(request, profile, section_slug=section)

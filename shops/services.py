@@ -297,6 +297,7 @@ DOC_NUMBER_PREFIX = {
     "expense": "E",
     "shelf_movement": "ST",
     "shelf_requisition": "REQ",
+    "item_requisition": "IREQ",
     "store_movement": "R",
     "prepayment": "A",
 }
@@ -7753,7 +7754,7 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
                 stock = row["stock"]
                 item = row["item"]
                 qty = row["qty"]
-                if track_stock and getattr(item, "deduct_stock_on_sale", True):
+                if track_stock:
                     apply_stock_in_average_cost(
                         stock,
                         qty=qty,
@@ -7819,11 +7820,7 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
                     shop=shop,
                     receipt=receipt,
                     actor=authorising,
-                    lines=[
-                        row
-                        for row in prepared
-                        if getattr(row["item"], "deduct_stock_on_sale", True)
-                    ],
+                    lines=prepared,
                 )
         elif kind != ShopReceiptKind.QUOTATION:
             now = timezone.now()
@@ -7834,7 +7831,7 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
             for row in prepared:
                 stock = row["stock"]
                 item = row["item"]
-                if track_stock and getattr(item, "deduct_stock_on_sale", True):
+                if track_stock:
                     stock.quantity -= row["qty"]
                     stock.updated_at = now
                     item.stock = max(0, item.stock - row["qty"])
@@ -7892,11 +7889,7 @@ def complete_shop_checkout(*, shop: Shop, profile, payload: dict, request=None, 
                     shop=shop,
                     receipt=receipt,
                     actor=authorising,
-                    lines=[
-                        row
-                        for row in prepared
-                        if getattr(row["item"], "deduct_stock_on_sale", True)
-                    ],
+                    lines=prepared,
                 )
 
         confirm_result = None
@@ -15137,17 +15130,19 @@ def return_trade_in_receipt_items(
         item = items_by_id.get(line.item_id) if line.item_id else None
         if item is None:
             continue
-        if getattr(item, "deduct_stock_on_sale", True):
-            stock = stock_by_item.get(item.pk)
-            if stock is None:
+        item_enforces_stock = getattr(item, "deduct_stock_on_sale", True)
+        stock = stock_by_item.get(item.pk)
+        if stock is None:
+            if item_enforces_stock:
                 raise ValidationError(
                     f"“{line.item_name}” has no stock record at {shop.name}."
                 )
-            if stock.quantity < qty:
-                raise ValidationError(
-                    f"Insufficient stock for “{line.item_name}” "
-                    f"(available {_qty_label(stock.quantity)}, returning {_qty_label(qty)})."
-                )
+        elif item_enforces_stock and stock.quantity < qty:
+            raise ValidationError(
+                f"Insufficient stock for “{line.item_name}” "
+                f"(available {_qty_label(stock.quantity)}, returning {_qty_label(qty)})."
+            )
+        if stock is not None:
             unit_cost = Decimal(line.unit_cost or stock.average_cost or 0)
             stock.quantity = _qty(stock.quantity) - qty
             stock.updated_at = now
@@ -15524,38 +15519,37 @@ def return_shop_receipt_items(
         stock = stock_by_item.get(item.pk)
         if stock is None:
             continue
-        if getattr(item, "deduct_stock_on_sale", True):
-            return_unit_cost = Decimal(line.unit_cost or 0)
-            apply_stock_in_average_cost(
-                stock,
-                qty=qty,
-                unit_cost=return_unit_cost,
+        return_unit_cost = Decimal(line.unit_cost or 0)
+        apply_stock_in_average_cost(
+            stock,
+            qty=qty,
+            unit_cost=return_unit_cost,
+        )
+        stock.quantity += qty
+        stock.updated_at = now
+        item.stock = _qty(item.stock) + qty
+        item.updated_at = now
+        stocks_to_update.append(stock)
+        items_to_update.append(item)
+        if track_store:
+            record_store_receipt_movement(
+                actor=authorising,
+                item=item,
+                quantity=qty,
+                movement_type=StoreStockMovementType.IN,
+                note=f"{receipt.receipt_number} · Return · {shop.name}",
             )
-            stock.quantity += qty
-            stock.updated_at = now
-            item.stock = _qty(item.stock) + qty
-            item.updated_at = now
-            stocks_to_update.append(stock)
-            items_to_update.append(item)
-            if track_store:
-                record_store_receipt_movement(
-                    actor=authorising,
-                    item=item,
-                    quantity=qty,
-                    movement_type=StoreStockMovementType.IN,
-                    note=f"{receipt.receipt_number} · Return · {shop.name}",
-                )
-            stock_updates.append(
-                {"id": item.pk, "quantity": _qty_number(stock.quantity)}
-            )
-            movement_lines.append(
-                {
-                    "item": item,
-                    "qty": qty,
-                    "unit_cost": return_unit_cost,
-                    "serial_numbers": serials,
-                }
-            )
+        stock_updates.append(
+            {"id": item.pk, "quantity": _qty_number(stock.quantity)}
+        )
+        movement_lines.append(
+            {
+                "item": item,
+                "qty": qty,
+                "unit_cost": return_unit_cost,
+                "serial_numbers": serials,
+            }
+        )
 
         if serials:
             found = row.get("serial_objects") or {}
@@ -15976,12 +15970,12 @@ def reopen_cancelled_shop_receipt(
             if item is None:
                 errors.append(f"“{line.item_name}”: stock record missing; cannot reopen.")
                 continue
-            item_tracks = getattr(item, "deduct_stock_on_sale", True)
-            if item_tracks and stock is None:
+            item_enforces = getattr(item, "deduct_stock_on_sale", True)
+            if item_enforces and stock is None:
                 errors.append(f"“{line.item_name}”: stock record missing; cannot reopen.")
                 continue
             available = _qty(stock.quantity) if stock is not None else _qty(0)
-            if item_tracks and available < restore_qty:
+            if item_enforces and available < restore_qty:
                 errors.append(
                     f"“{line.item_name}”: need {_qty_label(restore_qty)} in stock to "
                     f"reopen, but only {_qty_label(available)} available."
@@ -16018,7 +16012,7 @@ def reopen_cancelled_shop_receipt(
                     obj.updated_at = now
                     serials_to_update.append(obj)
 
-            if item_tracks:
+            if stock is not None:
                 stock.quantity = available - restore_qty
                 stock.updated_at = now
                 item.stock = max(Decimal("0"), _qty(item.stock) - restore_qty)
@@ -16823,7 +16817,7 @@ def _receipt_kind_change_deduct_stock(*, shop: Shop, receipt, actor, now) -> Non
     serials_to_update = []
     for line in lines:
         item = items_by_id.get(line.item_id) if line.item_id else None
-        if item is None or not getattr(item, "deduct_stock_on_sale", True):
+        if item is None:
             continue
         qty = line.remaining_quantity
         if qty <= 0:
@@ -16928,7 +16922,7 @@ def _receipt_kind_change_restock(*, shop: Shop, receipt, actor, now) -> None:
     serials_to_update = []
     for line in lines:
         item = items_by_id.get(line.item_id) if line.item_id else None
-        if item is None or not getattr(item, "deduct_stock_on_sale", True):
+        if item is None:
             continue
         qty = line.remaining_quantity
         if qty <= 0:

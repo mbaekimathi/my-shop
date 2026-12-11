@@ -4088,15 +4088,46 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(page.status_code, 200)
         labels = self._labels(page)
         self.assertIn("Item stock", labels)
-        self.assertIn("Item stock in", labels)
-        self.assertIn("Item stock out", labels)
-        self.assertIn("Item stock transfer", labels)
         self.assertIn("Item stock movement", labels)
         self.assertIn("Item stock report", labels)
+        # The in / out / transfer links collapse into the single "Item stock"
+        # entry — the page's own "Do with stock" switcher carries the flows.
+        self.assertNotIn("Item stock in", labels)
+        self.assertNotIn("Item stock out", labels)
+        self.assertNotIn("Item stock transfer", labels)
         self.assertNotIn("Current Stock", labels)
         self.assertNotIn("Stock In", labels)
         self.assertNotIn("Stock Out", labels)
         self.assertNotIn("Shelf stock", labels)
+
+    def test_item_action_tabs_switch_flows(self):
+        page = self.client.get(self.url, {"mode": "view"})
+        self.assertEqual(page.status_code, 200)
+        tabs = {tab["key"]: tab for tab in page.context["item_action_tabs"]}
+        self.assertEqual(set(tabs), {"view", "in", "out", "request"})
+        for tab in tabs.values():
+            self.assertNotIn("tab=shelf", tab["url"])
+        self.assertIn("mode=in", tabs["in"]["url"])
+        self.assertIn("mode=out", tabs["out"]["url"])
+        self.assertIn("mode=request", tabs["request"]["url"])
+        self.assertTrue(tabs["view"]["active"])
+        self.assertFalse(tabs["in"]["active"])
+        self.assertContains(page, 'data-stock-action-nav')
+        self.assertContains(page, ">Current stock<")
+
+        # The same switcher renders on the action pages with the right tab
+        # highlighted, and the collapsed sidebar link stays active.
+        in_page = self.client.get(self.url, {"mode": "in"})
+        in_tabs = {
+            tab["key"]: tab for tab in in_page.context["item_action_tabs"]
+        }
+        self.assertTrue(in_tabs["in"]["active"])
+        self.assertContains(in_page, 'data-stock-action-nav')
+        items = {
+            item["label"]: item
+            for item in in_page.context["page_sidebar"]["primary"]
+        }
+        self.assertTrue(items["Item stock"]["active"])
 
     def test_view_page_hides_shelf_panel_but_shelf_tab_still_works(self):
         from shops.services import set_company_pos_setting
@@ -8351,6 +8382,34 @@ class StoreManagementPageTests(TestCase):
         page = self.client.get(f"{self.url}?page=report&shop={self.shop.pk}")
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Stock report")
+
+    def test_report_sidebar_links_to_share_and_manual_reports(self):
+        """Full-workflow roles get the share / manual-report links on the
+        Reports tab, carrying the current shop and period."""
+        self.client.login(username="850022", password=self.password)
+        page = self.client.get(
+            "/shop-store-manager/store-management/"
+            f"?page=report&shop={self.shop.pk}&range=day&date=2026-12-10"
+        )
+        self.assertEqual(page.status_code, 200)
+        stock_base = "/shop-store-manager/stock-management/"
+        self.assertContains(
+            page,
+            f"{stock_base}?mode=share&amp;range=day"
+            f"&amp;shop_id={self.shop.pk}&amp;date=2026-12-10"
+            "&amp;tab=shelf&amp;share=requisitions",
+        )
+        self.assertContains(
+            page,
+            f"{stock_base}?mode=share&amp;range=day"
+            f"&amp;shop_id={self.shop.pk}&amp;date=2026-12-10"
+            "&amp;tab=shelf&amp;share=purchases",
+        )
+        self.assertContains(
+            page,
+            f"{stock_base}?mode=manual-report&amp;shop_id={self.shop.pk}"
+            "&amp;tab=shelf&amp;date=2026-12-10",
+        )
 
     def test_unauthorised_role_is_sent_home(self):
         rider_user = User.objects.create_user(

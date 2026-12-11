@@ -458,7 +458,7 @@
       </div>
       <div class="doc-meta">
         <p class="doc-kicker">Stock document</p>
-        <h1>Shelf stock requisition</h1>
+        <h1>{{ document.title|default:"Stock requisition" }}</h1>
         {% if document.status %}
         <p><span class="doc-status doc-status--{{ document.status }}">{{ document.status_label }}</span></p>
         {% endif %}
@@ -492,7 +492,7 @@
           <th scope="col">Item</th>
           {% if document.show_shop %}<th scope="col">Shop</th>{% endif %}
           <th scope="col">Unit</th>
-          <th scope="col" class="num">On shelf</th>
+          <th scope="col" class="num">{{ document.onhand_label|default:"On shelf" }}</th>
           <th scope="col" class="num">Qty req.</th>
           <th scope="col" class="num">Unit price</th>
           <th scope="col" class="num">Total</th>
@@ -541,7 +541,7 @@
 
     <footer class="sheet-foot">
       <span>{{ document.company_name }} — generated {{ document.generated_display }}</span>
-      <span>{{ document.shop_label|default:"Shelf stock" }}</span>
+      <span>{{ document.shop_label|default:"Stock" }}</span>
     </footer>
   </div>
 

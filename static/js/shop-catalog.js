@@ -281,20 +281,119 @@
     }
   };
 
+  // While the catalog is served from the offline cache the page is locked:
+  // leaving would strand the till on a dead navigation (only this page is
+  // SW-cached), so away-clicks are blocked with a warning and reload /
+  // back / close get the native leave prompt. The lock lifts itself as
+  // soon as a live fetch replaces the cached rows.
+  const LOCK_ESCAPE_MS = 5000;
+  let pageLocked = false;
+  let lastWarnedLink = null;
+  let lastWarnedAt = 0;
+
+  const pushLockToast = (text) => {
+    let host = document.querySelector("[data-workspace-toast]");
+    if (!host) {
+      host = document.createElement("div");
+      host.className = "workspace-toast";
+      host.setAttribute("role", "status");
+      host.setAttribute("aria-live", "polite");
+      host.setAttribute("data-workspace-toast", "");
+      host.innerHTML = '<ul class="message-list workspace-messages"></ul>';
+      (
+        document.querySelector(".workspace-frame") || document.body
+      ).appendChild(host);
+    }
+    host.classList.remove("is-hiding");
+    const list = host.querySelector(".workspace-messages") || host;
+    const item = document.createElement("li");
+    item.className = "workspace-toast__item workspace-toast__item--warning";
+    item.innerHTML = '<span class="workspace-toast__text"></span>';
+    item.querySelector(".workspace-toast__text").textContent = text;
+    list.appendChild(item);
+    window.setTimeout(() => {
+      host.classList.add("is-hiding");
+      window.setTimeout(() => host.remove(), 220);
+    }, 4600);
+  };
+
+  const beforeUnloadGuard = (event) => {
+    event.preventDefault();
+    event.returnValue = "";
+  };
+
+  const setPageLocked = (locked) => {
+    if (pageLocked === locked) return;
+    pageLocked = locked;
+    floor.toggleAttribute("data-catalog-locked", locked);
+    lastWarnedLink = null;
+    // A beforeunload listener kills bfcache, so it only hangs around while
+    // the lock is active.
+    if (locked) window.addEventListener("beforeunload", beforeUnloadGuard);
+    else window.removeEventListener("beforeunload", beforeUnloadGuard);
+  };
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (!pageLocked || event.defaultPrevented) return;
+      const link = event.target?.closest?.("a[href]");
+      if (!link || link.hasAttribute("download")) return;
+      let url;
+      try {
+        url = new URL(link.href, window.location.href);
+      } catch (_err) {
+        return;
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") return;
+      // In-page anchors stay usable.
+      if (
+        url.pathname === window.location.pathname &&
+        url.search === window.location.search
+      ) {
+        return;
+      }
+      const now = Date.now();
+      // Second tap on the same link inside the grace window lets a cashier
+      // who really must leave through — locked, not caged.
+      if (lastWarnedLink === link && now - lastWarnedAt < LOCK_ESCAPE_MS) {
+        lastWarnedLink = null;
+        // Same-tab navigation gets the native prompt too unless we drop the
+        // guard first; a new tab leaves this page open and locked.
+        if (link.target !== "_blank") {
+          window.removeEventListener("beforeunload", beforeUnloadGuard);
+        }
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      lastWarnedLink = link;
+      lastWarnedAt = now;
+      pushLockToast(
+        "You're on a cached catalog — do not leave this page until you reconnect. Tap the link again to leave anyway."
+      );
+    },
+    true
+  );
+
   const syncStaleCatalogHint = () => {
     let hint = floor.querySelector("[data-catalog-stale-banner]");
     if (!floor.hasAttribute("data-catalog-from-cache")) {
       hint?.remove();
+      setPageLocked(false);
       return;
     }
     if (!hint) {
       hint = document.createElement("p");
       hint.className = "shop-floor-catalog-stale-hint";
       hint.setAttribute("data-catalog-stale-banner", "");
-      hint.textContent =
-        "Cached catalog — stock and prices update when you reconnect.";
+      hint.innerHTML =
+        '<i data-lucide="lock" aria-hidden="true"></i>' +
+        "<span>Cached catalog — stock and prices update when you reconnect. Do not leave this page.</span>";
       root.parentNode?.insertBefore(hint, root);
+      if (window.lucide?.createIcons) window.lucide.createIcons();
     }
+    setPageLocked(true);
   };
 
   const notifyRendered = () => {
@@ -512,6 +611,7 @@
 
         if (fromCache) floor.setAttribute("data-catalog-from-cache", "1");
         else floor.removeAttribute("data-catalog-from-cache");
+        syncStaleCatalogHint();
         syncUiAfterRender();
       } catch (_error) {
         // Keep what is already on screen; stop background fill.
@@ -579,6 +679,7 @@
 
       if (fromCache) floor.setAttribute("data-catalog-from-cache", "1");
       else floor.removeAttribute("data-catalog-from-cache");
+      syncStaleCatalogHint();
 
       const localFilter = String(data.localFilter || q || "");
       const { isAppOnline } = await import("./offline/net.js");

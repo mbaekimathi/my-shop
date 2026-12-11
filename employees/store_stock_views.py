@@ -602,7 +602,7 @@ def store_shelf_stock(request):
                 else None
             )
             base = reverse("employees:store_shelf_stock")
-            if req is None:
+            if req is None or req.kind != "shelf":
                 messages.error(request, "That requisition was not found.")
                 return redirect(f"{base}?mode=requisitions")
             action = (request.POST.get("req_action") or "").strip().lower()
@@ -995,7 +995,7 @@ def store_shelf_stock(request):
         )
         base = reverse("employees:store_shelf_stock")
         doc_url = f"{base}?mode=requisition-doc&req={req.pk}" if req else ""
-        if req is None:
+        if req is None or req.kind != "shelf":
             messages.error(request, "That requisition was not found.")
             return redirect(f"{base}?mode=requisitions")
         if req.status not in (
@@ -1087,7 +1087,7 @@ def store_shelf_stock(request):
             else None
         )
         base = reverse("employees:store_shelf_stock")
-        if req is None:
+        if req is None or req.kind != "shelf":
             messages.error(request, "That requisition was not found.")
             return redirect(f"{base}?mode=requisitions")
         document = document_from_requisition(req, get_company_profile())
@@ -1185,6 +1185,7 @@ def store_shelf_stock(request):
                     url_for=lambda row: (
                         f"{base}?mode=requisition-doc&req={row.pk}"
                     ),
+                    kind="shelf",
                 ),
                 "requisition_url": (
                     f"{base}?mode=requisition"

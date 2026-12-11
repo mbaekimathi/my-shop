@@ -8,7 +8,7 @@
   <header class="stock-panel-head">
     <div class="stock-panel-head-top">
       <div>
-        <p class="stock-kicker">Shelf stock · Stock management</p>
+        <p class="stock-kicker">{{ share_kicker|default:"Shelf stock · Stock management" }}</p>
         <h2>{{ share_page_title|default:"Share reports" }}</h2>
         <p>{{ shelf_shop.name|default:"All shops" }} · {{ report_range_label }} · {{ report_period_label }}</p>
       </div>
@@ -86,7 +86,7 @@
         {% if back_url %}
         <a class="stock-report-apply stock-report-apply--ghost" href="{{ back_url }}">
           <i data-lucide="arrow-left" aria-hidden="true"></i>
-          Shelf report
+          {{ back_label|default:"Shelf report" }}
         </a>
         {% endif %}
       </div>

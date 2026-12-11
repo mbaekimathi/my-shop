@@ -173,19 +173,43 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `build_stock_report_pdf`), and Print (`&share=<key>&paper=a4|80|58` →
   `items/movement_report_print.html`; `&estimate=1` returns the A4
   page-count JSON). `mode=share` normalizes to the
-  `stock-management/report` permission; hitting it without `tab=shelf`
-  (or without shelf view access) bounces onto the shelf tab / plain
-  report. The shelf report page links in via a "Share reports" filter
+  `stock-management/report` permission; without `tab=shelf` the same
+  `mode=share` URL is the **item-scope share surface**
+  (`_item_share_reports` → the same `items/stock_shelf_share.html` with
+  `share_kicker`/`back_label` overrides): **Fulfilled transfers**
+  (`StockMovement` REQUEST + `request_status=fulfilled`, counted at
+  `responded_at`, either direction touching an in-scope shop — sender is
+  `movement.shop`, receiver `requested_from_shop`) and **Purchases**
+  (`StockMovementLine`s of `IN` movements minus
+  `items/item_manual_report.py`'s `_NON_PURCHASE_SOURCES` /
+  `_NON_PURCHASE_REASONS`, same per-day index → `&day=` drill-down and
+  Stock-now column from `ShopStock`). Cards are built by the shared
+  `_share_report_card` (extracted from `_shelf_share_documents` —
+  `build_url(share_key, extra)` is the only scope difference:
+  `_shelf_share_url` vs `_item_share_url`). The item report page links
+  in via the same "Share reports" filter button and carries
+  "Fulfilled transfers" / "Purchases" / "Manual reports" in its minimal
+  sidebar (item-scope branch of `sidebar_for_stock_management`'s
+  `minimal` block). The shelf report page links in via a "Share reports" filter
   button (`share_reports_url`) and carries the per-report sidebar
   links — "Issued requisitions" / "Purchases" (`&share=<key>`) sit in
   the shelf report's minimal sidebar (`sidebar_for_stock_management`,
   `active_mode="report"` + shelf scope); the share pages themselves
-  keep a focused Dashboard-only sidebar.
+  keep a focused Dashboard-only sidebar. The **store-management
+  `?page=report` tab** reuses that focused sidebar —
+  `sidebar_for_store_management(active="report", report_params=...)`
+  swaps the Requisitions/Stock in/Reports nav for the same three links
+  (Issued requisitions / Purchases / Manual reports, role-scoped
+  `stock_management_url` targets carrying the current shop + period,
+  `&date=` also forwarded to the manual sheet on a day filter) for
+  `FULL_STOCK_WORKFLOW_ROLES` only — other approver roles (e.g. the
+  shop cashier) keep the normal nav since `mode=share`/`manual-report`
+  would bounce them anyway.
 - **Manual reports** (`?mode=manual-report&tab=shelf`, sidebar "Manual
-  reports" — the link lives only on the shelf report page's minimal
-  sidebar, `?mode=report&tab=shelf`; `_shelf_manual_report_page` in
-  `items/views.py` → `items/manual_report.html`) is the shop's editable
-  daily shelf sheet: one row per live shelf item (a suspended item stays
+  reports" — the link lives on the report page's minimal sidebar;
+  `_manual_report_page` in `items/views.py` → `items/manual_report.html`,
+  `kind=_manual_report_kind("shelf")` binds the shelf backend) is the
+  shop's editable daily shelf sheet: one row per live shelf item (a suspended item stays
   listed only while it already holds a saved line) with Opening (from the
   `balance_after` trail — overridable: clicking the Opening column header
   5× unlocks the cells, and a saved `entry.opening` wins over the system
@@ -270,6 +294,23 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
     which the modal JS uses to reopen on the right day.
   Tests:
   `shops/tests/test_shelf_stock.py::ShelfManualReportTests`.
+- The **shelf usage report** (`?mode=usage-report&tab=shelf`,
+  `_usage_report_page` → `items/usage_report.html`, rows from
+  `build_usage_report_rows` in `items/shelf_manual_report.py`) is the
+  read-only, fully system-filled day sheet: per shelf item it shows
+  Opening / In / Out / Trade out / Usage / Diff / Close — opening and
+  close come from the `balance_after` trail, "in" is the same
+  bucket as the shelf report (no trades/transfers), Usage is the
+  expected consumption from linked-item sales (sold ÷ portions per
+  unit, `_expected_usage_from_sales`), Out is recorded stock-outs
+  minus trade-outs and transfers (`_recorded_stock_out`), and Trade
+  out is the `reason='trade_out'` legs (`_recorded_trade_out`) —
+  shelf stock given out to be used, so it counts on the leaving
+  side: **Diff = (Out + Trade out) − Usage**; positive means more
+  left the shelf than sales explain. Linked rows get an eye button
+  (`data-usage-detail` = `row.detail_json` — display strings only,
+  no Decimals) opening the `usage-detail` modal with the per-target
+  legs and the receipt lines behind the sold qty.
 - The **stock-management item report** (`?mode=report` item tab,
   `_build_item_report_rows` in `items/views.py`) follows the same rule:
   a row appears only when the item had period activity (in / out /
@@ -280,6 +321,26 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   emits only days with activity. The movements page's TYPE=All item
   summary is the exception — it still lists idle stock as a
   current-stock board (`extra_items` → `_group_movement_events_by_item`).
+  The item summary renders shelf-style via
+  `items/partials/stock_item_report_block.html` — metrics strip (Items /
+  On hand / In / Out / Sold from the `item_report` context dict),
+  client-side item filter (`data-item-report-filter`), one flat row per
+  item·shop (per-item subtotal rows are dropped from the page but kept
+  out of `report_rows` anyway), a Total footer, and no pagination (the
+  daily view keeps paginating). The page carries the shared print popup
+  like the shelf report — `?paper=a4|80|58` renders
+  `items/movement_report_print.html` and `?estimate=1` returns the page
+  count JSON, both from `_stock_report_document` (whose non-movements
+  branch now emits `report_numeric_from`/`report_table_title`/
+  `report_table_subtitle`/`item_count` plus a Total row — Start/Close
+  left blank on the daily layout since they chain per day). The item
+  scope's own **Share reports** (`?mode=share` without `tab=shelf`) and
+  **Manual reports** (`?mode=manual-report` without `tab=shelf` →
+  `_manual_report_kind("item")` → `items/item_manual_report.py` +
+  `ItemManualReportEntry`/`ItemManualReportApproval`, scoped to tracked
+  shops; saving needs `stock-management/in`, shelf keeps
+  `my-shop/shelf_stock`) mirror the shelf surfaces — see the Share
+  reports section above.
 - The movements **Type filter** (movements page + the shared shelf/store
   ledger pages) offers Stock in/out, Sale, Transfer, **Transfer in /
   Transfer out**, Return, and **Trade in / Trade out** (multi-select).
@@ -295,10 +356,11 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   trade-labelled receipt sale/return side). Shelf (`register/in/out`)
   and central-store (`in/out/sale/return`) ledger `type_order`s carry
   the two trade keys too; transfers don't exist on those ledgers.
-- **Untracked-item trades** (item `deduct_stock_on_sale` off — the
-  default) write no `StockMovement` at checkout or on trade-in return,
-  so `_build_movement_timeline` also emits **receipt-derived** trade
-  events from `trade_out` / `trade_in` `ShopReceiptLine`s (gated by
+- **Receipt-derived trade events**: trade receipts issued before the
+  per-item switch became enforcement-only wrote no `StockMovement` for
+  untracked items, so `_build_movement_timeline` also emits
+  **receipt-derived** trade events from `trade_out` / `trade_in`
+  `ShopReceiptLine`s (gated by
   `need_trade_receipts`: in/out/return/trade filters or all). Lines
   whose item already has a trade/return movement in the window are
   skipped via `_trade_receipt_movement_coverage` —
@@ -346,10 +408,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   The standalone `pos:sale_create` API has its own Product model and always
   blocks — it does not read this flag. Tests:
   `shops/tests/test_pos_toggle_enforcement.py::PosToggleEnforcementTests::test_block_negative_stock_toggle_gates_overselling`.
-- Per-item sale deduction: `Item.deduct_stock_on_sale` — when off,
-  sales/credit/trade-out don't decrement `ShopStock`/`Item.stock`, returns and
-  trade-ins don't move them either, insufficient-stock checks are skipped, and
-  the item sells past zero. New items register with it OFF and
+- Per-item sale stock enforcement: `Item.deduct_stock_on_sale` — every
+  sale/credit/trade-out decrements `ShopStock`/`Item.stock` (silently, may
+  go negative) and every return/trade-in moves them back regardless of the
+  switch; the switch only controls whether the till **blocks** the sale —
+  on = insufficient/missing stock refuses the checkout (with
+  `block_negative_stock`), off = the item sells past zero while still
+  counting down. New items register with it OFF and
   `sale_tracking_custom=True` (`create_item`), so they never auto-follow the
   company default — switch them on per item. Toggle page: Stock Management → Settings → "Sale
   stock tracking" (`?mode=sale-tracking`, shares the `settings` permission).
@@ -498,6 +563,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   the input with `last_buying_price_display`, and an edited price is
   stored on the requisition line only — never written back to the
   `ShelfItem`.
+  **Item requisitions** (`?mode=requisitions` — no `tab` param) are the
+  same flow on catalog `Item`s: `ShelfRequisition.kind` is `shelf` or
+  `item` (`RequisitionKind`), item-kind lines link `ShelfRequisitionLine.item`
+  instead of `shelf_item` and keep no per-line shop, and numbers run on
+  the `IREQ` prefix (`DOC_NUMBER_PREFIX["item_requisition"]`). In
+  `stock_management` the requisition modes resolve `req_kind` from
+  `tab=shelf` for the inbox, and from the **document's own kind** for
+  `requisition-doc`/`requisition-edit` (a shared link's tab never
+  re-homes a doc). Scope flips to stock-tracking shops
+  (`_shop_stock_tracking_enabled`), the raise/issue gate is
+  `stock-management/in` (shelf keeps `my-shop/shelf_stock`), the picker
+  lists live `Item`s with summed `ShopStock` on-hand ("In stock" label,
+  `item_requisition_context`/`_item_rows`), and the register-shelf-item
+  popover is gated off (`req_can_register`). The sidebar shows "Shelf
+  requisitions" on the shelf tab and "Item requisitions" on item pages,
+  with kind-scoped badges (`_shelf_requisition_badge`/
+  `_item_requisition_badge`); the Store management inbox stays shared
+  across both kinds (kind-aware issue gate `_can_issue_req`, per-kind
+  shops for the editor).
   The **Store management** workspace
   (`/<role>/store-management/` → `employees/store_management_views.py`,
   `employees/store_management.html`, `sidebar_for_store_management`)
@@ -511,6 +595,18 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   (`_store_management_link`) shows for approver roles / shelf viewers
   with a badge counting pending approvals plus submitted docs awaiting
   issue.
+  **Web push**: creating a *pending* requisition fires
+  `web_push.notify_requisition_pending` and every `submit_requisition`
+  fires `web_push.notify_requisition_submitted` (best-effort via
+  `_push_notify` — a send failure never blocks the save). Recipients
+  are the active `_requisition_approver_roles` scoped like the inbox
+  (`_requisition_recipients` in `employees/web_push.py`: company-wide
+  roles get all, shop-scoped roles need an `actionable_shops_for_profile`
+  shop on the doc; raiser / approver excluded respectively), each
+  getting their own role-segmented store-management doc URL
+  (`/<role>/store-management/?page=requisition-doc&req=<pk>`, tag
+  `req-<pk>` so the "submitted" push replaces "awaiting approval").
+  Tests: `employees/tests_web_push.py::RequisitionPushTests`.
 - **Low stock popup** (`low_stock_popup` context →
   `items/partials/stock_low_stock_modal.html` + `stock-low-stock-alert.js`):
   the same alerts also pop up as a `.workspace-modal` (`data-modal=
@@ -561,6 +657,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `closed_by` stays NULL on auto-close.
 - `python manage.py close_overdue_stock_takes` runs the same sweep — schedule it
   (Task Scheduler / cron) if takes must close with zero site traffic.
+- A **closed** take can be reopened from its detail page (`reopen_stock_take`
+  in `items/stock_take.py`, POST `action=reopen_stock_take`): status flips back
+  to `open`, `closed_at`/`closed_by` clear, and pending shops' qtys re-hide.
+  Because the lazy sweep would instantly re-close a take whose deadline has
+  passed, reopening requires a **future** deadline — the detail form asks for
+  one (prefilled with the old value). Once open, the normal Edit panel /
+  `update_stock_take` apply again.
 
 ## Online stock take saved counts (`?mode=online-stock-take`)
 - The URL serves two sheet kinds — `&stock=item` (sellable catalog) and
@@ -1130,17 +1233,20 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
 - Sidebar tabs (`sidebar_for_suppliers`, `?view=`): `all` (merged item+shelf
   suppliers), `items` (Supplier-registry stock-ins), `shelf` (free-text
   shelf stock-in suppliers).
-- The `items` and `shelf` tabs carry an **in-page switch**
-  (`?mode=supplied`, `page.view_tabs` → the shared `.ax-tabs` nav):
-  *Suppliers* (supplier rows → their accounts) vs **Items supplied**
-  (per-item Qty/Amt matrix from supplier-linked stock-in lines → that
-  item's suppliers). `?mode=` only applies to `items`/`shelf`; `all`
-  ignores it. Legacy `?view=supplied` redirects to
-  `?view=items&mode=supplied` (also normalized inside `_build_suppliers`).
+- Every view carries an **in-page switch** (`?mode=supplied`,
+  `page.view_tabs` → the shared `.ax-tabs` nav): *Suppliers* (supplier
+  rows → their accounts) vs **Items supplied** (per-item Qty/Amt matrix
+  from supplier-linked stock-in lines → that item's suppliers). On the
+  `all` view the supplied matrix merges catalog + shelf items across all
+  filtered shops (rows keyed `("item"/"shelf", pk)`; `isinstance(item,
+  ShelfItem)` picks the `shelf-items/` link + category-or-unit sub).
+  Legacy `?view=supplied` redirects to `?view=items&mode=supplied` (also
+  normalized inside `_build_suppliers`).
 - The picked tab **and mode stick in the session**: `analytics_section`
   saves `suppliers_view` + `suppliers_mode` whenever `?view=` is present
   and redirects a bare `/suppliers/` visit to the saved pair
-  (`?view=all` opts back out). `page.view` + `page.list_mode` drive hidden
+  (`?view=all` with no mode opts back out; `all` + supplied restores as
+  `?view=all&mode=supplied`). `page.view` + `page.list_mode` drive hidden
   `view`/`mode` inputs in the shared filter form so Apply keeps both.
 - **Items supplied** rows link to `/…/analytics/suppliers/items/<item_id>/`
   (`analytics_item_suppliers` → `build_item_suppliers_page`); shelf rows
@@ -1707,6 +1813,14 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `CATALOG_CACHE_OFFLINE_TTL_SECONDS` (cache is only read offline / on network
   error); queued sales decrement on-card stock via
   `rebuildPendingSalesFromQueue` + `pendingQuantitiesForShop`.
+  While the shop-floor catalog is rendered from cache
+  (`data-catalog-from-cache`), `shop-catalog.js` locks the page
+  (`data-catalog-locked`): away-clicks on `a[href]` are blocked with a
+  workspace toast (a second tap within 5s lets the same link through — the
+  page is locked, not a cage) and a `beforeunload` guard warns on
+  reload/back/close. The guard is only attached while locked (a live
+  `beforeunload` listener kills bfcache) and the lock lifts when a live
+  fetch replaces the cached rows.
 - Offline checkout: `queueOperation("complete_shop_checkout", …)` (same
   `client_id` as the online attempt → idempotent replay). M-Pesa STK without a
   completed `stk_payment_id` refuses to queue. Staff codes verify against a
@@ -2468,11 +2582,21 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `?mode=request&tab=shelf&flow=trade_out`; `stock-shelf.js` pre-checks the
   `?flow=` radio, and the view passes `active_mode="shelf-trade"` so the
   Trade tab highlights instead of Transfer (the single sidebar link stays
-  active on every shelf workspace page). The non-tab shelf scope
-  (`shelf_scope` without `tab=shelf`) keeps separate sidebar links.
-- The stock-management shelf sidebar links "Shelf stock trade" →
-  `?mode=request&tab=shelf&flow=trade_out` (non-tab `shelf_scope` only,
-  gated by the `request` permission).
+  active on every shelf workspace page).
+- The item tab works the same way: `sidebar_for_stock_management`
+  collapses the item in / out / transfer links into the single "Item
+  stock" / "Current Stock" entry for every `FULL_STOCK_WORKFLOW_ROLES`
+  sidebar, and the page's own "Do with stock" dropdown
+  (`item_action_tabs` context, built by `_item_stock_action_tabs` in
+  `items/views.py`: Current stock / Stock in / Stock out / Transfer —
+  a shelf-only `shelf_scope` flips the labels to "On the shelf" and adds
+  Trade → `?mode=request&flow=trade_out`, matching the links the sidebar
+  used to carry) switches the flows on view / in / out / request pages.
+  The template renders `stock_action_tabs` (whichever list applies) in
+  the view toolbar and in the `.stock-shop-bar` on action pages;
+  `data-stock-action-nav` in `stock-bulk.js` navigates on change. The
+  transfer page keeps its focused sidebar (Transfer audits / Activity
+  analytics).
 - The shelf flow panel shows a **Cost** column — `cell.unit_cost` /
   `unit_cost_display` from `_shelf_view_matrix`, computed FIFO by
   `_fifo_unit_cost` (oldest surviving batch's price; a price-less in

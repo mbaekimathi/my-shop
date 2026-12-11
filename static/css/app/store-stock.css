@@ -3944,3 +3944,82 @@ button.manual-report-open {
     justify-content: center;
   }
 }
+
+/* Usage report — linked-sales detail */
+.usage-eye-btn {
+  padding: 0.3rem 0.5rem;
+  min-width: 0;
+}
+
+.usage-eye-btn i {
+  width: 1rem;
+  height: 1rem;
+}
+
+.usage-detail-dialog {
+  width: min(46rem, 94vw);
+}
+
+.usage-detail-lead {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.usage-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 0.9rem 1.15rem 1.15rem;
+}
+
+.usage-detail-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.usage-detail-heading i {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.usage-detail-table-wrap {
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  overflow: auto;
+}
+
+.usage-detail-table {
+  width: 100%;
+  font-size: 0.82rem;
+}
+
+.usage-detail-table th,
+.usage-detail-table td {
+  padding: 0.45rem 0.7rem;
+  white-space: nowrap;
+}
+
+.usage-detail-table tbody td:first-child {
+  white-space: normal;
+}
+
+.usage-detail-used {
+  font-weight: 700;
+  color: var(--ss-accent-ink);
+}
+
+.usage-detail-empty {
+  margin: 0.4rem 0 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}

@@ -38,7 +38,7 @@
     if (!badge) return;
     badge.classList.remove("is-ok", "is-off");
     badge.classList.add(enabled ? "is-ok" : "is-off");
-    badge.textContent = enabled ? "Auto-deduct" : "Manual";
+    badge.textContent = enabled ? "Enforced" : "Silent";
     row.dataset.tracked = enabled ? "1" : "0";
   };
 

@@ -462,7 +462,7 @@ def _resolve_item(item_id) -> Item:
 
 
 def set_item_stock_count_enabled(*, item_id, enabled: bool, actor=None) -> Item:
-    """Toggle whether POS sales/returns move this item's StoreStock count.
+    """Toggle whether the till enforces this item's stock counts on sale.
 
     Kept in sync with the Sale stock tracking pick: flipping the item-stock
     page switch also flips deduct_stock_on_sale and marks the item custom so
@@ -612,19 +612,16 @@ def record_store_receipt_movement(
 ) -> StoreStockMovement:
     """Mirror a shop-floor receipt line into the central store ledger.
 
-    Called while POS item stock tracking is on: sales / trade outs / trade-in
+    Called while POS stock tracking is on: sales / trade outs / trade-in
     returns deduct (OUT); trade ins, trade exchanges and customer returns add
     back (IN). Unlike record_store_stock_out this never blocks on the store
     balance — the shop floor stock check is authoritative — so the store
     quantity can go negative when the item was never stocked into the
-    central store.
+    central store. Items whose sale-tracking switch is off still mirror: the
+    switch only controls whether the till blocks the sale, not whether the
+    receipt moves stock.
     """
-    if item is None or not getattr(item, "stock_count_enabled", True) or not getattr(
-        item, "deduct_stock_on_sale", True
-    ):
-        # Item opted out of stock counting on the item-stock page (or of sale
-        # deduction on the stock tracking page) — its counts are manual only;
-        # POS receipts don't move them.
+    if item is None:
         return None
     if actor is None or not getattr(actor, "pk", None):
         raise ValidationError("Sign in to update store stock.")

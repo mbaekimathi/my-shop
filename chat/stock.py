@@ -69,14 +69,8 @@ def _mirror_store_movement(
     shop floor stock check is authoritative — so the store balance can go
     negative when the item was never stocked into the central store.
     """
-    if (
-        not employee_id
-        or not getattr(item, "stock_count_enabled", True)
-        or not getattr(item, "deduct_stock_on_sale", True)
-    ):
-        # Movements need an actor; items with stock counting switched off on
-        # the item-stock page (or sale deduction off on the stock tracking
-        # page) are manual-only and don't move on sales.
+    if not employee_id:
+        # Movements need an actor.
         return
     stock, _ = StoreStock.objects.select_for_update().get_or_create(
         item_id=item.pk, defaults={"quantity": ZERO_QTY}
@@ -2037,22 +2031,30 @@ def create_sale(me, raw_lines, *, payment_method, cash_amount=None,
         if kind == "quotation":
             # Quotations never touch stock or serials.
             continue
-        if getattr(item, "deduct_stock_on_sale", True):
-            stock = line["shop_stock"]
-            stock.quantity = _quantize_qty(stock.quantity) - line["quantity"]
-            stock.save(update_fields=["quantity", "updated_at"])
-            item.stock = max(ZERO_QTY, _quantize_qty(item.stock) - line["quantity"])
-            item.save(update_fields=["stock"])
-            if track_store:
-                _mirror_store_movement(
-                    item=item,
-                    qty=line["quantity"],
-                    mode="out",
-                    employee_id=employee_id,
-                    note=(
-                        f"{receipt.receipt_number} · {receipt_label(kind)} · {me.name}"
-                    ),
-                )
+        stock = line.get("shop_stock")
+        if stock is None:
+            # Untracked items skip the stock check in _parse_lines, so they
+            # can arrive with no row — deduct into a fresh one (may go
+            # negative) instead of blocking.
+            stock, _ = ShopStock.objects.select_for_update().get_or_create(
+                shop_id=me.pk,
+                item_id=item.pk,
+                defaults={"quantity": ZERO_QTY},
+            )
+        stock.quantity = _quantize_qty(stock.quantity) - line["quantity"]
+        stock.save(update_fields=["quantity", "updated_at"])
+        item.stock = max(ZERO_QTY, _quantize_qty(item.stock) - line["quantity"])
+        item.save(update_fields=["stock"])
+        if track_store:
+            _mirror_store_movement(
+                item=item,
+                qty=line["quantity"],
+                mode="out",
+                employee_id=employee_id,
+                note=(
+                    f"{receipt.receipt_number} · {receipt_label(kind)} · {me.name}"
+                ),
+            )
         if item.track_serial_number:
             for s in ItemSerial.objects.select_for_update().filter(
                 item_id=item.pk,
@@ -2639,9 +2641,7 @@ def _reopen_cancelled_receipt(shop, receipt, *, pos):
         if returned <= 0 and not returned_serials:
             continue
         item = items.get(line.item_id)
-        if track and item is not None and getattr(
-            item, "deduct_stock_on_sale", True
-        ):
+        if track and item is not None:
             qty = returned or _quantize_qty(len(returned_serials))
             stock = stock_map.get(line.item_id)
             if stock is None:
@@ -3238,26 +3238,25 @@ def return_receipt_items(
         stock = stock_by_item.get(item.pk)
         if stock is None:
             continue
-        if getattr(item, "deduct_stock_on_sale", True):
-            return_unit_cost = _money(line.unit_cost)
-            stock.average_cost = weighted_average_cost(
-                old_qty=stock.quantity,
-                old_avg=stock.average_cost,
-                in_qty=qty,
-                in_price=return_unit_cost,
-            )
-            stock.quantity = _quantize_qty(stock.quantity) + qty
-            stock.save(update_fields=["quantity", "average_cost", "updated_at"])
-            item.stock = _quantize_qty(item.stock) + qty
-            item.save(update_fields=["stock"])
-            movement_lines.append(
-                {
-                    "item": item,
-                    "qty": qty,
-                    "unit_cost": return_unit_cost,
-                    "serial_numbers": serials,
-                }
-            )
+        return_unit_cost = _money(line.unit_cost)
+        stock.average_cost = weighted_average_cost(
+            old_qty=stock.quantity,
+            old_avg=stock.average_cost,
+            in_qty=qty,
+            in_price=return_unit_cost,
+        )
+        stock.quantity = _quantize_qty(stock.quantity) + qty
+        stock.save(update_fields=["quantity", "average_cost", "updated_at"])
+        item.stock = _quantize_qty(item.stock) + qty
+        item.save(update_fields=["stock"])
+        movement_lines.append(
+            {
+                "item": item,
+                "qty": qty,
+                "unit_cost": return_unit_cost,
+                "serial_numbers": serials,
+            }
+        )
         if serials:
             for serial_no in serials:
                 obj = row["serial_objects"].get(serial_no)
@@ -3952,9 +3951,7 @@ def create_trade(me, raw_lines, *, kind, client_name="", client_phone="",
     )
 
     movement = None
-    if track_stock and any(
-        getattr(line["item"], "deduct_stock_on_sale", True) for line in lines
-    ):
+    if track_stock and lines:
         if kind == "trade_out":
             movement_notes = f"Trade out {receipt.receipt_number}"
         else:
@@ -3985,7 +3982,7 @@ def create_trade(me, raw_lines, *, kind, client_name="", client_phone="",
         if not track_stock:
             continue
         qty = _quantize_qty(line["quantity"])
-        if movement is not None and getattr(item, "deduct_stock_on_sale", True):
+        if movement is not None:
             StockMovementLine.objects.create(
                 movement_id=movement.pk,
                 item_id=item.pk,
@@ -4000,19 +3997,24 @@ def create_trade(me, raw_lines, *, kind, client_name="", client_phone="",
                 serial_numbers=line.get("serials") or [],
             )
         if kind == "trade_out":
-            if getattr(item, "deduct_stock_on_sale", True):
-                stock = line["shop_stock"]
-                stock.quantity = _quantize_qty(stock.quantity) - qty
-                stock.save(update_fields=["quantity", "updated_at"])
-                item.stock = max(ZERO_QTY, _quantize_qty(item.stock) - qty)
-                item.save(update_fields=["stock"])
-                _mirror_store_movement(
-                    item=item,
-                    qty=qty,
-                    mode="out",
-                    employee_id=employee_id,
-                    note=f"{receipt.receipt_number} · Trade out · {me.name}",
+            stock = line.get("shop_stock")
+            if stock is None:
+                stock, _ = ShopStock.objects.select_for_update().get_or_create(
+                    shop_id=me.pk,
+                    item_id=item.pk,
+                    defaults={"quantity": ZERO_QTY},
                 )
+            stock.quantity = _quantize_qty(stock.quantity) - qty
+            stock.save(update_fields=["quantity", "updated_at"])
+            item.stock = max(ZERO_QTY, _quantize_qty(item.stock) - qty)
+            item.save(update_fields=["stock"])
+            _mirror_store_movement(
+                item=item,
+                qty=qty,
+                mode="out",
+                employee_id=employee_id,
+                note=f"{receipt.receipt_number} · Trade out · {me.name}",
+            )
             if item.track_serial_number:
                 for s in ItemSerial.objects.select_for_update().filter(
                     item_id=item.pk,
@@ -4049,31 +4051,30 @@ def create_trade(me, raw_lines, *, kind, client_name="", client_phone="",
                     )
             if to_create:
                 ItemSerial.objects.bulk_create(to_create)
-            if getattr(item, "deduct_stock_on_sale", True):
-                stock = line.get("shop_stock")
-                if stock is None:
-                    stock, _ = ShopStock.objects.select_for_update().get_or_create(
-                        shop_id=me.pk,
-                        item_id=item.pk,
-                        defaults={"quantity": ZERO_QTY},
-                    )
-                stock.average_cost = weighted_average_cost(
-                    old_qty=stock.quantity,
-                    old_avg=stock.average_cost,
-                    in_qty=qty,
-                    in_price=line["unit_cost"],
+            stock = line.get("shop_stock")
+            if stock is None:
+                stock, _ = ShopStock.objects.select_for_update().get_or_create(
+                    shop_id=me.pk,
+                    item_id=item.pk,
+                    defaults={"quantity": ZERO_QTY},
                 )
-                stock.quantity = _quantize_qty(stock.quantity) + qty
-                stock.save(update_fields=["quantity", "average_cost", "updated_at"])
-                item.stock = _quantize_qty(item.stock) + qty
-                item.save(update_fields=["stock"])
-                _mirror_store_movement(
-                    item=item,
-                    qty=qty,
-                    mode=MOVEMENT_IN,
-                    employee_id=employee_id,
-                    note=f"{receipt.receipt_number} · Trade in · {me.name}",
-                )
+            stock.average_cost = weighted_average_cost(
+                old_qty=stock.quantity,
+                old_avg=stock.average_cost,
+                in_qty=qty,
+                in_price=line["unit_cost"],
+            )
+            stock.quantity = _quantize_qty(stock.quantity) + qty
+            stock.save(update_fields=["quantity", "average_cost", "updated_at"])
+            item.stock = _quantize_qty(item.stock) + qty
+            item.save(update_fields=["stock"])
+            _mirror_store_movement(
+                item=item,
+                qty=qty,
+                mode=MOVEMENT_IN,
+                employee_id=employee_id,
+                note=f"{receipt.receipt_number} · Trade in · {me.name}",
+            )
     return receipt, lines
 
 

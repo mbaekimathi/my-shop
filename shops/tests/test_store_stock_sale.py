@@ -127,13 +127,14 @@ class StoreStockSaleMirrorTests(TestCase):
         self.assertIn(result["receipt"].receipt_number, movement.note)
         self.assertIn(self.shop.name, movement.note)
 
-    def test_sale_on_counted_out_item_leaves_store_stock(self):
+    def test_sale_on_counted_out_item_still_mirrors_store_stock(self):
+        # The switch only controls till enforcement — the receipt still
+        # deducts shop stock and mirrors into the central store count.
         self._checkout(self.opted_out, qty="4", price="70.00")
-        self.assertEqual(self._store_qty(self.opted_out), Decimal("20.000"))
-        self.assertFalse(
-            StoreStockMovement.objects.filter(item=self.opted_out).exists()
-        )
-        # Shop floor stock still deducts — only the store count is opted out.
+        self.assertEqual(self._store_qty(self.opted_out), Decimal("16.000"))
+        movement = StoreStockMovement.objects.get(item=self.opted_out)
+        self.assertEqual(movement.movement_type, "out")
+        self.assertEqual(movement.source, "pos")
         stock = ShopStock.objects.get(shop=self.shop, item=self.opted_out)
         self.assertEqual(stock.quantity, Decimal("16.000"))
 
@@ -145,9 +146,9 @@ class StoreStockSaleMirrorTests(TestCase):
 
         set_item_stock_count_enabled(item_id=self.item.pk, enabled=False)
         self._checkout(self.item, qty="2")
-        self.assertEqual(self._store_qty(self.item), Decimal("19.000"))
+        self.assertEqual(self._store_qty(self.item), Decimal("17.000"))
 
-        # Re-enabling reconciles the sale that sold while counting was off.
+        # Re-enabling finds nothing owed — the off sale already mirrored.
         set_item_stock_count_enabled(
             item_id=self.item.pk, enabled=True, actor=self.profile
         )

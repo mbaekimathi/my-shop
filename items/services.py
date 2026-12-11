@@ -2518,10 +2518,11 @@ def sync_sale_tracking_defaults() -> int:
 
     Items never toggled by hand (``sale_tracking_custom=False``) follow
     ``CompanyPosSettings.enable_stock_tracking``: when the default is on the
-    item tracks sale stock too, when off it stops. Manual picks are left
-    alone. The central-store count flag (``stock_count_enabled``) moves with
-    it — the item-stock page and the Sale stock tracking page drive the same
-    switch. Returns the number of items updated.
+    item enforces sale stock too, when off it sells without blocking (still
+    deducting silently). Manual picks are left alone. The central-store count
+    flag (``stock_count_enabled``) moves with it — the item-stock page and
+    the Sale stock tracking page drive the same switch. Returns the number
+    of items updated.
     """
     from shops.services import get_company_pos_settings
 

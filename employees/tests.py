@@ -2952,7 +2952,13 @@ class DashboardSidebarLinkTests(TestCase):
             ]
         ]
         manager_sidebar = sidebar_for_role_dashboard(EmployeeRole.SHOP_MANAGER)
-        manager_labels = [item["label"] for item in manager_sidebar["primary"]]
+        # IT support drops the Store management workspace link on the
+        # dashboard (its group header already covers the stock pages).
+        manager_labels = [
+            item["label"]
+            for item in manager_sidebar["primary"]
+            if item["label"] != "Store management"
+        ]
         self.assertEqual(manager_labels, it_labels)
         self.assertNotIn("Stock Management", manager_labels)
         self.assertNotIn("Communications", manager_labels)

@@ -20850,10 +20850,8 @@ def _shelf_supplier_rows(*, shop_ids, shops, start, end, status_key, role, query
     return rows, stats, shop_totals
 
 
-def _merged_supplier_rows(
-    *, item_entries, shelf_entries, shops, status_key, role, query
-):
-    """Combine item + shelf supplier entries into one merged matrix."""
+def _merged_supplier_entries(item_entries, shelf_entries) -> dict:
+    """Item + shelf supplier entries → one identity-keyed dict."""
     merged: dict[tuple, dict] = {}
     for entry in list(item_entries.values()) + list(shelf_entries.values()):
         supplier = entry["supplier"]
@@ -20877,6 +20875,14 @@ def _merged_supplier_rows(
                 prev[2] + Decimal(paid or 0),
             )
         target["priority"] = min(target["priority"], entry["priority"])
+    return merged
+
+
+def _merged_supplier_rows(
+    *, item_entries, shelf_entries, shops, status_key, role, query
+):
+    """Combine item + shelf supplier entries into one merged matrix."""
+    merged = _merged_supplier_entries(item_entries, shelf_entries)
 
     suppliers = [entry["supplier"] for entry in merged.values()]
     by_pk = {
@@ -21182,6 +21188,7 @@ def _build_suppliers(filters):
         view, mode = "items", "supplied"
     if view not in ("items", "shelf"):
         view = ""
+    if mode != "supplied":
         mode = ""
     supplied_mode = mode == "supplied"
 
@@ -21364,6 +21371,92 @@ def _build_suppliers(filters):
                 pager=shelf_supplied_pager,
             )
         )
+    elif supplied_mode:
+        # The merged "all" view's supplied mode — catalog + shelf items in
+        # one matrix over every filtered shop.
+        merged_supplied = {
+            ("item", key): entry
+            for key, entry in (
+                _item_supplied_data(
+                    shop_ids=[shop.pk for shop in item_shops],
+                    start=start,
+                    end=end,
+                    status_key=status_key,
+                )
+                if item_shops
+                else {}
+            ).items()
+        }
+        for key, entry in (
+            _shelf_supplied_data(
+                shop_ids=[shop.pk for shop in shelf_shops],
+                start=start,
+                end=end,
+                status_key=status_key,
+            )
+            if shelf_shops
+            else {}
+        ).items():
+            merged_supplied[("shelf", key)] = entry
+        supplied_rows = _item_supplied_rows(
+            entries=merged_supplied,
+            shops=shops,
+            role=role,
+            query=query,
+            url_for=lambda item: (
+                shelf_item_suppliers_url(role, item.pk, query=query)
+                if isinstance(item, ShelfItem)
+                else item_suppliers_url(role, item.pk, query=query)
+            ),
+            sub_of=lambda item: (
+                (item.category or item.unit or "")
+                if isinstance(item, ShelfItem)
+                else item.category
+            ),
+        )
+        supplied_rows, supplied_pager = _page_table_rows(
+            supplied_rows,
+            filters,
+            searchable=True,
+            tail_rows=1 if supplied_rows else 0,
+        )
+        # The summary board keeps supplier stats — it is the payment context
+        # the items list is meant to reach.
+        merged_entries = _merged_supplier_entries(item_entries, shelf_entries)
+        view_stats = _supplier_ledger_stats(
+            [entry["supplier"] for entry in merged_entries.values()],
+            {
+                entry["supplier"].pk: _supplier_status_cells(
+                    entry["cells"], status_key
+                )
+                for entry in merged_entries.values()
+            },
+        )
+        for key in stats:
+            stats[key] += view_stats[key]
+        for cells_map in (
+            _supplier_status_cells(entry["cells"], status_key)
+            for entry in merged_entries.values()
+        ):
+            balance_shop_ids.update(
+                shop_id
+                for shop_id, (_entries, amount) in cells_map.items()
+                if Decimal(amount or 0) > 0
+            )
+        spec = _items_supplied_view_spec(status_key, period_label)
+        tables.append(
+            _table(
+                "Items supplied by shop",
+                _item_supplied_pair_columns(shops),
+                supplied_rows,
+                empty=spec["empty"],
+                footnote=spec["footnote"],
+                shop_grid=True,
+                searchable=True,
+                table_class="ax-table--suppliers",
+                pager=supplied_pager,
+            )
+        )
     elif view == "items":
         rows, view_stats, shop_totals = _rows_from(
             item_entries, mode_shops=item_shops
@@ -21465,7 +21558,9 @@ def _build_suppliers(filters):
         )
 
     if supplied_mode:
-        scope = "Items supplied" if view == "items" else "Shelf items supplied"
+        scope = (
+            "Shelf items supplied" if view == "shelf" else "Items supplied"
+        )
     elif view == "items":
         scope = "Item suppliers"
     elif view == "shelf":
@@ -21477,7 +21572,7 @@ def _build_suppliers(filters):
     else:
         scope = "Stock suppliers"
     if supplied_mode:
-        noun = "Items" if view == "items" else "Shelf items"
+        noun = "Shelf items" if view == "shelf" else "Items"
         if status_key == "all":
             lead = (
                 f"{noun} supplied in {period_label}. "
@@ -21537,20 +21632,19 @@ def _build_suppliers(filters):
             "not paid first"
         )
 
-    view_tabs = []
-    if view in ("items", "shelf"):
-        view_tabs = [
-            {
-                "label": "Suppliers",
-                "href": _supplier_mode_href(query, view, ""),
-                "active": not supplied_mode,
-            },
-            {
-                "label": "Items supplied",
-                "href": _supplier_mode_href(query, view, "supplied"),
-                "active": supplied_mode,
-            },
-        ]
+    tab_view = view or "all"
+    view_tabs = [
+        {
+            "label": "Suppliers",
+            "href": _supplier_mode_href(query, tab_view, ""),
+            "active": not supplied_mode,
+        },
+        {
+            "label": "Items supplied",
+            "href": _supplier_mode_href(query, tab_view, "supplied"),
+            "active": supplied_mode,
+        },
+    ]
 
     return {
         "headline": "All suppliers",

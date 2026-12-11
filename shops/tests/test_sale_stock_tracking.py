@@ -121,20 +121,23 @@ class SaleStockTrackingTests(TestCase):
         self.item.refresh_from_db()
         self.assertEqual(self.item.stock, Decimal("7.000"))
 
-    def test_sale_on_untracked_item_does_not_deduct(self):
+    def test_sale_on_untracked_item_still_deducts_silently(self):
+        # Tracking off = silent deduction: the count moves but the sale is
+        # never blocked.
         self._checkout(self.untracked, qty="2", price="20.00")
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
         self.untracked.refresh_from_db()
-        self.assertEqual(self.untracked.stock, Decimal("5.000"))
-        self.assertFalse(
-            StoreStockMovement.objects.filter(item=self.untracked).exists()
-        )
+        self.assertEqual(self.untracked.stock, Decimal("3.000"))
+        movement = StoreStockMovement.objects.get(item=self.untracked)
+        self.assertEqual(movement.movement_type, "out")
+        self.assertEqual(movement.source, "pos")
 
     def test_untracked_item_sells_past_stock_on_hand(self):
-        # Only 5 on hand — an untracked item still sells 8 with no block.
+        # Only 5 on hand — an untracked item still sells 8 with no block,
+        # and the count goes negative.
         result = self._checkout(self.untracked, qty="8", price="20.00")
         self.assertEqual(result["receipt"].lines.get().quantity, Decimal("8.000"))
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("-3.000"))
 
     def test_tracked_item_still_blocks_insufficient_stock(self):
         from django.core.exceptions import ValidationError
@@ -142,16 +145,19 @@ class SaleStockTrackingTests(TestCase):
         with self.assertRaises(ValidationError):
             self._checkout(self.item, qty="11")
 
-    def test_toggle_flag_controls_deduction(self):
+    def test_toggle_flag_controls_blocking_not_deduction(self):
+        from django.core.exceptions import ValidationError
+
         self.untracked.deduct_stock_on_sale = True
         self.untracked.save(update_fields=["deduct_stock_on_sale"])
-        self._checkout(self.untracked, qty="2", price="20.00")
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
+        with self.assertRaises(ValidationError):
+            self._checkout(self.untracked, qty="6", price="20.00")
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
 
         self.untracked.deduct_stock_on_sale = False
         self.untracked.save(update_fields=["deduct_stock_on_sale"])
-        self._checkout(self.untracked, qty="2", price="20.00")
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
+        self._checkout(self.untracked, qty="6", price="20.00")
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("-1.000"))
 
     def _enable_tracking_and_backfill(self, item):
         from items.services import backfill_item_sale_stock
@@ -161,9 +167,9 @@ class SaleStockTrackingTests(TestCase):
         item.save(update_fields=["deduct_stock_on_sale", "stock_count_enabled"])
         return backfill_item_sale_stock(item, actor=self.profile)
 
-    def test_backfill_deducts_untracked_credit_sale(self):
-        # A tracked sale first — its POS mirror movement marks the point
-        # after which un-mirrored receipt lines are known to be untracked.
+    def test_backfill_skips_silently_tracked_credit_sale(self):
+        # An off-item credit sale already deducts and writes its POS mirror,
+        # so enabling tracking finds nothing left to reconcile.
         self._checkout(self.item, qty="1")
         complete_shop_checkout(
             shop=self.shop,
@@ -176,11 +182,10 @@ class SaleStockTrackingTests(TestCase):
                 "lines": [{"id": self.untracked.pk, "qty": "2", "price": "20.00"}],
             },
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
 
         summary = self._enable_tracking_and_backfill(self.untracked)
-        self.assertEqual(summary["lines"], 1)
-        self.assertEqual(summary["units_out"], Decimal("2"))
+        self.assertEqual(summary["lines"], 0)
         self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
         self.untracked.refresh_from_db()
         self.assertEqual(self.untracked.stock, Decimal("3.000"))
@@ -197,9 +202,9 @@ class SaleStockTrackingTests(TestCase):
             StoreStockMovement.objects.filter(item=self.item).count(), 1
         )
 
-    def test_backfill_deducts_full_qty_when_return_restocked(self):
-        # Untracked sale, then a tracked return: the restock added stock the
-        # sale never removed, so the backfill deducts the full sold qty.
+    def test_backfill_skips_silently_tracked_sale_after_restock(self):
+        # Off-item sale deducts 4 (5→1); a return restocks 1 (→2). Enabling
+        # finds the issue-side mirror and leaves the counts alone.
         self._checkout(self.item, qty="1")
         result = self._checkout(self.untracked, qty="4", price="20.00")
         line = result["receipt"].lines.get()
@@ -217,17 +222,17 @@ class SaleStockTrackingTests(TestCase):
                 "lines": [{"line_id": line.pk, "qty": "1"}],
             },
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("6.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("2.000"))
 
         from items.services import backfill_item_sale_stock
 
         summary = backfill_item_sale_stock(self.untracked, actor=self.profile)
-        self.assertEqual(summary["lines"], 1)
+        self.assertEqual(summary["lines"], 0)
         self.assertEqual(self._shop_qty(self.untracked), Decimal("2.000"))
         self.untracked.refresh_from_db()
         self.assertEqual(self.untracked.stock, Decimal("2.000"))
 
-    def test_backfill_adds_untracked_trade_in(self):
+    def test_backfill_skips_silently_tracked_trade_in(self):
         self._checkout(self.item, qty="1")
         complete_shop_checkout(
             shop=self.shop,
@@ -240,16 +245,15 @@ class SaleStockTrackingTests(TestCase):
                 "lines": [{"id": self.untracked.pk, "qty": 2, "price": "100.00"}],
             },
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("7.000"))
 
         summary = self._enable_tracking_and_backfill(self.untracked)
-        self.assertEqual(summary["lines"], 1)
-        self.assertEqual(summary["units_in"], Decimal("2"))
+        self.assertEqual(summary["lines"], 0)
         self.assertEqual(self._shop_qty(self.untracked), Decimal("7.000"))
         self.untracked.refresh_from_db()
         self.assertEqual(self.untracked.stock, Decimal("7.000"))
 
-    def test_return_of_untracked_item_does_not_restock(self):
+    def test_return_of_untracked_item_restocks(self):
         result = self._checkout(self.untracked, qty="2", price="20.00")
         line = result["receipt"].lines.get()
         return_shop_receipt_items(
@@ -261,11 +265,11 @@ class SaleStockTrackingTests(TestCase):
                 "lines": [{"line_id": line.pk, "qty": "1"}],
             },
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("4.000"))
         self.untracked.refresh_from_db()
-        self.assertEqual(self.untracked.stock, Decimal("5.000"))
+        self.assertEqual(self.untracked.stock, Decimal("4.000"))
 
-    def test_trade_in_on_untracked_item_does_not_add_stock(self):
+    def test_trade_in_on_untracked_item_still_adds_stock(self):
         complete_shop_checkout(
             shop=self.shop,
             profile=self.profile,
@@ -277,11 +281,11 @@ class SaleStockTrackingTests(TestCase):
                 "lines": [{"id": self.untracked.pk, "qty": 2, "price": "100.00"}],
             },
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("7.000"))
         self.untracked.refresh_from_db()
-        self.assertEqual(self.untracked.stock, Decimal("5.000"))
+        self.assertEqual(self.untracked.stock, Decimal("7.000"))
 
-    def test_trade_out_on_untracked_item_does_not_deduct(self):
+    def test_trade_out_on_untracked_item_still_deducts(self):
         complete_shop_checkout(
             shop=self.shop,
             profile=self.profile,
@@ -293,17 +297,19 @@ class SaleStockTrackingTests(TestCase):
                 "lines": [{"id": self.untracked.pk, "qty": 2, "price": "20.00"}],
             },
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
         self.untracked.refresh_from_db()
-        self.assertEqual(self.untracked.stock, Decimal("5.000"))
+        self.assertEqual(self.untracked.stock, Decimal("3.000"))
 
     def test_untracked_item_without_stock_row_sells(self):
-        # An untracked item that was never stocked still sells at the till.
+        # An untracked item that was never stocked still sells at the till —
+        # a stock row is created and counted down into the negative.
         ShopStock.objects.filter(shop=self.shop, item=self.untracked).delete()
         result = self._checkout(self.untracked, qty="2", price="20.00")
         self.assertEqual(result["receipt"].lines.get().quantity, Decimal("2.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("-2.000"))
         self.untracked.refresh_from_db()
-        self.assertEqual(self.untracked.stock, Decimal("5.000"))
+        self.assertEqual(self.untracked.stock, Decimal("3.000"))
 
     def test_catalog_flags_untracked_item_and_lists_it_at_zero(self):
         # Untracked items stay on the floor even at zero recorded stock.
@@ -346,18 +352,21 @@ class SaleStockTrackingTests(TestCase):
             pos.save(update_fields=["enable_stock_tracking", "updated_at"])
             _invalidate_pos_settings_cache()
 
-    def test_cancel_and_reopen_untracked_item_keeps_stock(self):
+    def test_cancel_and_reopen_untracked_item_reverses_stock(self):
+        # Off items still count: the sale deducts (−2), the cancel restocks
+        # (+2), the reopen deducts again (−2 → 3).
         result = self._checkout(self.untracked, qty="2", price="20.00")
         receipt = result["receipt"]
         cancel_pending_shop_receipt(
             shop=self.shop, receipt_id=receipt.pk, actor=self.profile
         )
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
         reopen_cancelled_shop_receipt(
             shop=self.shop, receipt_id=receipt.pk, actor=self.profile
         )
-        self.assertEqual(self._shop_qty(self.untracked), Decimal("5.000"))
+        self.assertEqual(self._shop_qty(self.untracked), Decimal("3.000"))
         self.untracked.refresh_from_db()
-        self.assertEqual(self.untracked.stock, Decimal("5.000"))
+        self.assertEqual(self.untracked.stock, Decimal("3.000"))
 
 
 class SaleStockTrackingPageTests(TestCase):

@@ -1,0 +1,194 @@
+{% load stock_visibility %}
+{% comment %}
+Item-stock report block — the catalog (POS) stock period summary, same
+flat layout as the shelf report. Expects: item_report, item_report_totals,
+item_report_group_by_shop, report_period_label.
+{% endcomment %}
+<section class="store-stock-panel store-stock-panel--list stock-item-report" aria-labelledby="item-report-title" data-item-report>
+  <div class="shelf-report-head">
+    <div class="shelf-report-head-copy">
+      <h3 id="item-report-title">Items</h3>
+      <p>
+        Shop-floor catalog stock — sold at the POS.
+        Start / Close are each item's stock at the period bounds.
+      </p>
+    </div>
+    <div class="shelf-report-side">
+      <ul class="shelf-report-metrics">
+        <li><span>Items</span><strong data-item-report-count>{{ item_report.item_count }}</strong></li>
+        <li><span>On hand</span><strong>{{ item_report.units_on_hand|floatformat:"-3" }}</strong></li>
+        <li class="is-in"><span>In</span><strong>+{{ item_report.units_in|floatformat:"-3" }}</strong></li>
+        <li class="is-out"><span>Out</span><strong>−{{ item_report.units_out|floatformat:"-3" }}</strong></li>
+        {% if item_report.show_sale %}<li><span>Sold</span><strong>{{ item_report.units_sold|floatformat:"-3" }}</strong></li>{% endif %}
+      </ul>
+      {% if item_report.rows %}
+      <label class="store-stock-filter shelf-report-filter">
+        <i data-lucide="search" aria-hidden="true"></i>
+        <input
+          type="search"
+          placeholder="Filter items…"
+          autocomplete="off"
+          data-item-report-filter
+          aria-label="Filter items"
+        >
+      </label>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if item_report.rows %}
+  <div class="staff-table-wrap stock-report-table-wrap stock-report-table-wrap--items">
+    <table class="staff-table stock-report-table stock-report-table--items stock-report-table--shelf{% if item_report_group_by_shop %} stock-report-table--items-by-shop{% endif %}">
+      <thead>
+        <tr>
+          <th scope="col" data-col="item">Item</th>
+          {% if item_report_group_by_shop %}<th scope="col" data-col="shop">Shop</th>{% endif %}
+          <th scope="col" data-col="num" class="is-center" title="Stock at the start of this period">Start</th>
+          <th scope="col" data-col="num" class="is-center" title="Stock in">In</th>
+          {% if item_report.show_transfers %}<th scope="col" data-col="num" class="is-center" title="Transfer in">T-in</th>{% endif %}
+          <th scope="col" data-col="num" class="is-center" title="Stock out">Out</th>
+          {% if item_report.show_transfers %}<th scope="col" data-col="num" class="is-center" title="Transfer out">T-out</th>{% endif %}
+          {% if item_report.show_trade %}<th scope="col" data-col="num" class="is-center" title="Trade out, exchange, return, or trade sale">Trade</th>{% endif %}
+          {% if item_report.show_sale %}<th scope="col" data-col="num" class="is-center" title="Items sold net of returns; red when returns reduced sales">Sale</th>{% endif %}
+          {% if item_report.show_return %}<th scope="col" data-col="num" class="is-center" title="Returned">Return</th>{% endif %}
+          <th scope="col" data-col="num" class="is-center" title="Stock at the end of this period">Close</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in item_report.rows %}
+        <tr
+          class="{% if row.item.is_suspended %}is-suspended{% endif %}"
+          data-item-report-row
+          data-item-key="{{ row.item.pk }}"
+          data-search="{{ row.item.name|lower }} {{ row.item.category|lower }}{% if row.shop_name %} {{ row.shop_name|lower }}{% endif %}"
+        >
+          <td data-label="Item">
+            <strong>{{ row.item.name }}</strong>
+            {% if row.item.is_suspended %}<span class="stock-item-badge">Suspended</span>{% endif %}
+            {% if row.item.category %}
+            <span class="stock-report-from">{{ row.item.category }}</span>
+            {% endif %}
+          </td>
+          {% if item_report_group_by_shop %}<td data-label="Shop">{{ row.shop_name }}</td>{% endif %}
+          <td data-label="Start">
+            {% if row.shop_id %}
+            {% stock_qty row.starting_stock row.item.pk row.item.category row.shop_id as shown_start %}
+            {% else %}
+            {% stock_qty row.starting_stock row.item.pk row.item.category as shown_start %}
+            {% endif %}
+            <span class="stock-matrix-qty{% if shown_start == 'Hidden' %} is-hidden{% elif row.starting_stock == 0 %} is-empty{% endif %}">{{ shown_start }}</span>
+          </td>
+          <td data-label="In">
+            <span class="stock-matrix-qty stock-report-qty--in{% if row.stock_in == 0 %} is-empty{% endif %}">{{ row.stock_in }}</span>
+          </td>
+          {% if item_report.show_transfers %}
+          <td data-label="T-in">
+            <span class="stock-matrix-qty stock-report-qty--transfer-in{% if row.stock_transfer_in == 0 %} is-empty{% endif %}">{{ row.stock_transfer_in }}</span>
+          </td>
+          {% endif %}
+          <td data-label="Out">
+            <span class="stock-matrix-qty stock-report-qty--out{% if row.stock_out == 0 %} is-empty{% endif %}">{{ row.stock_out }}</span>
+          </td>
+          {% if item_report.show_transfers %}
+          <td data-label="T-out">
+            <span class="stock-matrix-qty stock-report-qty--transfer-out{% if row.stock_transfer_out == 0 %} is-empty{% endif %}">{{ row.stock_transfer_out }}</span>
+          </td>
+          {% endif %}
+          {% if item_report.show_trade %}
+          <td data-label="Trade">
+            <span class="stock-matrix-qty stock-report-qty--trade{% if row.stock_trade == 0 %} is-empty{% endif %}">{{ row.stock_trade }}</span>
+          </td>
+          {% endif %}
+          {% if item_report.show_sale %}
+          <td data-label="Sale">
+            <span class="stock-matrix-qty {% if row.stock_return %}stock-report-qty--sale-returned{% else %}stock-report-qty--sale{% endif %}{% if row.net_sale == 0 %} is-empty{% endif %}">{{ row.net_sale }}</span>
+          </td>
+          {% endif %}
+          {% if item_report.show_return %}
+          <td data-label="Return">
+            <span class="stock-matrix-qty stock-report-qty--return{% if row.stock_return == 0 %} is-empty{% endif %}">{{ row.stock_return }}</span>
+          </td>
+          {% endif %}
+          <td data-label="Close">
+            {% if row.shop_id %}
+            {% stock_qty row.closing_stock row.item.pk row.item.category row.shop_id as shown_close %}
+            {% else %}
+            {% stock_qty row.closing_stock row.item.pk row.item.category as shown_close %}
+            {% endif %}
+            <span class="stock-matrix-qty stock-matrix-qty--total{% if shown_close == 'Hidden' %} is-hidden{% elif row.closing_stock == 0 %} is-empty{% endif %}">{{ shown_close }}</span>
+          </td>
+        </tr>
+        {% endfor %}
+        <tr class="shelf-report-noresults" data-item-report-no-results hidden>
+          <td colspan="{{ item_report.col_count|default:10 }}">No items match this filter.</td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr>
+          <td data-label="Item"><strong>Total</strong></td>
+          {% if item_report_group_by_shop %}<td data-label="Shop"></td>{% endif %}
+          <td data-label="Start">
+            <span class="stock-matrix-qty">{% stock_level_total item_report_totals.starting_stock %}</span>
+          </td>
+          <td data-label="In"><span class="stock-matrix-qty stock-report-qty--in{% if item_report_totals.stock_in == 0 %} is-empty{% endif %}">{{ item_report_totals.stock_in }}</span></td>
+          {% if item_report.show_transfers %}<td data-label="T-in"><span class="stock-matrix-qty stock-report-qty--transfer-in{% if item_report_totals.stock_transfer_in == 0 %} is-empty{% endif %}">{{ item_report_totals.stock_transfer_in }}</span></td>{% endif %}
+          <td data-label="Out"><span class="stock-matrix-qty stock-report-qty--out{% if item_report_totals.stock_out == 0 %} is-empty{% endif %}">{{ item_report_totals.stock_out }}</span></td>
+          {% if item_report.show_transfers %}<td data-label="T-out"><span class="stock-matrix-qty stock-report-qty--transfer-out{% if item_report_totals.stock_transfer_out == 0 %} is-empty{% endif %}">{{ item_report_totals.stock_transfer_out }}</span></td>{% endif %}
+          {% if item_report.show_trade %}<td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade{% if item_report_totals.stock_trade == 0 %} is-empty{% endif %}">{{ item_report_totals.stock_trade }}</span></td>{% endif %}
+          {% if item_report.show_sale %}
+          <td data-label="Sale">
+            <span class="stock-matrix-qty {% if item_report_totals.stock_return %}stock-report-qty--sale-returned{% else %}stock-report-qty--sale{% endif %}{% if item_report_totals.net_sale == 0 %} is-empty{% endif %}">{{ item_report_totals.net_sale }}</span>
+          </td>
+          {% endif %}
+          {% if item_report.show_return %}<td data-label="Return"><span class="stock-matrix-qty stock-report-qty--return{% if item_report_totals.stock_return == 0 %} is-empty{% endif %}">{{ item_report_totals.stock_return }}</span></td>{% endif %}
+          <td data-label="Close">
+            <span class="stock-matrix-qty stock-matrix-qty--total">{% stock_level_total item_report_totals.closing_stock %}</span>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% else %}
+  <div class="dashboard-placeholder">
+    <i data-lucide="bar-chart-3" aria-hidden="true"></i>
+    <p>
+      {% if search_q %}
+      No items match “{{ search_q }}” in {{ report_period_label }} for these filters.
+      {% else %}
+      No shop stock or movement in {{ report_period_label }} for these filters.
+      {% endif %}
+    </p>
+  </div>
+  {% endif %}
+</section>
+<script>
+(() => {
+  document.querySelectorAll("[data-item-report]").forEach((root) => {
+    if (root.dataset.itemReportBound === "1") return;
+    root.dataset.itemReportBound = "1";
+    const input = root.querySelector("[data-item-report-filter]");
+    if (!input) return;
+    const rows = [...root.querySelectorAll("[data-item-report-row]")];
+    const empty = root.querySelector("[data-item-report-no-results]");
+    const count = root.querySelector("[data-item-report-count]");
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      let shown = 0;
+      rows.forEach((row) => {
+        const show = !q || (row.getAttribute("data-search") || "").includes(q);
+        row.hidden = !show;
+        if (show) shown += 1;
+      });
+      if (empty) empty.hidden = shown > 0;
+      if (count) {
+        const itemKeys = new Set(
+          rows
+            .filter((row) => !row.hidden)
+            .map((row) => row.getAttribute("data-item-key") || "")
+        );
+        count.textContent = String(itemKeys.size);
+      }
+    });
+  });
+})();
+</script>

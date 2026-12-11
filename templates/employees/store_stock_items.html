@@ -55,7 +55,7 @@
             <th scope="col" class="store-stock-col-qty">Last buy price</th>
             <th scope="col" class="store-stock-col-qty">In store</th>
             <th scope="col" class="store-stock-col-qty" title="Low-stock alert status across shops">Health</th>
-            <th scope="col" class="store-stock-col-qty" title="When on, sales deduct this item's store count">Stock count</th>
+            <th scope="col" class="store-stock-col-qty" title="When on, the till blocks sales that outrun this item's stock">Stock count</th>
           </tr>
         </thead>
         <tbody>
@@ -84,13 +84,13 @@
             <td class="store-stock-col-qty" data-label="Stock count">
               <label
                 class="store-stock-count-toggle{% if item.stock_count_enabled %} is-on{% endif %}"
-                title="When on, sales deduct this item's store count"
+                title="When on, the till blocks sales that outrun this item's stock"
               >
                 <input
                   type="checkbox"
                   data-store-count-toggle="{{ item.id }}"
                   {% if item.stock_count_enabled %}checked{% endif %}
-                  aria-label="Deduct {{ item.name }} from store stock on sale"
+                  aria-label="Enforce {{ item.name }} stock on sale"
                 >
                 <span class="store-stock-count-pill" data-store-count-label>
                   {% if item.stock_count_enabled %}On{% else %}Off{% endif %}

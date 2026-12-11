@@ -1,6 +1,7 @@
 {% comment %}
-  Submitted shelf requisitions — the shared inbox for store managers and
-  accounts. Rendered on both shelf stock pages.
+  Submitted requisitions — the shared inbox for store managers and
+  accounts. Rendered on the shelf stock pages, the stock-management
+  requisition inboxes (shelf and item kinds) and store management.
 {% endcomment %}
 <section class="store-stock-panel store-stock-panel--list req-panel" aria-labelledby="req-list-title">
   <div class="store-stock-panel-head store-stock-panel-head--list">
@@ -56,7 +57,7 @@
   {% else %}
   <div class="store-stock-empty req-empty">
     <i data-lucide="files" aria-hidden="true"></i>
-    <p><strong>No requisitions yet.</strong> Requisitions submitted on the shelf stock pages land here.</p>
+    <p><strong>No requisitions yet.</strong> Requisitions submitted on the stock pages land here.</p>
     {% if requisition_modal %}
     <button type="button" class="store-stock-btn store-stock-btn--primary" data-modal-open="shelf-requisition">
       <i data-lucide="clipboard-pen" aria-hidden="true"></i> New requisition

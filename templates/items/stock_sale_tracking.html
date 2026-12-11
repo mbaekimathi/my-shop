@@ -18,9 +18,11 @@
         <p class="stock-kicker">Stock settings</p>
         <h2>Sale stock tracking</h2>
         <p>
-          Choose which items auto-deduct stock when sold on the shop page.
-          New items start off — switch them on here. Older items never set by
-          hand follow the company stock mode automatically.
+          Choose which items enforce stock when sold on the shop page. Every
+          sale still counts the item down — switched-on items also block the
+          sale when stock runs out; off items sell freely even into negative
+          stock. New items start off — switch them on here. Older items never
+          set by hand follow the company stock mode automatically.
         </p>
       </div>
       <div class="stock-settings-head-actions">
@@ -89,7 +91,7 @@
           </span>
         </div>
         <span class="low-stock-badge{% if item.deduct_stock_on_sale %} is-ok{% else %} is-off{% endif %}" data-sale-tracking-badge>
-          {% if item.deduct_stock_on_sale %}Auto-deduct{% else %}Manual{% endif %}
+          {% if item.deduct_stock_on_sale %}Enforced{% else %}Silent{% endif %}
         </span>
         <label class="perm-switch{% if not can_edit_sale_tracking %} is-disabled{% endif %}{% if not item.deduct_stock_on_sale %} is-denied{% endif %}">
           <input
@@ -98,7 +100,7 @@
             {% if item.deduct_stock_on_sale %}checked{% endif %}
             {% if not can_edit_sale_tracking %}disabled{% endif %}
             data-sale-tracking-toggle
-            aria-label="Deduct stock when {{ item.name }} is sold"
+            aria-label="Enforce stock when {{ item.name }} is sold"
           >
           <span class="perm-switch-ui" aria-hidden="true"></span>
           <span class="perm-switch-state">{% if item.deduct_stock_on_sale %}On{% else %}Off{% endif %}</span>
@@ -121,9 +123,11 @@
   <p class="stock-settings-footnote">
     <i data-lucide="shopping-cart" aria-hidden="true"></i>
     <span>
-      Off means sales and returns never change the item's stock counts and the
-      till never blocks the sale for low stock. Serial-number tracking stays on
-      its own setting. Stock In, Stock Out, and transfers still move counts.
+      Off means the sale still deducts the item's stock (counts may go
+      negative) but the till never blocks it. On adds the stock check — the
+      till refuses the sale when there isn't enough. Serial-number tracking
+      stays on its own setting. Stock In, Stock Out, and transfers still move
+      counts.
     </span>
   </p>
 </section>
@@ -131,5 +135,5 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script src="{% static 'js/stock-sale-tracking.js' %}?v=2"></script>
+<script src="{% static 'js/stock-sale-tracking.js' %}?v=20261211-tracking"></script>
 {% endblock %}

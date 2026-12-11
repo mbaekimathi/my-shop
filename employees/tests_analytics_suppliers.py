@@ -217,6 +217,57 @@ class SuppliersAnalyticsShelfTests(TestCase):
             self.assertTrue(tabs["Items supplied"]["active"])
             self.assertNotIn("mode=", tabs["Suppliers"]["href"])
 
+    def test_all_view_shows_mode_tabs(self):
+        for view in ("all", ""):
+            page = self._page(view=view) if view else self._page()
+            tabs = {tab["label"]: tab for tab in page["view_tabs"]}
+            self.assertTrue(tabs["Suppliers"]["active"])
+            self.assertFalse(tabs["Items supplied"]["active"])
+            self.assertIn("view=all", tabs["Suppliers"]["href"])
+            self.assertIn("mode=supplied", tabs["Items supplied"]["href"])
+
+    def test_all_supplied_mode_merges_items_and_shelf_items(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        page = self._page(view="all", mode="supplied")
+        self.assertEqual(len(page["tables"]), 1)
+        table = page["tables"][0]
+        self.assertEqual(table["title"], "Items supplied by shop")
+        labels = self._labels(table)
+        self.assertIn("Milk 500ml", labels)
+        self.assertIn("Gunny bags", labels)
+        gunny = [
+            row
+            for row in table["rows"]
+            for cells in [row["cells"] if isinstance(row, dict) else row]
+            if isinstance(cells[0], dict)
+            and cells[0].get("label") == "Gunny bags"
+        ][0]
+        cell = (gunny["cells"] if isinstance(gunny, dict) else gunny)[0]
+        self.assertIn(
+            f"/analytics/suppliers/shelf-items/{self.shelf.pk}/",
+            cell["href"],
+        )
+
+    def test_all_supplied_mode_sticks_in_session(self):
+        self.client.force_login(self.user)
+        base = "/shop-manager/analytics/suppliers/"
+        response = self.client.get(
+            base, {"view": "all", "mode": "supplied"}
+        )
+        self.assertEqual(response.status_code, 200)
+        # Next visit without ?view= restores the supplied mode too.
+        response = self.client.get(base)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("view=all", response["Location"])
+        self.assertIn("mode=supplied", response["Location"])
+        # Picking "Suppliers" explicitly stops the restore.
+        response = self.client.get(base, {"view": "all"})
+        self.assertEqual(response.status_code, 200)
+        response = self.client.get(base)
+        self.assertEqual(response.status_code, 200)
+
     def test_shelf_supplied_mode_lists_shelf_items(self):
         from shops.services import set_company_pos_setting
 

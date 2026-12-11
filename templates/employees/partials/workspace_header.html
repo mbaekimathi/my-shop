@@ -1,7 +1,7 @@
 <header class="workspace-header">
   <div class="workspace-header-left">
     {% if workspace.show_back %}
-    <a class="workspace-icon-btn" href="{{ workspace.back_url }}" aria-label="Go back">
+    <a class="workspace-icon-btn" href="{{ workspace.back_url }}" aria-label="Go back" data-workspace-back>
       <i data-lucide="arrow-left" aria-hidden="true"></i>
     </a>
     {% endif %}

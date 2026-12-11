@@ -247,11 +247,13 @@
                 <th scope="col" data-col="num" class="is-center">Events</th>
                 <th scope="col" data-col="num" class="is-center" title="Stock in">In</th>
                 <th scope="col" data-col="num" class="is-center" title="Stock out">Out</th>
+                {% if report_col_flags.transfers %}
                 <th scope="col" data-col="num" class="is-center" title="Transfer in">T-in</th>
                 <th scope="col" data-col="num" class="is-center" title="Transfer out">T-out</th>
-                <th scope="col" data-col="num" class="is-center" title="Trade out, exchange, return, or trade sale">Trade</th>
-                <th scope="col" data-col="num" class="is-center" title="Stock sale">Sale</th>
-                <th scope="col" data-col="num" class="is-center" title="Returned">Return</th>
+                {% endif %}
+                {% if report_col_flags.trade %}<th scope="col" data-col="num" class="is-center" title="Trade out, exchange, return, or trade sale">Trade</th>{% endif %}
+                {% if report_col_flags.sale %}<th scope="col" data-col="num" class="is-center" title="Stock sale">Sale</th>{% endif %}
+                {% if report_col_flags.return %}<th scope="col" data-col="num" class="is-center" title="Returned">Return</th>{% endif %}
                 <th scope="col" data-col="num" class="is-center" title="Stock at the end of this period">Close</th>
                 <th scope="col" data-col="num" class="is-center" title="Current total quantity on hand">Stock</th>
                 <th scope="col" data-col="time">Last</th>
@@ -294,11 +296,13 @@
                 <td data-label="Events">{{ row.event_count }}</td>
                 <td data-label="In"><span class="stock-matrix-qty stock-report-qty--in{% if row.units_in == 0 %} is-empty{% endif %}">{{ row.units_in }}</span></td>
                 <td data-label="Out"><span class="stock-matrix-qty stock-report-qty--out{% if row.units_out == 0 %} is-empty{% endif %}">{{ row.units_out }}</span></td>
+                {% if report_col_flags.transfers %}
                 <td data-label="Transfer in"><span class="stock-matrix-qty stock-report-qty--transfer-in{% if row.units_transfer_in == 0 %} is-empty{% endif %}">{{ row.units_transfer_in }}</span></td>
                 <td data-label="Transfer out"><span class="stock-matrix-qty stock-report-qty--transfer-out{% if row.units_transfer_out == 0 %} is-empty{% endif %}">{{ row.units_transfer_out }}</span></td>
-                <td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade{% if row.units_trade == 0 %} is-empty{% endif %}">{{ row.units_trade }}</span></td>
-                <td data-label="Sold"><span class="stock-matrix-qty stock-report-qty--sale{% if row.units_sale == 0 %} is-empty{% endif %}">{{ row.units_sale }}</span></td>
-                <td data-label="Returned"><span class="stock-matrix-qty stock-report-qty--return{% if row.units_return == 0 %} is-empty{% endif %}">{{ row.units_return }}</span></td>
+                {% endif %}
+                {% if report_col_flags.trade %}<td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade{% if row.units_trade == 0 %} is-empty{% endif %}">{{ row.units_trade }}</span></td>{% endif %}
+                {% if report_col_flags.sale %}<td data-label="Sold"><span class="stock-matrix-qty stock-report-qty--sale{% if row.units_sale == 0 %} is-empty{% endif %}">{{ row.units_sale }}</span></td>{% endif %}
+                {% if report_col_flags.return %}<td data-label="Returned"><span class="stock-matrix-qty stock-report-qty--return{% if row.units_return == 0 %} is-empty{% endif %}">{{ row.units_return }}</span></td>{% endif %}
                 <td data-label="Close">
                   {% if row.closing_stock is not None %}
                   {% if mask_stock %}
@@ -355,11 +359,13 @@
                 <td data-label="Events">{{ day.event_count }}</td>
                 <td data-label="In"><span class="stock-matrix-qty stock-report-qty--in{% if day.units_in == 0 %} is-empty{% endif %}">{{ day.units_in }}</span></td>
                 <td data-label="Out"><span class="stock-matrix-qty stock-report-qty--out{% if day.units_out == 0 %} is-empty{% endif %}">{{ day.units_out }}</span></td>
+                {% if report_col_flags.transfers %}
                 <td data-label="Transfer in"><span class="stock-matrix-qty stock-report-qty--transfer-in{% if day.units_transfer_in == 0 %} is-empty{% endif %}">{{ day.units_transfer_in }}</span></td>
                 <td data-label="Transfer out"><span class="stock-matrix-qty stock-report-qty--transfer-out{% if day.units_transfer_out == 0 %} is-empty{% endif %}">{{ day.units_transfer_out }}</span></td>
-                <td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade{% if day.units_trade == 0 %} is-empty{% endif %}">{{ day.units_trade }}</span></td>
-                <td data-label="Sold"><span class="stock-matrix-qty stock-report-qty--sale{% if day.units_sale == 0 %} is-empty{% endif %}">{{ day.units_sale }}</span></td>
-                <td data-label="Returned"><span class="stock-matrix-qty stock-report-qty--return{% if day.units_return == 0 %} is-empty{% endif %}">{{ day.units_return }}</span></td>
+                {% endif %}
+                {% if report_col_flags.trade %}<td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade{% if day.units_trade == 0 %} is-empty{% endif %}">{{ day.units_trade }}</span></td>{% endif %}
+                {% if report_col_flags.sale %}<td data-label="Sold"><span class="stock-matrix-qty stock-report-qty--sale{% if day.units_sale == 0 %} is-empty{% endif %}">{{ day.units_sale }}</span></td>{% endif %}
+                {% if report_col_flags.return %}<td data-label="Returned"><span class="stock-matrix-qty stock-report-qty--return{% if day.units_return == 0 %} is-empty{% endif %}">{{ day.units_return }}</span></td>{% endif %}
                 <td data-label="Close">
                   {% if day.closing_stock is not None %}
                   {% if mask_stock %}
@@ -388,11 +394,13 @@
                 <td data-label="Events">{{ movement_item_totals.event_count }}</td>
                 <td data-label="In"><span class="stock-matrix-qty stock-report-qty--in">{{ movement_item_totals.units_in }}</span></td>
                 <td data-label="Out"><span class="stock-matrix-qty stock-report-qty--out">{{ movement_item_totals.units_out }}</span></td>
+                {% if report_col_flags.transfers %}
                 <td data-label="Transfer in"><span class="stock-matrix-qty stock-report-qty--transfer-in">{{ movement_item_totals.units_transfer_in }}</span></td>
                 <td data-label="Transfer out"><span class="stock-matrix-qty stock-report-qty--transfer-out">{{ movement_item_totals.units_transfer_out }}</span></td>
-                <td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade">{{ movement_item_totals.units_trade }}</span></td>
-                <td data-label="Sold"><span class="stock-matrix-qty stock-report-qty--sale">{{ movement_item_totals.units_sale }}</span></td>
-                <td data-label="Returned"><span class="stock-matrix-qty stock-report-qty--return">{{ movement_item_totals.units_return }}</span></td>
+                {% endif %}
+                {% if report_col_flags.trade %}<td data-label="Trade"><span class="stock-matrix-qty stock-report-qty--trade">{{ movement_item_totals.units_trade }}</span></td>{% endif %}
+                {% if report_col_flags.sale %}<td data-label="Sold"><span class="stock-matrix-qty stock-report-qty--sale">{{ movement_item_totals.units_sale }}</span></td>{% endif %}
+                {% if report_col_flags.return %}<td data-label="Returned"><span class="stock-matrix-qty stock-report-qty--return">{{ movement_item_totals.units_return }}</span></td>{% endif %}
                 <td data-label="Close">{% if mask_stock %}{% stock_level_total movement_item_totals.closing_stock as shown_close_total %}<span class="stock-matrix-qty stock-matrix-qty--total{% if shown_close_total == 'Hidden' %} is-hidden{% endif %}">{{ shown_close_total }}</span>{% else %}<span class="stock-matrix-qty stock-matrix-qty--total">{{ movement_item_totals.closing_stock }}</span>{% endif %}</td>
                 <td data-label="Current stock">{% if mask_stock %}{% stock_level_total movement_item_totals.current_stock as shown_total %}<span class="stock-matrix-qty stock-matrix-qty--total{% if shown_total == 'Hidden' %} is-hidden{% endif %}">{{ shown_total }}</span>{% else %}<span class="stock-matrix-qty stock-matrix-qty--total">{{ movement_item_totals.current_stock }}</span>{% endif %}</td>
                 <td data-label="Last activity"></td>
@@ -430,7 +438,7 @@
               <th scope="col" data-col="qty" class="is-center">Qty</th>
               <th scope="col" data-col="serial" class="is-center">Serial</th>
               <th scope="col" data-col="pay" class="is-center">Pay</th>
-              <th scope="col" data-col="trade">Trade</th>
+              {% if report_col_flags.trade %}<th scope="col" data-col="trade">Trade</th>{% endif %}
               <th scope="col" data-col="from">From</th>
               <th scope="col" data-col="to">To</th>
               <th scope="col" data-col="sent">Sent</th>
@@ -445,7 +453,7 @@
           >
             {% if group.is_multi %}
             <tr class="stock-report-receipt-head">
-              <td colspan="{% if is_item_movement_detail %}10{% else %}11{% endif %}">
+              <td colspan="{% if is_item_movement_detail %}{% if report_col_flags.trade %}10{% else %}9{% endif %}{% else %}{% if report_col_flags.trade %}11{% else %}10{% endif %}{% endif %}">
                 <div class="stock-report-receipt-head-inner">
                   <strong class="stock-report-receipt-number">{{ group.receipt_number }}</strong>
                   <span class="stock-report-receipt-meta">
@@ -550,6 +558,7 @@
                 <span class="stock-report-empty">—</span>
                 {% endif %}
               </td>
+              {% if report_col_flags.trade %}
               <td data-label="Trade">
                 {% if event.trade %}
                 <span class="stock-report-trade stock-report-trade--{{ event.trade|slugify }}">{{ event.trade }}</span>
@@ -557,6 +566,7 @@
                 <span class="stock-report-empty">—</span>
                 {% endif %}
               </td>
+              {% endif %}
               <td data-label="From">
                 {% if event.from_shop_name %}
                 <span class="stock-report-party">{{ event.from_shop_name }}</span>
@@ -622,7 +632,7 @@
                 <span class="stock-matrix-qty stock-report-qty--transfer-in">{{ timeline_current_stock }}</span>
                 {% endif %}
               </td>
-              <td colspan="7" data-label=""></td>
+              <td colspan="{% if report_col_flags.trade %}7{% else %}6{% endif %}" data-label=""></td>
             </tr>
           </tfoot>
         </table>

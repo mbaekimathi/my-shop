@@ -1,6 +1,7 @@
 (() => {
   const DISMISS_KEY = "myshop-web-push-dismissed";
   const ENABLED_KEY = "myshop-web-push-enabled";
+  const OPENED_KEY = "myshop-web-push-opened";
   const DISMISS_MS = 1000 * 60 * 60 * 24 * 7;
 
   const root = document.querySelector("[data-web-push]");
@@ -59,6 +60,18 @@
     }
   };
 
+  // Auto-open the panel once per browser session so a fresh sign-in is
+  // asked to approve alerts; later page loads keep the pulsing FAB only.
+  const shouldAutoOpen = () => {
+    try {
+      if (sessionStorage.getItem(OPENED_KEY)) return false;
+      sessionStorage.setItem(OPENED_KEY, "1");
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  };
+
   const panel = root?.querySelector("[data-web-push-panel]");
   const toggleBtn = root?.querySelector("[data-web-push-toggle]");
 
@@ -81,7 +94,7 @@
     if (Notification.permission === "granted") return;
     if (Notification.permission === "denied") return;
     root.hidden = false;
-    setOpen(false);
+    setOpen(shouldAutoOpen());
     requestAnimationFrame(() => root.classList.add("is-visible"));
   };
 

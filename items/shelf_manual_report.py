@@ -13,11 +13,14 @@ Two sheets share those saved lines:
 - **Expected** — swaps the typed purchases for the recorded stock-in
   quantity, so typed and expected days can be compared.
 
-Usage is hand-entered for now — linking it to items sold is coming.
+Usage prefills from the day's linked-item sales — each shelf unit's
+portion targets turn sold qty into expected shelf units used — and
+stays hand-editable.
 """
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
@@ -26,6 +29,7 @@ from django.utils import timezone
 
 from items.models import (
     ShelfItem,
+    ShelfItemPortionTarget,
     ShelfManualReportApproval,
     ShelfManualReportEntry,
     ShelfStockMovement,
@@ -83,13 +87,13 @@ def _shelf_qty_at(item_ids, *, at):
     return totals
 
 
-def _expected_stock_in(*, shop, item_ids, day_start, day_end):
+def _expected_stock_in(*, shops, item_ids, day_start, day_end):
     """Stock the records say arrived that day — ins + registers, no trades
     or transfer receipts (same bucketing as the shelf stock report)."""
     expected = {pk: Decimal("0") for pk in item_ids}
     for item_id, movement_type, reason, note, qty in (
         ShelfStockMovement.objects.filter(
-            shelf_item__shop=shop,
+            shelf_item__shop__in=shops,
             shelf_item_id__in=item_ids,
             created_at__gte=day_start,
             created_at__lt=day_end,
@@ -108,6 +112,128 @@ def _expected_stock_in(*, shop, item_ids, day_start, day_end):
             continue
         expected[item_id] = expected.get(item_id, Decimal("0")) + qty
     return expected
+
+
+def _recorded_stock_out(*, shops, item_ids, day_start, day_end):
+    """Units actually stocked out in the window — every OUT leg except
+    trade-outs and transfers (same split as the shelf stock report's
+    Out column)."""
+    out = {pk: Decimal("0") for pk in item_ids}
+    for item_id, reason, note, qty in (
+        ShelfStockMovement.objects.filter(
+            shelf_item__shop__in=shops,
+            shelf_item_id__in=item_ids,
+            movement_type=ShelfStockMovementType.OUT,
+            created_at__gte=day_start,
+            created_at__lt=day_end,
+        ).values_list("shelf_item_id", "reason", "note", "quantity")
+    ):
+        reason = (reason or "").strip().lower()
+        note = (note or "").strip().lower()
+        if reason == StockOutReason.TRADE_OUT or (
+            reason == StockOutReason.TRANSFER
+            or note.startswith("sent to ")
+        ):
+            continue
+        out[item_id] = out.get(item_id, Decimal("0")) + qty
+    return out
+
+
+def _recorded_trade_out(*, shops, item_ids, day_start, day_end):
+    """Units traded out in the window — OUT legs stamped
+    ``reason='trade_out'`` (the legs that stock portions into the
+    store, so the qty counts as shelf stock given out to be used)."""
+    out = {pk: Decimal("0") for pk in item_ids}
+    for item_id, qty in (
+        ShelfStockMovement.objects.filter(
+            shelf_item__shop__in=shops,
+            shelf_item_id__in=item_ids,
+            movement_type=ShelfStockMovementType.OUT,
+            reason=StockOutReason.TRADE_OUT,
+            created_at__gte=day_start,
+            created_at__lt=day_end,
+        ).values_list("shelf_item_id", "quantity")
+    ):
+        out[item_id] = out.get(item_id, Decimal("0")) + qty
+    return out
+
+
+def _expected_usage_from_sales(*, shops, items, day_start, day_end):
+    """Shelf units the period's linked-item sales should have used up.
+
+    For each portion target, the net sold qty of the catalog item at the
+    shelf item's own shop ÷ its portions-per-shelf-unit counts toward the
+    shelf item's expected usage. Returns ``(usage_by_shelf_id, legs)``
+    where legs lists the per-target breakdown for display. Gated by the
+    Both stock mode like the trade-out legs: links survive a mode flip
+    but mean nothing while the company can't sell items.
+    """
+    from items.shelf_stock_services import shelf_portions_enabled
+    from shops.models import (
+        ShopReceipt,
+        ShopReceiptKind,
+        ShopReceiptLine,
+        ShopReceiptStatus,
+    )
+
+    expected = {item.pk: Decimal("0") for item in items}
+    legs_by_item = {}
+    if not items or not shelf_portions_enabled():
+        return expected, legs_by_item
+    quant = Decimal("0.001")
+    links = list(
+        ShelfItemPortionTarget.objects.filter(
+            shelf_item__in=items, portions__gt=0
+        ).values_list(
+            "shelf_item_id",
+            "shelf_item__shop_id",
+            "item_id",
+            "portions",
+            "item__name",
+        )
+    )
+    item_ids = {link[2] for link in links}
+    if not item_ids:
+        return expected, legs_by_item
+    receipt_ids = ShopReceipt.objects.filter(
+        shop__in=shops,
+        created_at__gte=day_start,
+        created_at__lt=day_end,
+        kind__in=(ShopReceiptKind.SALE, ShopReceiptKind.CREDIT),
+    ).exclude(status=ShopReceiptStatus.CANCELLED)
+    net = {}
+    for row in (
+        ShopReceiptLine.objects.filter(
+            item_id__in=item_ids, receipt_id__in=receipt_ids
+        )
+        .values("item_id", "receipt__shop_id")
+        .annotate(sold=Sum("quantity"), returned=Sum("returned_quantity"))
+    ):
+        key = (row["item_id"], row["receipt__shop_id"])
+        net[key] = max(
+            Decimal("0"),
+            Decimal(row["sold"] or 0) - Decimal(row["returned"] or 0),
+        )
+    for shelf_id, shop_id, item_id, portions, name in links:
+        sold = net.get((item_id, shop_id), Decimal("0"))
+        used = (sold / portions).quantize(quant) if sold > 0 else Decimal("0")
+        expected[shelf_id] = expected.get(shelf_id, Decimal("0")) + used
+        # Every link is listed — a zero-sale target still explains what
+        # the row is linked to in the sales-detail popup.
+        legs_by_item.setdefault(shelf_id, []).append(
+            {
+                "item_id": item_id,
+                "shop_id": shop_id,
+                "name": name,
+                "sold": sold,
+                "portions": portions,
+                "used": used,
+                "sold_display": _qty_display(sold),
+                "portions_display": _qty_display(portions),
+                "used_display": _qty_display(used),
+            }
+        )
+    return expected, legs_by_item
 
 
 def build_manual_report_rows(*, shop, day_start, day_end, report_date):
@@ -138,7 +264,10 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
     starts = _shelf_qty_at(item_ids, at=day_start)
     ends = _shelf_qty_at(item_ids, at=day_end)
     expected_in = _expected_stock_in(
-        shop=shop, item_ids=item_ids, day_start=day_start, day_end=day_end
+        shops=[shop], item_ids=item_ids, day_start=day_start, day_end=day_end
+    )
+    expected_usage, usage_legs = _expected_usage_from_sales(
+        shops=[shop], items=listed, day_start=day_start, day_end=day_end
     )
 
     # Days where the sheet line was actually typed into — usage, sales
@@ -185,8 +314,9 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
         )
         system_close = ends.get(item.pk, Decimal("0"))
         expected_qty = expected_in.get(item.pk, Decimal("0"))
+        expected_use = expected_usage.get(item.pk, Decimal("0"))
         purchases = entry.purchases if entry else expected_qty
-        usage = entry.usage if entry else Decimal("0")
+        usage = entry.usage if entry else expected_use
         sales = entry.total_sales if entry else Decimal("0")
         closing = (
             entry.closing
@@ -194,13 +324,13 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
             else system_close
         )
         # "Input" means the manager typed something — any non-zero
-        # usage/sales, an opening override, or a purchases/closing figure
+        # sales, an opening override, or a purchases/usage/closing figure
         # edited away from the prefilled system value. A line saved with
         # untouched prefills is not input and gets no tick.
         has_input = bool(
             entry
             and (
-                entry.usage
+                entry.usage != expected_use
                 or entry.total_sales
                 or entry.opening is not None
                 or entry.purchases != expected_qty
@@ -227,8 +357,15 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
                 ),
                 "system_opening": system_opening,
                 "expected": expected_qty,
+                "expected_usage": expected_use,
                 "purchases": purchases,
                 "usage": usage,
+                "usage_hint": " · ".join(
+                    f"{leg['sold_display']} {leg['name']} "
+                    f"÷ {leg['portions_display']}/unit"
+                    for leg in usage_legs.get(item.pk, [])
+                    if leg["sold"] > 0
+                ),
                 "total_sales": sales,
                 "closing": closing,
                 "system_close": system_close,
@@ -239,6 +376,7 @@ def build_manual_report_rows(*, shop, day_start, day_end, report_date):
                 "opening_display": _qty_display(opening),
                 "system_opening_display": _qty_display(system_opening),
                 "expected_display": _qty_display(expected_qty),
+                "expected_usage_display": _qty_display(expected_use),
                 "purchases_display": _qty_display(purchases),
                 "usage_display": _qty_display(usage),
                 "total_sales_display": _money_display(sales),
@@ -305,6 +443,200 @@ def _signed_display(value) -> str:
     if value < 0:
         return f"−{_qty_display(-value)}"
     return "0"
+
+
+def build_usage_report_rows(*, shops, day_start, day_end):
+    """System-autofilled usage sheet for a period — the manual report's
+    Expected sheet with every figure coming from records, nothing typed.
+
+    Per shelf item: opening/closing from the ``balance_after`` trail, in
+    from the period's recorded stock-ins, expected usage from the
+    period's linked-item sales (sold ÷ portions per unit), stocked out
+    from real OUT movements, and traded out from the trade-out legs.
+    Difference = (stocked out + traded out) − expected usage — positive
+    means more left the shelf than sales explain.
+    """
+    items = list(
+        ShelfItem.objects.filter(shop__in=shops, is_archived=False)
+        .select_related("shop")
+        .order_by("shop__name", "category", "name")
+    )
+    item_ids = [item.pk for item in items]
+    starts = _shelf_qty_at(item_ids, at=day_start)
+    ends = _shelf_qty_at(item_ids, at=day_end)
+    in_qtys = _expected_stock_in(
+        shops=shops, item_ids=item_ids, day_start=day_start, day_end=day_end
+    )
+    out_qtys = _recorded_stock_out(
+        shops=shops, item_ids=item_ids, day_start=day_start, day_end=day_end
+    )
+    trade_qtys = _recorded_trade_out(
+        shops=shops, item_ids=item_ids, day_start=day_start, day_end=day_end
+    )
+    expected_usage, usage_legs = _expected_usage_from_sales(
+        shops=shops, items=items, day_start=day_start, day_end=day_end
+    )
+
+    # Receipt lines behind each linked item's sold qty — the sales
+    # detail the eye-icon popup reports, grouped per shelf item.
+    link_map = {}  # (item_id, shop_id) -> shelf_item_id
+    item_names = {}
+    for shelf_id, legs in usage_legs.items():
+        for leg in legs:
+            link_map[(leg["item_id"], leg["shop_id"])] = shelf_id
+            item_names[leg["item_id"]] = leg["name"]
+    sales_by_shelf = {}
+    if link_map:
+        from shops.models import (
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptLine,
+            ShopReceiptStatus,
+        )
+
+        receipt_ids = ShopReceipt.objects.filter(
+            shop__in=shops,
+            created_at__gte=day_start,
+            created_at__lt=day_end,
+            kind__in=(ShopReceiptKind.SALE, ShopReceiptKind.CREDIT),
+        ).exclude(status=ShopReceiptStatus.CANCELLED)
+        for line in (
+            ShopReceiptLine.objects.filter(
+                item_id__in={key[0] for key in link_map},
+                receipt_id__in=receipt_ids,
+            )
+            .values(
+                "item_id",
+                "receipt__shop_id",
+                "receipt__receipt_number",
+                "receipt__created_at",
+                "quantity",
+                "returned_quantity",
+                "line_total",
+            )
+            .order_by("-receipt__created_at", "-id")[:400]
+        ):
+            shelf_id = link_map.get(
+                (line["item_id"], line["receipt__shop_id"])
+            )
+            if shelf_id is None:
+                continue
+            returned = Decimal(line["returned_quantity"] or 0)
+            sales_by_shelf.setdefault(shelf_id, []).append(
+                {
+                    "when": timezone.localtime(
+                        line["receipt__created_at"]
+                    ).strftime("%d %b %H:%M"),
+                    "receipt": line["receipt__receipt_number"] or "—",
+                    "item": item_names.get(line["item_id"], ""),
+                    "qty": _qty_display(line["quantity"]),
+                    "returned": (
+                        _qty_display(returned) if returned > 0 else ""
+                    ),
+                    "amount": _money_display(line["line_total"]),
+                }
+            )
+
+    multi_shop = len(shops) > 1
+    rows = []
+    totals = {
+        key: Decimal("0")
+        for key in (
+            "opening",
+            "in",
+            "usage",
+            "out",
+            "trade_out",
+            "closing",
+            "difference",
+        )
+    }
+    for item in items:
+        opening = starts.get(item.pk, Decimal("0"))
+        in_qty = in_qtys.get(item.pk, Decimal("0"))
+        usage = expected_usage.get(item.pk, Decimal("0"))
+        out_qty = out_qtys.get(item.pk, Decimal("0"))
+        trade_qty = trade_qtys.get(item.pk, Decimal("0"))
+        closing = ends.get(item.pk, Decimal("0"))
+        difference = out_qty + trade_qty - usage
+        legs = usage_legs.get(item.pk, [])
+        linked = bool(item.portions_per_unit)
+        detail = (
+            {
+                "name": item.name,
+                "unit": item.unit or "",
+                "shop": item.shop.name,
+                "usage_display": _qty_display(usage),
+                "legs": [
+                    {
+                        "name": leg["name"],
+                        "sold_display": leg["sold_display"],
+                        "portions_display": leg["portions_display"],
+                        "used_display": leg["used_display"],
+                    }
+                    for leg in legs
+                ],
+                "sales": sales_by_shelf.get(item.pk, []),
+            }
+            if linked
+            else None
+        )
+        rows.append(
+            {
+                "id": item.pk,
+                "name": item.name,
+                "category": item.category,
+                "unit": item.unit,
+                "is_suspended": item.is_suspended,
+                "shop_name": item.shop.name,
+                "opening": opening,
+                "in_qty": in_qty,
+                "usage": usage,
+                "out_qty": out_qty,
+                "trade_qty": trade_qty,
+                "closing": closing,
+                "difference": difference,
+                "legs": legs,
+                "linked": linked,
+                "detail_json": json.dumps(detail) if detail else "",
+                "legs_display": " · ".join(
+                    f"{leg['sold_display']} {leg['name']} "
+                    f"÷ {leg['portions_display']}/unit"
+                    for leg in legs
+                    if leg["sold"] > 0
+                ),
+                "opening_display": _qty_display(opening),
+                "in_display": _qty_display(in_qty),
+                "usage_display": _qty_display(usage),
+                "out_display": _qty_display(out_qty),
+                "trade_out_display": _qty_display(trade_qty),
+                "closing_display": _qty_display(closing),
+                "difference_display": _signed_display(difference),
+            }
+        )
+        totals["opening"] += opening
+        totals["in"] += in_qty
+        totals["usage"] += usage
+        totals["out"] += out_qty
+        totals["trade_out"] += trade_qty
+        totals["closing"] += closing
+        totals["difference"] += difference
+
+    return {
+        "rows": rows,
+        "row_count": len(rows),
+        "multi_shop": multi_shop,
+        "totals": {
+            "opening_display": _qty_display(totals["opening"]),
+            "in_display": _qty_display(totals["in"]),
+            "usage_display": _qty_display(totals["usage"]),
+            "out_display": _qty_display(totals["out"]),
+            "trade_out_display": _qty_display(totals["trade_out"]),
+            "closing_display": _qty_display(totals["closing"]),
+            "difference_display": _signed_display(totals["difference"]),
+            "difference": totals["difference"],
+        },
+    }
 
 
 def list_saved_report_days(*, shops, shop=None):

@@ -293,46 +293,45 @@ def record_trade_exchange(
                 row.save(update_fields=["is_available", "shop", "updated_at"])
 
     movement = None
-    if getattr(item, "deduct_stock_on_sale", True):
-        apply_stock_in_average_cost(shop_stock, qty=qty, unit_cost=unit)
-        shop_stock.quantity += qty
-        shop_stock.save(update_fields=["quantity", "average_cost", "updated_at"])
-        item.stock += qty
-        item.save(update_fields=["stock", "updated_at"])
+    apply_stock_in_average_cost(shop_stock, qty=qty, unit_cost=unit)
+    shop_stock.quantity += qty
+    shop_stock.save(update_fields=["quantity", "average_cost", "updated_at"])
+    item.stock += qty
+    item.save(update_fields=["stock", "updated_at"])
 
-        if actor is not None and bool(
-            getattr(get_effective_pos_settings(shop), "enable_stock_tracking", True)
-        ):
-            from items.models import StoreStockMovementType
+    if actor is not None and bool(
+        getattr(get_effective_pos_settings(shop), "enable_stock_tracking", True)
+    ):
+        from items.models import StoreStockMovementType
 
-            record_store_receipt_movement(
-                actor=actor,
-                item=item,
-                quantity=qty,
-                movement_type=StoreStockMovementType.IN,
-                note=f"{receipt.receipt_number} · Trade exchange · {shop.name}",
-            )
-
-        movement = StockMovement.objects.create(
-            movement_type=StockMovementType.IN,
-            entry_source=StockEntrySource.TRADE_EXCHANGE,
-            shop=shop,
-            created_by=actor,
-            notes=f"Trade exchange for {receipt.receipt_number}",
-            payment_status=StockPaymentStatus.PAID,
-            amount_paid=value,
-            supplier_notified=True,
-        )
-        StockMovementLine.objects.create(
-            movement=movement,
+        record_store_receipt_movement(
+            actor=actor,
             item=item,
             quantity=qty,
-            buying_price=unit,
-            unit_cost=unit,
-            payment_status=StockPaymentStatus.PAID,
-            note=f"Trade exchange · {receipt.receipt_number}",
-            serial_numbers=serials,
+            movement_type=StoreStockMovementType.IN,
+            note=f"{receipt.receipt_number} · Trade exchange · {shop.name}",
         )
+
+    movement = StockMovement.objects.create(
+        movement_type=StockMovementType.IN,
+        entry_source=StockEntrySource.TRADE_EXCHANGE,
+        shop=shop,
+        created_by=actor,
+        notes=f"Trade exchange for {receipt.receipt_number}",
+        payment_status=StockPaymentStatus.PAID,
+        amount_paid=value,
+        supplier_notified=True,
+    )
+    StockMovementLine.objects.create(
+        movement=movement,
+        item=item,
+        quantity=qty,
+        buying_price=unit,
+        unit_cost=unit,
+        payment_status=StockPaymentStatus.PAID,
+        note=f"Trade exchange · {receipt.receipt_number}",
+        serial_numbers=serials,
+    )
 
     receipt.trade_exchange_value = _money(
         Decimal(receipt.trade_exchange_value or 0) + value

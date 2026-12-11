@@ -96,11 +96,11 @@ def _meta_for(page) -> dict:
         }
     return {
         "title": "Store Management — Requisitions",
-        "headline": "Shelf requisitions",
+        "headline": "Requisitions",
         "summary": (
-            "Requisitions raised on the shelf stock pages — accounts, "
-            "cashiers and managers approve or edit them, then the store "
-            "issues the goods."
+            "Shelf and item stock requisitions — accounts, cashiers and "
+            "managers approve or edit them, then the store issues the "
+            "goods."
         ),
         "icon": "files",
     }
@@ -202,7 +202,18 @@ def role_store_management(request, role_segment):
         return redirect(role_home_url_name(profile.role))
 
     can_edit = profile_can_edit_requisition(profile)
-    can_issue = employee_may(profile, "my-shop", "shelf_stock")
+    can_issue_shelf = employee_may(profile, "my-shop", "shelf_stock")
+    can_issue_item = employee_may(profile, "stock-management", "in")
+    can_issue = can_issue_shelf  # stock-in page gate (shelf stock)
+
+    def _can_issue_req(req):
+        """Issue gate is kind-aware — shelf requisitions on the shelf
+        perm, item requisitions on the stock-management in/out perm."""
+        return (
+            can_issue_shelf
+            if req.kind == "shelf"
+            else can_issue_item
+        )
 
     page = (
         request.POST.get("page") or request.GET.get("page") or "requisitions"
@@ -210,11 +221,20 @@ def role_store_management(request, role_segment):
     if page not in STORE_MANAGEMENT_PAGES:
         page = "requisitions"
 
+    from items.views import _shop_stock_tracking_enabled
+
+    actionable = actionable_shops_for_profile(profile)
     shelf_ids = {shop.pk for shop in shelf_mode_shops()}
-    shops = [
+    shops = [shop for shop in actionable if shop.pk in shelf_ids]
+    # Scope for the shared requisition inbox covers both kinds — shelf
+    # shops plus every shop tracking catalog stock.
+    scope_shops = [
         shop
-        for shop in actionable_shops_for_profile(profile)
-        if shop.pk in shelf_ids
+        for shop in actionable
+        if shop.pk in shelf_ids or _shop_stock_tracking_enabled(shop)
+    ]
+    item_shops = [
+        shop for shop in actionable if _shop_stock_tracking_enabled(shop)
     ]
     wanted = (request.POST.get("shop") or request.GET.get("shop") or "").strip()
     shop = next((row for row in shops if str(row.pk) == wanted), None)
@@ -243,13 +263,15 @@ def role_store_management(request, role_segment):
             if raw_req.isdigit()
             else None
         )
-        if req is None or not requisition_in_scope(req, shops, profile):
+        if req is None or not requisition_in_scope(
+            req, scope_shops, profile
+        ):
             messages.error(request, "That requisition was not found.")
             return redirect(list_url)
         if request.method == "POST":
             action = (request.POST.get("req_action") or "").strip().lower()
             allowed = action == "approve" or (
-                action in ("issue", "cancel") and can_issue
+                action in ("issue", "cancel") and _can_issue_req(req)
             )
             if not allowed:
                 messages.error(
@@ -288,7 +310,7 @@ def role_store_management(request, role_segment):
             req=req,
             base=base,
             list_url=list_url,
-            can_issue=can_issue,
+            can_issue=_can_issue_req(req),
         )
 
     # ── Requisition edit: fix line details / prices before issue ──
@@ -301,9 +323,12 @@ def role_store_management(request, role_segment):
             if raw_req.isdigit()
             else None
         )
-        if req is None or not requisition_in_scope(req, shops, profile):
+        if req is None or not requisition_in_scope(
+            req, scope_shops, profile
+        ):
             messages.error(request, "That requisition was not found.")
             return redirect(list_url)
+        req_shops = shops if req.kind == "shelf" else item_shops
         doc_url = _doc_url(req)
         editable_status = req.status in (
             ShelfRequisitionStatus.PENDING,
@@ -332,7 +357,9 @@ def role_store_management(request, role_segment):
             return redirect(doc_url)
         if request.method == "POST":
             try:
-                lines = parse_requisition_lines(request.POST, shops)
+                lines = parse_requisition_lines(
+                    request.POST, req_shops, kind=req.kind
+                )
                 update_requisition_lines(
                     req,
                     lines=lines,
@@ -346,7 +373,7 @@ def role_store_management(request, role_segment):
                 for message in exc.messages:
                     messages.error(request, message)
             return redirect(doc_url)
-        req_ctx = requisition_edit_context(req, shops=shops)
+        req_ctx = requisition_edit_context(req, shops=req_shops)
         req_ctx.update(
             {
                 "req_options_json": json.dumps(req_ctx["req_options"]),
@@ -469,7 +496,7 @@ def role_store_management(request, role_segment):
             )
             return redirect(list_url)
         from items.shelf_stock_services import build_shelf_stock_report
-        from items.views import _report_range_bounds
+        from items.views import _report_range_bounds, _shelf_share_report_params
 
         audit_range, audit_start, audit_end, audit_filter = (
             _report_range_bounds(request)
@@ -508,7 +535,12 @@ def role_store_management(request, role_segment):
                 "profile": profile,
                 "meta": _meta_for("report"),
                 "page_sidebar": sidebar_for_store_management(
-                    role, profile=profile, active="report"
+                    role,
+                    profile=profile,
+                    active="report",
+                    report_params=_shelf_share_report_params(
+                        audit_range, [shop.pk], audit_filter
+                    ),
                 ),
                 "mgmt_page": "report",
                 "mgmt_tabs": _mgmt_tabs(base, "report"),
@@ -540,7 +572,7 @@ def role_store_management(request, role_segment):
             "mgmt_page": "requisitions",
             "mgmt_tabs": _mgmt_tabs(base, "requisitions"),
             "requisition_rows": list_requisitions(
-                shops=shops,
+                shops=scope_shops,
                 profile=profile,
                 url_for=_doc_url,
             ),

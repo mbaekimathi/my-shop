@@ -8,13 +8,31 @@ the printed sheet is the record.
 
 from __future__ import annotations
 
+import logging
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 
 from .shelf_stock_services import _qty_display, list_shelf_items
 
+logger = logging.getLogger(__name__)
+
 MAX_REQUISITION_LINES = 200
+
+
+def _push_notify(kind: str, requisition) -> None:
+    """Best-effort device push — a failed send never blocks a save."""
+    try:
+        from employees import web_push
+
+        if kind == "pending":
+            web_push.notify_requisition_pending(requisition)
+        else:
+            web_push.notify_requisition_submitted(requisition)
+    except Exception:
+        logger.exception(
+            "Requisition %s push notification failed", requisition.pk
+        )
 
 
 def _money_display(value) -> str:
@@ -68,6 +86,63 @@ def _option_from_row(row) -> dict:
     }
 
 
+def _item_rows(*, shops) -> list[dict]:
+    """Picker rows for catalog items — the item-stock requisition options.
+
+    One row per live ``Item``: on hand is the summed ``ShopStock``
+    quantity across the scope shops, and the prefilled price is the
+    item's last recorded store stock-in buying price.
+    """
+    from django.db.models import Sum
+
+    from .models import Item, ShopStock, StoreStockMovement
+
+    items = list(
+        Item.objects.filter(is_suspended=False).order_by("category", "name")
+    )
+    if not items:
+        return []
+    totals = {
+        row["item_id"]: row["qty"] or Decimal("0")
+        for row in ShopStock.objects.filter(
+            item__in=items, shop__in=list(shops)
+        )
+        .values("item_id")
+        .annotate(qty=Sum("quantity"))
+    }
+    last_price = {}
+    for item_id, price in (
+        StoreStockMovement.objects.filter(
+            item__in=items, buying_price__isnull=False
+        )
+        .order_by("item_id", "-created_at", "-id")
+        .values_list("item_id", "buying_price")
+    ):
+        last_price.setdefault(item_id, price)
+    rows = []
+    for item in items:
+        qty = totals.get(item.pk, Decimal("0"))
+        price = last_price.get(item.pk)
+        rows.append(
+            {
+                "id": item.pk,
+                "name": item.name,
+                "category": item.category,
+                "shop_id": None,
+                "shop_name": "",
+                "unit": "",
+                "quantity": qty,
+                "quantity_display": _qty_display(qty),
+                "image_url": item.public_image_url(),
+                "last_buying_price_display": (
+                    str(price) if price is not None else ""
+                ),
+                "search_text": f"{item.name} {item.category}".lower(),
+            }
+        )
+    return rows
+
+
 def shelf_option_for_item(item) -> dict:
     """Picker option for a freshly registered ShelfItem — same shape as
     ``_option_from_row`` so the editor can add it to a line straight
@@ -103,15 +178,24 @@ def parse_checked_ids(raw) -> list[int]:
     return ids
 
 
-def shelf_requisition_context(*, shops, selected_shop=None, raw_items="") -> dict:
+def _requisition_context(
+    *, shops, selected_shop=None, raw_items="", kind="shelf"
+) -> dict:
     """Template context for the requisition editor.
 
-    ``shops`` is the shelf-mode scope; ``selected_shop`` narrows it to one
-    shop; ``raw_items`` is the `?items=` csv of pre-checked shelf items —
-    resolved against the live shelf list so stale ids are ignored.
+    ``shops`` is the in-scope shops for the kind (shelf-mode shops for
+    shelf requisitions, stock-tracking shops for item ones);
+    ``selected_shop`` narrows it to one; ``raw_items`` is the `?items=`
+    csv of pre-checked items — resolved against the live list so stale
+    ids are ignored.
     """
     scope = [selected_shop] if selected_shop is not None else list(shops)
-    rows = list_shelf_items(shops=scope) if scope else []
+    if kind == "item":
+        rows = _item_rows(shops=scope)
+        onhand_label = "In stock"
+    else:
+        rows = list_shelf_items(shops=scope) if scope else []
+        onhand_label = "On shelf"
     rows_by_id = {row["id"]: row for row in rows}
     lines = [
         _line_from_row(rows_by_id[pk])
@@ -121,29 +205,71 @@ def shelf_requisition_context(*, shops, selected_shop=None, raw_items="") -> dic
     return {
         "req_lines": lines,
         "req_options": [_option_from_row(row) for row in rows],
-        "req_show_shop": len(scope) > 1,
+        "req_show_shop": len(scope) > 1 and kind == "shelf",
         "req_scope_shops": scope,
         "req_selected_shop": selected_shop,
+        "req_kind": kind,
+        "req_onhand_label": onhand_label,
+        "req_can_register": kind == "shelf",
     }
 
 
-def parse_requisition_lines(data, shops) -> list[dict]:
+def shelf_requisition_context(*, shops, selected_shop=None, raw_items="") -> dict:
+    """Shelf-stock requisition editor context (see ``_requisition_context``)."""
+    return _requisition_context(
+        shops=shops,
+        selected_shop=selected_shop,
+        raw_items=raw_items,
+        kind="shelf",
+    )
+
+
+def item_requisition_context(*, shops, selected_shop=None, raw_items="") -> dict:
+    """Item-stock requisition editor context (see ``_requisition_context``)."""
+    return _requisition_context(
+        shops=shops,
+        selected_shop=selected_shop,
+        raw_items=raw_items,
+        kind="item",
+    )
+
+
+def parse_requisition_lines(data, shops, *, kind="shelf") -> list[dict]:
     """Validate posted requisition lines.
 
     Shelf-item lines re-resolve the item against the in-scope shops (name,
     shop and on-hand stay authoritative); the unit is taken from the post
     so it can differ from the shelf item's own unit on this document only.
-    Lines with no shelf item are custom lines — name typed by hand.
+    Item requisitions (``kind="item"``) re-resolve against the live
+    catalog — name and the shops' summed on-hand stay authoritative.
+    Lines with no item are custom lines — name typed by hand.
     """
-    shop_ids = {shop.pk for shop in shops}
-    shelf_by_id = {}
-    if shop_ids:
-        from .models import ShelfItem
+    item_by_id = {}
+    on_hand_by_id = {}
+    if kind == "item":
+        from django.db.models import Sum
 
-        for item in ShelfItem.objects.filter(
-            shop_id__in=shop_ids, is_archived=False
-        ).select_related("shop"):
-            shelf_by_id[item.pk] = item
+        from .models import Item, ShopStock
+
+        for item in Item.objects.filter(is_suspended=False):
+            item_by_id[item.pk] = item
+        for row in (
+            ShopStock.objects.filter(
+                item__in=item_by_id.keys(), shop__in=list(shops)
+            )
+            .values("item_id")
+            .annotate(qty=Sum("quantity"))
+        ):
+            on_hand_by_id[row["item_id"]] = row["qty"] or Decimal("0")
+    else:
+        shop_ids = {shop.pk for shop in shops}
+        if shop_ids:
+            from .models import ShelfItem
+
+            for item in ShelfItem.objects.filter(
+                shop_id__in=shop_ids, is_archived=False
+            ).select_related("shop"):
+                item_by_id[item.pk] = item
 
     item_ids = _post_list(data, "line_item_id")
     names = _post_list(data, "line_name")
@@ -172,10 +298,10 @@ def parse_requisition_lines(data, shops) -> list[dict]:
 
         item = None
         if raw_item.isdigit():
-            item = shelf_by_id.get(int(raw_item))
+            item = item_by_id.get(int(raw_item))
             if item is None:
                 errors.append(
-                    "A shelf item on this requisition is no longer "
+                    "An item on this requisition is no longer "
                     "available — remove the line and pick it again."
                 )
                 continue
@@ -207,13 +333,27 @@ def parse_requisition_lines(data, shops) -> list[dict]:
 
         line = {
             "item_id": item.pk if item is not None else None,
-            "shop_id": item.shop_id if item is not None else None,
+            "shop_id": (
+                item.shop_id
+                if item is not None and kind == "shelf"
+                else None
+            ),
             "name": name,
             "category": item.category if item is not None else "",
-            "shop_name": item.shop.name if item is not None else "",
+            "shop_name": (
+                item.shop.name
+                if item is not None and kind == "shelf"
+                else ""
+            ),
             "unit": unit,
             "on_hand_display": (
-                _qty_display(item.quantity) if item is not None else ""
+                _qty_display(
+                    on_hand_by_id.get(item.pk, Decimal("0"))
+                    if kind == "item"
+                    else item.quantity
+                )
+                if item is not None
+                else ""
             ),
             "qty": qty,
             "unit_price": unit_price,
@@ -258,24 +398,31 @@ def parse_requisition_date(data):
             )
 
 
-def requisition_number(seq) -> str:
-    """Human doc number, e.g. REQ0042 — sequential like the other stock docs."""
+def requisition_number(seq, *, kind="shelf") -> str:
+    """Human doc number — REQ0042 for shelf, IREQ0007 for item requisitions."""
     from shops.services import DOC_NUMBER_PREFIX, format_simple_doc_number
 
-    return format_simple_doc_number(DOC_NUMBER_PREFIX["shelf_requisition"], seq)
+    prefix_key = (
+        "item_requisition" if kind == "item" else "shelf_requisition"
+    )
+    return format_simple_doc_number(DOC_NUMBER_PREFIX[prefix_key], seq)
 
 
 def _write_lines(requisition, lines):
     """Replace a requisition's lines and recompute count / grand total."""
-    from .models import ShelfRequisitionLine
+    from .models import RequisitionKind, ShelfRequisitionLine
 
+    is_item_kind = requisition.kind == RequisitionKind.ITEM
     requisition.lines.all().delete()
     ShelfRequisitionLine.objects.bulk_create(
         [
             ShelfRequisitionLine(
                 requisition=requisition,
                 position=idx,
-                shelf_item_id=line["item_id"],
+                shelf_item_id=(
+                    None if is_item_kind else line["item_id"]
+                ),
+                item_id=line["item_id"] if is_item_kind else None,
                 shop_id=line.get("shop_id"),
                 shop_name=line["shop_name"],
                 name=line["name"],
@@ -305,11 +452,13 @@ def create_requisition(
     requested_by=None,
     requested_by_label: str = "",
     status=None,
+    kind="shelf",
 ):
     """Persist a requisition + its lines (pending draft or submitted)."""
     from .models import ShelfRequisition, ShelfRequisitionStatus
 
     requisition = ShelfRequisition.objects.create(
+        kind=kind,
         shop=shop,
         shop_label=(shop_label or "").strip()[:200],
         note=(note or "").strip()[:255],
@@ -321,9 +470,11 @@ def create_requisition(
         requested_by=requested_by,
         requested_by_label=(requested_by_label or "").strip()[:200],
     )
-    requisition.number = requisition_number(requisition.pk)
+    requisition.number = requisition_number(requisition.pk, kind=kind)
     requisition.save(update_fields=["number"])
     _write_lines(requisition, lines)
+    if requisition.status == ShelfRequisitionStatus.PENDING:
+        _push_notify("pending", requisition)
     return requisition
 
 
@@ -350,8 +501,8 @@ def update_requisition_draft(requisition, *, lines, note: str = ""):
     return requisition
 
 
-def posted_pending_draft(data, *, profile):
-    """`req_pk` → the raiser's own pending draft, or None."""
+def posted_pending_draft(data, *, profile, kind="shelf"):
+    """`req_pk` → the raiser's own pending draft of that kind, or None."""
     from .models import ShelfRequisition, ShelfRequisitionStatus
 
     raw = ""
@@ -361,6 +512,7 @@ def posted_pending_draft(data, *, profile):
         return None
     return ShelfRequisition.objects.filter(
         pk=int(raw),
+        kind=kind,
         status=ShelfRequisitionStatus.PENDING,
         requested_by=profile,
     ).first()
@@ -463,6 +615,7 @@ def submit_requisition(requisition, *, approver, lines=None, note=None):
     requisition.approved_at = timezone.now()
     requisition.status = ShelfRequisitionStatus.SUBMITTED
     requisition.save(update_fields=update_fields)
+    _push_notify("submitted", requisition)
     return requisition
 
 
@@ -536,10 +689,14 @@ def requisition_share_text(document: dict, url: str = "") -> str:
 
 def requisition_row_share_text(requisition, url: str = "") -> str:
     """Compact one-line summary for sharing from the requisitions list."""
+    from .models import RequisitionKind
+
+    is_item = requisition.kind == RequisitionKind.ITEM
     count = requisition.item_count
     text = (
-        f"Shelf stock requisition {requisition.number}\n"
-        f"{requisition.shop_label or 'Shelf shops'} · "
+        f"{'Item' if is_item else 'Shelf'} stock requisition "
+        f"{requisition.number}\n"
+        f"{requisition.shop_label or '—'} · "
         f"{requisition.requested_by_label or '—'} · "
         f"{count} item{'s' if count != 1 else ''} · "
         f"{_money_display(requisition.grand_total)} · "
@@ -551,18 +708,21 @@ def requisition_row_share_text(requisition, url: str = "") -> str:
 
 
 def list_requisitions(
-    *, shops, profile, url_for, only_shop=None
+    *, shops, profile, url_for, only_shop=None, kind=None
 ) -> list[dict]:
     """Rows for the Requisitions list, newest first.
 
     ``url_for`` returns each row's printable doc URL — the doc page owns
-    the share / print / action links.
+    the share / print / action links. ``kind`` narrows the inbox to one
+    requisition kind (``"shelf"`` / ``"item"``); ``None`` lists both.
     """
     from django.db.models import Q
 
     from .models import ShelfRequisition
 
     qs = ShelfRequisition.objects.all()
+    if kind is not None:
+        qs = qs.filter(kind=kind)
     if only_shop is not None:
         qs = qs.filter(
             Q(shop_id=only_shop.pk) | Q(lines__shop_id=only_shop.pk)
@@ -597,7 +757,7 @@ def list_requisitions(
     return rows
 
 
-def _requisitions_in_scope_qs(shops, profile):
+def _requisitions_in_scope_qs(shops, profile, *, kind=None):
     """Requisitions the profile may see — company-wide roles get all,
     shop-scoped roles get their shops' plus anything they raised."""
     from django.db.models import Q
@@ -605,6 +765,8 @@ def _requisitions_in_scope_qs(shops, profile):
     from .models import ShelfRequisition
 
     qs = ShelfRequisition.objects.all()
+    if kind is not None:
+        qs = qs.filter(kind=kind)
     if not _company_wide(profile):
         scope = {shop.pk for shop in shops}
         qs = qs.filter(
@@ -615,21 +777,21 @@ def _requisitions_in_scope_qs(shops, profile):
     return qs
 
 
-def pending_requisition_count(shops, profile) -> int:
+def pending_requisition_count(shops, profile, *, kind=None) -> int:
     """Submitted (unactioned) requisitions in scope — the sidebar badge."""
     from .models import ShelfRequisitionStatus
 
-    return _requisitions_in_scope_qs(shops, profile).filter(
+    return _requisitions_in_scope_qs(shops, profile, kind=kind).filter(
         status=ShelfRequisitionStatus.SUBMITTED
     ).count()
 
 
-def approvable_requisition_count(shops, profile) -> int:
+def approvable_requisition_count(shops, profile, *, kind=None) -> int:
     """Pending requisitions awaiting approval in scope — the store
     management badge for approvers."""
     from .models import ShelfRequisitionStatus
 
-    return _requisitions_in_scope_qs(shops, profile).filter(
+    return _requisitions_in_scope_qs(shops, profile, kind=kind).filter(
         status=ShelfRequisitionStatus.PENDING
     ).count()
 
@@ -735,20 +897,29 @@ def update_requisition_lines(requisition, *, lines, note=None, req_date=None):
 
 def requisition_edit_context(requisition, *, shops) -> dict:
     """Editor context prefilled from a saved requisition — same shape as
-    ``shelf_requisition_context`` so the editor partial renders the
-    stored lines for adjusting details and prices."""
+    ``_requisition_context`` so the editor partial renders the stored
+    lines for adjusting details and prices."""
     from django.utils import timezone
 
+    from .models import RequisitionKind
+
+    is_item = requisition.kind == RequisitionKind.ITEM
     shops = list(shops)
-    rows = list_shelf_items(shops=shops) if shops else []
+    if is_item:
+        rows = _item_rows(shops=shops)
+    else:
+        rows = list_shelf_items(shops=shops) if shops else []
+    related = "item" if is_item else "shelf_item"
     lines = []
-    for line in requisition.lines.select_related("shelf_item"):
+    for line in requisition.lines.select_related(related):
         image_url = ""
-        if line.shelf_item_id and line.shelf_item is not None:
-            image_url = line.shelf_item.public_image_url()
+        picked = getattr(line, related, None)
+        item_id = line.item_id if is_item else line.shelf_item_id
+        if picked is not None:
+            image_url = picked.public_image_url()
         lines.append(
             {
-                "item_id": line.shelf_item_id,
+                "item_id": item_id,
                 "name": line.name,
                 "category": line.category,
                 "shop_name": line.shop_name,
@@ -769,9 +940,12 @@ def requisition_edit_context(requisition, *, shops) -> dict:
     return {
         "req_lines": lines,
         "req_options": [_option_from_row(row) for row in rows],
-        "req_show_shop": True,
+        "req_show_shop": not is_item,
         "req_scope_shops": shops,
         "req_selected_shop": requisition.shop,
+        "req_kind": requisition.kind,
+        "req_onhand_label": "In stock" if is_item else "On shelf",
+        "req_can_register": not is_item,
         "req_note": requisition.note,
         "req_date": timezone.localtime(requisition.created_at).strftime(
             "%Y-%m-%d"
@@ -815,6 +989,7 @@ def document_from_requisition(requisition, company) -> dict:
         note=requisition.note,
         generated_at=requisition.created_at,
         number=requisition.number,
+        kind=requisition.kind,
     )
     document["status"] = requisition.status
     document["status_label"] = requisition.get_status_display()
@@ -855,10 +1030,12 @@ def build_requisition_document(
     note: str = "",
     generated_at=None,
     number: str = "",
+    kind: str = "shelf",
 ) -> dict:
     """Printable requisition document dict for the print template."""
     from django.utils import timezone
 
+    is_item = kind == "item"
     generated_at = generated_at or timezone.localtime()
     company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
     logo_url = ""
@@ -871,8 +1048,11 @@ def build_requisition_document(
         {"no": idx, **line} for idx, line in enumerate(lines, start=1)
     ]
     return {
-        "title": "Shelf stock requisition",
-        "number": number or requisition_number(0),
+        "title": (
+            "Item stock requisition" if is_item else "Shelf stock requisition"
+        ),
+        "onhand_label": "In stock" if is_item else "On shelf",
+        "number": number or requisition_number(0, kind=kind),
         "company_name": company_name,
         "company_phone": (getattr(company, "phone_number", None) or "").strip(),
         "company_email": (getattr(company, "email", None) or "").strip(),
@@ -1171,11 +1351,12 @@ def build_requisition_pdf(document: dict, company=None) -> bytes:
 
     # ── Lines grid ──
     show_shop = bool(document.get("show_shop"))
+    onhand_label = document.get("onhand_label") or "On shelf"
     headers = ["#", "Item"]
     if show_shop:
         headers.append("Shop")
-    headers += ["Unit", "On shelf", "Qty req.", "Unit price", "Total"]
-    numeric_idx = len(headers) - 4  # On shelf onward right-aligns
+    headers += ["Unit", onhand_label, "Qty req.", "Unit price", "Total"]
+    numeric_idx = len(headers) - 4  # On-hand onward right-aligns
 
     head_paras = [
         Paragraph(
@@ -1326,7 +1507,7 @@ def build_requisition_pdf(document: dict, company=None) -> bytes:
                 p_foot,
             ),
             Paragraph(
-                _esc(document.get("shop_label") or "Shelf stock"),
+                _esc(document.get("shop_label") or "Stock"),
                 ParagraphStyle(
                     "ReqFootR", parent=p_foot, alignment=TA_RIGHT
                 ),

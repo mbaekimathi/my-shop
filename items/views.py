@@ -6866,6 +6866,7 @@ def _stock_report_document(
     system_qty_resolver = source_meta.get("system_qty_resolver")
 
     report_kind = _parse_report_kind(report_kind)
+    col_flags = _stock_report_column_flags()
     if isinstance(event_filter, (set, frozenset, list, tuple)):
         event_filters = (
             frozenset(event_filter)
@@ -6905,6 +6906,9 @@ def _stock_report_document(
     item_summary_rows = None
     report_headers = None
     report_rows = None
+    report_numeric_from = 2
+    report_table_title = ""
+    report_table_subtitle = ""
     qty_label = _movement_summary_qty_label(event_filters, type_order=type_order)
     event_filter = event_filters
 
@@ -6923,22 +6927,17 @@ def _stock_report_document(
         item_summary_headers = ["Item", "Category"]
         if movement_item_group_by_shop:
             item_summary_headers.append("Shop")
+        item_summary_headers.extend(["Starting", "Events", "In", "Out"])
+        if col_flags["transfers"]:
+            item_summary_headers.extend(["T-in", "T-out"])
+        if col_flags["trade"]:
+            item_summary_headers.append("Trade")
+        if col_flags["sale"]:
+            item_summary_headers.append("Sale")
+        if col_flags["return"]:
+            item_summary_headers.append("Return")
         item_summary_headers.extend(
-            [
-                "Starting",
-                "Events",
-                "In",
-                "Out",
-                "T-in",
-                "T-out",
-                "Trade",
-                "Sale",
-                "Return",
-                "Closing",
-                "Stock",
-                "Last date",
-                "Last time",
-            ]
+            ["Closing", "Stock", "Last date", "Last time"]
         )
         item_summary_rows = []
         sorted_items = sorted(
@@ -6971,11 +6970,23 @@ def _stock_report_document(
                     row.get("event_count") or 0,
                     row.get("units_in") or 0,
                     row.get("units_out") or 0,
-                    row.get("units_transfer_in") or 0,
-                    row.get("units_transfer_out") or 0,
-                    row.get("units_trade") or 0,
-                    row.get("units_sale") or 0,
-                    row.get("units_return") or 0,
+                ]
+            )
+            if col_flags["transfers"]:
+                line.extend(
+                    [
+                        row.get("units_transfer_in") or 0,
+                        row.get("units_transfer_out") or 0,
+                    ]
+                )
+            if col_flags["trade"]:
+                line.append(row.get("units_trade") or 0)
+            if col_flags["sale"]:
+                line.append(row.get("units_sale") or 0)
+            if col_flags["return"]:
+                line.append(row.get("units_return") or 0)
+            line.extend(
+                [
                     (
                         row.get("closing_stock")
                         if row.get("closing_stock") is not None
@@ -7155,19 +7166,20 @@ def _stock_report_document(
         report_headers.extend(["Item", "Category"])
         if item_report_group_by_shop and not is_daily_pdf:
             report_headers.append("Shop")
-        report_headers.extend(
-            [
-                "Starting",
-                "In",
-                "T-in",
-                "Out",
-                "T-out",
-                "Trade",
-                "Net sale",
-                "Returned",
-                "Closing",
-            ]
-        )
+        numeric_headers = ["Starting", "In"]
+        if col_flags["transfers"]:
+            numeric_headers.append("T-in")
+        numeric_headers.append("Out")
+        if col_flags["transfers"]:
+            numeric_headers.append("T-out")
+        if col_flags["trade"]:
+            numeric_headers.append("Trade")
+        if col_flags["sale"]:
+            numeric_headers.append("Net sale")
+        if col_flags["return"]:
+            numeric_headers.append("Returned")
+        numeric_headers.append("Closing")
+        report_headers.extend(numeric_headers)
         report_rows = []
         sorted_report = sorted(
             [row for row in item_report_rows if not row.get("is_item_total")],
@@ -7201,20 +7213,41 @@ def _stock_report_document(
             )
             if item_report_group_by_shop and not is_daily_pdf:
                 line.append(row.get("shop_name") or "")
-            line.extend(
-                [
-                    row.get("starting_stock") or 0,
-                    row.get("stock_in") or 0,
-                    row.get("stock_transfer_in") or 0,
-                    row.get("stock_out") or 0,
-                    row.get("stock_transfer_out") or 0,
-                    row.get("stock_trade") or 0,
-                    row.get("net_sale") or 0,
-                    row.get("stock_return") or 0,
-                    row.get("closing_stock") or 0,
-                ]
-            )
+            line.append(row.get("starting_stock") or 0)
+            line.append(row.get("stock_in") or 0)
+            if col_flags["transfers"]:
+                line.append(row.get("stock_transfer_in") or 0)
+            line.append(row.get("stock_out") or 0)
+            if col_flags["transfers"]:
+                line.append(row.get("stock_transfer_out") or 0)
+            if col_flags["trade"]:
+                line.append(row.get("stock_trade") or 0)
+            if col_flags["sale"]:
+                line.append(row.get("net_sale") or 0)
+            if col_flags["return"]:
+                line.append(row.get("stock_return") or 0)
+            line.append(row.get("closing_stock") or 0)
             report_rows.append(line)
+        report_numeric_from = 3 if (
+            is_daily_pdf or item_report_group_by_shop
+        ) else 2
+        report_table_title = "Item stock summary"
+        report_table_subtitle = (
+            "Opening, movement, and closing positions for the period."
+        )
+        if report_rows:
+            # Total row — the numeric block is the trailing columns.
+            head = len(report_headers) - len(numeric_headers)
+            sums = [
+                sum((row[head + idx] or 0) for row in report_rows)
+                for idx in range(len(numeric_headers))
+            ]
+            if is_daily_pdf:
+                # Start/Close chain day to day — a sum would be noise.
+                sums[0] = sums[-1] = ""
+            report_rows.append(
+                ["Total", *("" for _ in range(head - 1)), *sums]
+            )
 
     return {
         "filename": filename,
@@ -7236,6 +7269,10 @@ def _stock_report_document(
         "item_summary_rows": item_summary_rows,
         "report_headers": report_headers,
         "report_rows": report_rows,
+        "report_numeric_from": report_numeric_from,
+        "report_table_title": report_table_title,
+        "report_table_subtitle": report_table_subtitle,
+        "item_count": len(report_rows or []),
         "pdf_params": {
             "company_name": company_name,
             "page_mode": page_mode,
@@ -7260,6 +7297,9 @@ def _stock_report_document(
             "item_summary_headers": item_summary_headers,
             "report_rows": report_rows,
             "report_headers": report_headers,
+            "report_numeric_from": report_numeric_from,
+            "report_table_title": report_table_title,
+            "report_table_subtitle": report_table_subtitle,
         },
     }
 
@@ -7271,6 +7311,31 @@ def _stock_report_download(**kwargs):
     return _stock_report_pdf_response(
         filename=document["filename"], pdf_bytes=pdf_bytes
     )
+
+
+def _stock_report_column_flags(pos=None):
+    """Optional stock-report columns gated by company POS settings.
+
+    Transfer, trade, and sale/return columns drop from the item report and
+    the item movement summary when their feature is off — the same rule the
+    shelf report applies to its trade/transfer columns.
+    """
+    if pos is None:
+        from shops.services import get_company_pos_settings
+
+        pos = get_company_pos_settings()
+    sellable = bool(getattr(pos, "enable_sale", True)) or bool(
+        getattr(pos, "enable_credit", True)
+    )
+    return {
+        "transfers": bool(
+            getattr(pos, "enable_sidebar_stock_transfers", True)
+        ),
+        "trade": bool(getattr(pos, "enable_trade_in", True))
+        or bool(getattr(pos, "enable_trade_out", True)),
+        "sale": sellable,
+        "return": sellable,
+    }
 
 
 def _build_shelf_report(shops, *, day_start, day_end, type_filter=""):
@@ -7864,7 +7929,8 @@ def _shelf_share_issued_requisitions(*, shops, profile, day_start, day_end):
     from .shelf_requisition import _company_wide
 
     qs = ShelfRequisition.objects.filter(
-        status=ShelfRequisitionStatus.ISSUED
+        kind="shelf",
+        status=ShelfRequisitionStatus.ISSUED,
     ).filter(
         Q(actioned_at__gte=day_start, actioned_at__lt=day_end)
         | Q(
@@ -7923,6 +7989,137 @@ def _shelf_share_purchases(*, shops, day_start, day_end):
     ]
 
 
+def _share_report_card(
+    *,
+    build_url,
+    filter_context,
+    company,
+    company_name,
+    logo_path,
+    generated_at,
+    period_label,
+    shop_label,
+    key,
+    icon,
+    title,
+    lead,
+    empty_text,
+    count_unit,
+    headers,
+    numeric_from,
+    doc_rows,
+    page_rows,
+    share_lines,
+    share_total,
+    filename_prefix,
+    data_rows,
+    col_weights=None,
+    card_period_label="",
+    url_extra=(),
+):
+    """One shareable report card — preview table + WhatsApp/PDF/print doc.
+
+    ``build_url(share_key, extra)`` produces the scope's share-page URL
+    (shelf tab vs item scope differ only by that builder).
+    """
+    from .shelf_requisition import whatsapp_share_url
+
+    card_period = (card_period_label or "").strip() or period_label
+    filename = _stock_report_download_filename(
+        "report",
+        {**filter_context, "report_period_label": card_period},
+        filename_prefix=filename_prefix,
+    )
+    preview = page_rows[:SHELF_SHARE_PREVIEW_ROWS]
+    if (
+        page_rows
+        and page_rows[-1].get("is_total")
+        and page_rows[-1] not in preview
+    ):
+        preview = preview[:-1] + [page_rows[-1]]
+    share_text = "\n".join(
+        [
+            f"{title} — {company_name}",
+            f"Shop: {shop_label} · Period: {card_period}",
+            "",
+            *share_lines[:15],
+            *(
+                [f"… and {len(share_lines) - 15} more"]
+                if len(share_lines) > 15
+                else []
+            ),
+            share_total,
+        ]
+    )
+    document = {
+        "filename": filename,
+        "page_mode": "report",
+        "report_kind": "actual",
+        "period_label": card_period,
+        "shop_label": shop_label,
+        "event_filter_label": title,
+        "view_label": lead,
+        "generated_at": generated_at,
+        "item_count": len(data_rows),
+        "report_table_title": title,
+        "report_table_subtitle": lead,
+        "report_numeric_from": numeric_from,
+        "report_headers": headers,
+        "report_rows": doc_rows,
+        "pdf_params": {
+            "company_name": company_name,
+            "page_mode": "report",
+            "period_label": card_period,
+            "event_filter_label": title,
+            "view_label": lead,
+            "shop_label": shop_label,
+            "report_kind": "actual",
+            "generated_at": generated_at,
+            "logo_path": logo_path,
+            "company_phone": (
+                getattr(company, "phone_number", None) or ""
+            ).strip(),
+            "company_email": (
+                getattr(company, "email", None) or ""
+            ).strip(),
+            "company_location": (
+                getattr(company, "location", None) or ""
+            ).strip(),
+            "title_override": title,
+            "report_headers": headers,
+            "report_rows": doc_rows,
+            "report_numeric_from": numeric_from,
+            "report_table_title": title,
+            "report_table_subtitle": lead,
+            "report_col_weights": list(col_weights or []),
+        },
+    }
+    return {
+        "key": key,
+        "icon": icon,
+        "title": title,
+        "lead": lead,
+        "empty_text": empty_text,
+        "count": len(data_rows),
+        "count_label": count_unit,
+        "count_label_plural": f"{count_unit}s",
+        "headers": headers,
+        "preview_rows": preview,
+        "more_count": max(0, len(page_rows) - len(preview)),
+        "document": document,
+        "data_rows": data_rows,
+        "count_unit": count_unit,
+        "filename": filename,
+        "share_title": f"{title} — {company_name}",
+        "share_text": share_text,
+        "whatsapp_url": whatsapp_share_url(share_text),
+        "pdf_url": build_url(key, (*url_extra, ("download", "1"))),
+        "print_url": build_url(
+            key, (*url_extra, ("paper", "a4"), ("auto", "1"))
+        ),
+    }
+
+
 def _shelf_share_documents(
     request,
     *,
@@ -7945,7 +8142,6 @@ def _shelf_share_documents(
 
     from shops.services import get_company_profile
 
-    from .shelf_requisition import whatsapp_share_url
     from .shelf_stock_services import _qty_display
 
     company = get_company_profile()
@@ -7966,128 +8162,23 @@ def _shelf_share_documents(
         range_type, selected_shop_ids, filter_context
     )
 
-    def _card(
-        *,
-        key,
-        icon,
-        title,
-        lead,
-        empty_text,
-        count_unit,
-        headers,
-        numeric_from,
-        doc_rows,
-        page_rows,
-        share_lines,
-        share_total,
-        filename_prefix,
-        data_rows,
-        col_weights=None,
-        card_period_label="",
-        url_extra=(),
-    ):
-        card_period = (card_period_label or "").strip() or period_label
-        filename = _stock_report_download_filename(
-            "report",
-            {**filter_context, "report_period_label": card_period},
-            filename_prefix=filename_prefix,
-        )
-        preview = page_rows[:SHELF_SHARE_PREVIEW_ROWS]
-        if (
-            page_rows
-            and page_rows[-1].get("is_total")
-            and page_rows[-1] not in preview
-        ):
-            preview = preview[:-1] + [page_rows[-1]]
-        share_text = "\n".join(
-            [
-                f"{title} — {company_name}",
-                f"Shop: {shop_label} · Period: {card_period}",
-                "",
-                *share_lines[:15],
-                *(
-                    [f"… and {len(share_lines) - 15} more"]
-                    if len(share_lines) > 15
-                    else []
-                ),
-                share_total,
-            ]
-        )
-        document = {
-            "filename": filename,
-            "page_mode": "report",
-            "report_kind": "actual",
-            "period_label": card_period,
-            "shop_label": shop_label,
-            "event_filter_label": title,
-            "view_label": lead,
-            "generated_at": generated_at,
-            "item_count": len(data_rows),
-            "report_table_title": title,
-            "report_table_subtitle": lead,
-            "report_numeric_from": numeric_from,
-            "report_headers": headers,
-            "report_rows": doc_rows,
-            "pdf_params": {
-                "company_name": company_name,
-                "page_mode": "report",
-                "period_label": card_period,
-                "event_filter_label": title,
-                "view_label": lead,
-                "shop_label": shop_label,
-                "report_kind": "actual",
-                "generated_at": generated_at,
-                "logo_path": logo_path,
-                "company_phone": (
-                    getattr(company, "phone_number", None) or ""
-                ).strip(),
-                "company_email": (
-                    getattr(company, "email", None) or ""
-                ).strip(),
-                "company_location": (
-                    getattr(company, "location", None) or ""
-                ).strip(),
-                "title_override": title,
-                "report_headers": headers,
-                "report_rows": doc_rows,
-                "report_numeric_from": numeric_from,
-                "report_table_title": title,
-                "report_table_subtitle": lead,
-                "report_col_weights": list(col_weights or []),
-            },
-        }
-        return {
-            "key": key,
-            "icon": icon,
-            "title": title,
-            "lead": lead,
-            "empty_text": empty_text,
-            "count": len(data_rows),
-            "count_label": count_unit,
-            "count_label_plural": f"{count_unit}s",
-            "headers": headers,
-            "preview_rows": preview,
-            "more_count": max(0, len(page_rows) - len(preview)),
-            "document": document,
-            "data_rows": data_rows,
-            "count_unit": count_unit,
-            "filename": filename,
-            "share_title": f"{title} — {company_name}",
-            "share_text": share_text,
-            "whatsapp_url": whatsapp_share_url(share_text),
-            "pdf_url": _shelf_share_url(
+    def _card(**kwargs):
+        return _share_report_card(
+            build_url=lambda share_key, extra=(): _shelf_share_url(
                 request.path,
                 report_params=report_params,
-                share_key=key,
-                extra=(*url_extra, ("download", "1")),
+                share_key=share_key,
+                extra=extra,
             ),
-            "print_url": _shelf_share_url(
-                request.path,
-                report_params=report_params,
-                share_key=key,
-                extra=(*url_extra, ("paper", "a4"), ("auto", "1")),
-            ),
-        }
+            filter_context=filter_context,
+            company=company,
+            company_name=company_name,
+            logo_path=logo_path,
+            generated_at=generated_at,
+            period_label=period_label,
+            shop_label=shop_label,
+            **kwargs,
+        )
 
     # ── Issued requisitions ──
     reqs = _shelf_share_issued_requisitions(
@@ -8596,6 +8687,677 @@ def _shelf_share_reports(
     )
 
 
+def _item_share_url(path, *, report_params=None, share_key="", extra=()):
+    """Item-scope share page URL — same params minus the shelf tab."""
+    from urllib.parse import urlencode
+
+    params = [("mode", "share")]
+    for key, value in (report_params or {}).items():
+        if value in (None, ""):
+            continue
+        params.append((key, value))
+    if share_key:
+        params.append(("share", share_key))
+    params.extend(extra or ())
+    return f"{path}?{urlencode(params)}"
+
+
+def _item_share_fulfilled_transfers(*, shop_ids, day_start, day_end):
+    """Fulfilled transfers touching an in-scope shop, counted at respond time.
+
+    Either direction counts — a transfer is shared when the in-scope shop is
+    the sender (``movement.shop``) or the receiver
+    (``movement.requested_from_shop``); transfers between two in-scope shops
+    appear once. Legacy fulfilled rows without ``responded_at`` fall back on
+    ``created_at`` like the report's transfer columns.
+    """
+    from django.db.models import Count, Sum
+
+    from .models import (
+        StockMovement,
+        StockMovementType,
+        StockRequestStatus,
+    )
+
+    scope = set(shop_ids or [])
+    if not scope:
+        return []
+    return list(
+        StockMovement.objects.filter(
+            movement_type=StockMovementType.REQUEST,
+            request_status=StockRequestStatus.FULFILLED,
+        )
+        .filter(Q(shop_id__in=scope) | Q(requested_from_shop_id__in=scope))
+        .filter(
+            Q(responded_at__gte=day_start, responded_at__lt=day_end)
+            | Q(
+                responded_at__isnull=True,
+                created_at__gte=day_start,
+                created_at__lt=day_end,
+            )
+        )
+        .select_related(
+            "shop",
+            "requested_from_shop",
+            "created_by__user",
+            "responded_by__user",
+        )
+        .annotate(
+            line_count=Count("lines", distinct=True),
+            line_qty=Sum("lines__quantity"),
+        )
+        .order_by("-responded_at", "-created_at", "-id")[
+            :SHELF_SHARE_REPORT_LIMIT
+        ]
+    )
+
+
+def _item_share_purchases(*, shop_ids, day_start, day_end):
+    """Catalog stock-in lines that count as purchases for the period.
+
+    Same "in" bucket as the manual report's expected purchases — customer
+    returns, trade-ins and transfer receipts are excluded by
+    ``entry_source``/line ``reason``.
+    """
+    from .item_manual_report import (
+        _NON_PURCHASE_REASONS,
+        _NON_PURCHASE_SOURCES,
+    )
+    from .models import StockMovementLine, StockMovementType
+
+    scope = set(shop_ids or [])
+    if not scope:
+        return []
+    return list(
+        StockMovementLine.objects.filter(
+            movement__movement_type=StockMovementType.IN,
+            movement__shop_id__in=scope,
+            movement__created_at__gte=day_start,
+            movement__created_at__lt=day_end,
+            quantity__gt=0,
+        )
+        .exclude(movement__entry_source__in=_NON_PURCHASE_SOURCES)
+        .exclude(reason__in=_NON_PURCHASE_REASONS)
+        .select_related(
+            "item", "movement__shop", "movement__created_by__user"
+        )
+        .order_by("-movement__created_at", "-movement__id", "-id")[
+            :SHELF_SHARE_REPORT_LIMIT
+        ]
+    )
+
+
+def _item_share_documents(
+    request,
+    *,
+    report_shops,
+    item_shop,
+    range_type,
+    selected_shop_ids,
+    day_start,
+    day_end,
+    filter_context,
+):
+    """The shareable item-stock reports: fulfilled transfers + purchases."""
+    from django.db.models import Sum
+    from django.utils import timezone as dj_timezone
+
+    from shops.services import get_company_profile
+
+    from .shelf_stock_services import _qty_display
+
+    def _actor_name(actor):
+        if actor is None or not actor.user_id:
+            return "—"
+        return (actor.user.get_full_name() or actor.user.username) or "—"
+
+    company = get_company_profile()
+    company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
+    logo_path = ""
+    if getattr(company, "logo", None):
+        try:
+            logo_path = company.logo.path
+        except Exception:
+            logo_path = ""
+    period_label = (
+        (filter_context.get("report_period_label") or "").strip() or "—"
+    )
+    shop_label = item_shop.name if item_shop is not None else "All shops"
+    multi_shop = len(report_shops) > 1
+    scope_ids = {shop.pk for shop in report_shops}
+    generated_at = dj_timezone.localtime(dj_timezone.now())
+    report_params = _shelf_share_report_params(
+        range_type, selected_shop_ids, filter_context
+    )
+
+    def _build_url(share_key, extra=()):
+        return _item_share_url(
+            request.path,
+            report_params=report_params,
+            share_key=share_key,
+            extra=extra,
+        )
+
+    def _card(**kwargs):
+        return _share_report_card(
+            build_url=_build_url,
+            filter_context=filter_context,
+            company=company,
+            company_name=company_name,
+            logo_path=logo_path,
+            generated_at=generated_at,
+            period_label=period_label,
+            shop_label=shop_label,
+            **kwargs,
+        )
+
+    # ── Fulfilled transfers ──
+    transfers = _item_share_fulfilled_transfers(
+        shop_ids=scope_ids,
+        day_start=day_start,
+        day_end=day_end,
+    )
+    tr_headers = [
+        "Fulfilled",
+        "From",
+        "To",
+        "Rider",
+        "Received by",
+        "Items",
+        "Units",
+    ]
+    tr_doc_rows = []
+    tr_page_rows = []
+    tr_share_lines = []
+    tr_items_total = 0
+    tr_qty_total = Decimal("0")
+    for mv in transfers:
+        stamp = mv.responded_at or mv.created_at
+        stamp_display = (
+            dj_timezone.localtime(stamp).strftime("%d %b %Y · %H:%M")
+            if stamp
+            else "—"
+        )
+        sender = mv.shop.name if mv.shop_id else "—"
+        receiver = (
+            mv.requested_from_shop.name
+            if mv.requested_from_shop_id
+            else "—"
+        )
+        items = mv.line_count or 0
+        qty = mv.line_qty or Decimal("0")
+        tr_items_total += items
+        tr_qty_total += qty
+        received_by = _actor_name(mv.responded_by or mv.created_by)
+        cells = [
+            stamp_display,
+            sender,
+            receiver,
+            (mv.rider_name or "").strip() or "—",
+            received_by,
+            items,
+            _qty_num(qty),
+        ]
+        tr_doc_rows.append(cells)
+        tr_page_rows.append({"cells": _share_cells(cells, 5)})
+        tr_share_lines.append(
+            f"{sender} → {receiver} — {items} "
+            f"item{'s' if items != 1 else ''} — "
+            f"{_qty_display(qty)} units"
+        )
+    if tr_doc_rows:
+        total_row = [
+            "Total",
+            "",
+            "",
+            "",
+            "",
+            tr_items_total,
+            _qty_num(tr_qty_total),
+        ]
+        tr_doc_rows.append(total_row)
+        tr_page_rows.append(
+            {"cells": _share_cells(total_row, 5), "is_total": True}
+        )
+
+    cards = [
+        _card(
+            key="transfers",
+            icon="arrow-left-right",
+            title="Fulfilled transfers",
+            lead=(
+                "Inter-shop transfers fulfilled inside the selected "
+                "period — counted when the receiving shop confirmed."
+            ),
+            empty_text="No transfers were fulfilled in this period.",
+            count_unit="transfer",
+            headers=tr_headers,
+            numeric_from=5,
+            doc_rows=tr_doc_rows,
+            page_rows=tr_page_rows,
+            share_lines=tr_share_lines,
+            share_total=(
+                f"Total: {_qty_display(tr_qty_total)} units · "
+                f"{len(transfers)} "
+                f"transfer{'s' if len(transfers) != 1 else ''}"
+            ),
+            filename_prefix="stock-transfers",
+            data_rows=transfers,
+        )
+    ]
+
+    # ── Purchases (catalog stock in) — per-day index → day sheet ──
+    share_day = _parse_share_day(request.GET.get("day"))
+    if share_day is not None:
+        from datetime import datetime, time, timedelta
+
+        tz = dj_timezone.get_current_timezone()
+        pur_start = dj_timezone.make_aware(
+            datetime.combine(share_day, time.min), tz
+        )
+        pur_end = pur_start + timedelta(days=1)
+    else:
+        pur_start, pur_end = day_start, day_end
+    purchases = _item_share_purchases(
+        shop_ids=scope_ids,
+        day_start=pur_start,
+        day_end=pur_end,
+    )
+
+    def _purchase_line_amount(line):
+        if line.buying_price is not None:
+            return (line.buying_price * line.quantity).quantize(
+                Decimal("0.01")
+            )
+        return None
+
+    if share_day is None:
+        # Per-day index — each day links into its own purchases sheet.
+        day_groups = {}
+        for line in purchases:
+            day = dj_timezone.localtime(line.movement.created_at).date()
+            group = day_groups.setdefault(
+                day,
+                {
+                    "count": 0,
+                    "qty": Decimal("0"),
+                    "amount": Decimal("0"),
+                },
+            )
+            group["count"] += 1
+            group["qty"] += line.quantity
+            amount = _purchase_line_amount(line)
+            if amount is not None:
+                group["amount"] += amount
+
+        day_doc_rows = []
+        day_page_rows = []
+        day_share_lines = []
+        day_qty_total = Decimal("0")
+        day_amount_total = Decimal("0")
+        day_count_total = 0
+        for day in sorted(day_groups, reverse=True):
+            group = day_groups[day]
+            day_label = day.strftime("%a %d %b %Y")
+            day_count_total += group["count"]
+            day_qty_total += group["qty"]
+            day_amount_total += group["amount"]
+            cells = [
+                day_label,
+                group["count"],
+                _qty_num(group["qty"]),
+                _format_money_pdf(group["amount"]),
+            ]
+            day_doc_rows.append(cells)
+            day_page_rows.append(
+                {
+                    "cells": _share_cells(
+                        cells,
+                        1,
+                        link_cells={
+                            0: _build_url(
+                                "purchases",
+                                (("day", day.isoformat()),),
+                            )
+                        },
+                    ),
+                }
+            )
+            day_share_lines.append(
+                f"{day_label} — {group['count']} "
+                f"stock-in{'s' if group['count'] != 1 else ''} — "
+                f"{_qty_display(group['qty'])} units — "
+                f"{_format_money_pdf(group['amount'])}"
+            )
+        if day_doc_rows:
+            total_row = [
+                "Total",
+                day_count_total,
+                _qty_num(day_qty_total),
+                _format_money_pdf(day_amount_total),
+            ]
+            day_doc_rows.append(total_row)
+            day_page_rows.append(
+                {"cells": _share_cells(total_row, 1), "is_total": True}
+            )
+
+        cards.append(
+            _card(
+                key="purchases",
+                icon="package-plus",
+                title="Purchases",
+                lead=(
+                    "Item stock in grouped by day — open a day to share "
+                    "its purchases sheet. Trades and transfers are not "
+                    "purchases."
+                ),
+                empty_text="No item stock came in during this period.",
+                count_unit="day",
+                headers=["Day", "Stock-ins", "Qty", "Amount"],
+                numeric_from=1,
+                doc_rows=day_doc_rows,
+                page_rows=day_page_rows,
+                share_lines=day_share_lines,
+                share_total=(
+                    f"Total: {_qty_display(day_qty_total)} units · "
+                    f"{_format_money_pdf(day_amount_total)} · "
+                    f"{len(day_groups)} "
+                    f"day{'s' if len(day_groups) != 1 else ''}"
+                ),
+                filename_prefix="item-purchases",
+                data_rows=list(day_groups.values()),
+                col_weights=[1.8, 0.9, 0.8, 1.1],
+            )
+        )
+        return cards
+
+    day_label = share_day.strftime("%a %d %b %Y")
+    stock_now = {
+        (row["item_id"], row["shop_id"]): row["qty"] or Decimal("0")
+        for row in ShopStock.objects.filter(shop_id__in=scope_ids)
+        .values("item_id", "shop_id")
+        .annotate(qty=Sum("quantity"))
+    }
+    pur_headers = ["When", "Item"]
+    if multi_shop:
+        pur_headers.append("Shop")
+    pur_headers += ["Qty", "Stock now", "Unit price", "Amount", "Note", "By"]
+    pur_numeric_from = 2 if multi_shop else 1
+    pur_doc_rows = []
+    pur_page_rows = []
+    pur_share_lines = []
+    pur_qty_total = Decimal("0")
+    pur_amount_total = Decimal("0")
+    pur_stock_keys = set()
+    for line in purchases:
+        mv = line.movement
+        item = line.item
+        label = (getattr(item, "name", "") or "").strip()
+        if (getattr(item, "unit", "") or "").strip():
+            label = f"{label} · {item.unit.strip()}"
+        pur_qty_total += line.quantity
+        pur_stock_keys.add((line.item_id, mv.shop_id))
+        line_amount = _purchase_line_amount(line)
+        if line_amount is not None:
+            pur_amount_total += line_amount
+        note_bits = [
+            bit
+            for bit in (
+                (mv.notes or "").strip(),
+                (
+                    mv.get_payment_status_display()
+                    if mv.payment_status
+                    else ""
+                ),
+            )
+            if bit
+        ]
+        by = _actor_name(mv.created_by)
+        cells = [
+            dj_timezone.localtime(mv.created_at).strftime("%d %b · %H:%M"),
+            label,
+        ]
+        if multi_shop:
+            cells.append(mv.shop.name if mv.shop_id else "—")
+        cells += [
+            _qty_num(line.quantity),
+            _qty_display(stock_now.get((line.item_id, mv.shop_id))),
+            (
+                _format_money_pdf(line.buying_price)
+                if line.buying_price is not None
+                else "—"
+            ),
+            (
+                _format_money_pdf(line_amount)
+                if line_amount is not None
+                else "—"
+            ),
+            " · ".join(note_bits) or "—",
+            by,
+        ]
+        pur_doc_rows.append(cells)
+        pur_page_rows.append(
+            {"cells": _share_cells(cells, pur_numeric_from)}
+        )
+        pur_share_lines.append(
+            f"{getattr(item, 'name', '')} — {_qty_display(line.quantity)}"
+            f" @ "
+            f"{_format_money_pdf(line.buying_price) if line.buying_price is not None else '—'}"
+            f" = "
+            f"{_format_money_pdf(line_amount) if line_amount is not None else '—'}"
+        )
+    if pur_doc_rows:
+        pur_stock_total = sum(
+            (stock_now.get(key) or Decimal("0") for key in pur_stock_keys),
+            Decimal("0"),
+        )
+        total_row = ["Total", ""]
+        if multi_shop:
+            total_row.append("")
+        total_row += [
+            _qty_num(pur_qty_total),
+            _qty_display(pur_stock_total),
+            "",
+            _format_money_pdf(pur_amount_total),
+            "",
+            "",
+        ]
+        pur_doc_rows.append(total_row)
+        pur_page_rows.append(
+            {
+                "cells": _share_cells(total_row, pur_numeric_from),
+                "is_total": True,
+            }
+        )
+
+    cards.append(
+        _card(
+            key="purchases",
+            icon="package-plus",
+            title="Purchases",
+            lead=(
+                f"Item stock in on {day_label} — the day's purchases "
+                "sheet. Trades and transfers are not purchases."
+            ),
+            empty_text="No item stock came in on this day.",
+            count_unit="stock-in",
+            headers=pur_headers,
+            numeric_from=pur_numeric_from,
+            doc_rows=pur_doc_rows,
+            page_rows=pur_page_rows,
+            share_lines=pur_share_lines,
+            share_total=(
+                f"Total: {_qty_display(pur_qty_total)} units · "
+                f"{_format_money_pdf(pur_amount_total)}"
+            ),
+            filename_prefix="item-purchases",
+            data_rows=purchases,
+            col_weights=(
+                [1.1, 1.0, 1.9, 0.6, 0.8, 0.9, 1.0, 1.5, 1.1]
+                if multi_shop
+                else [1.1, 1.9, 0.6, 0.8, 0.9, 1.0, 1.5, 1.1]
+            ),
+            card_period_label=day_label,
+            url_extra=(("day", share_day.isoformat()),),
+        )
+    )
+    return cards
+
+
+def _item_share_reports(
+    request,
+    profile,
+    meta,
+    module,
+    *,
+    filter_shops,
+    selected_shop_ids,
+    range_type,
+    day_start,
+    day_end,
+    filter_context,
+):
+    """Item-scope share reports — same send-it-out surface as the shelf."""
+    from urllib.parse import urlencode
+
+    from .movement_page import (
+        _movement_estimate_payload,
+        _movement_print_tables,
+        _movement_report_output_flags,
+    )
+
+    shops_by_id = {shop.pk: shop for shop in filter_shops}
+    report_shops = [
+        shops_by_id[pk] for pk in selected_shop_ids if pk in shops_by_id
+    ] or list(filter_shops)
+    # Item stock only exists on tracked shops — shelf-only shops drop out.
+    report_shops = [
+        shop for shop in report_shops if _shop_stock_tracking_enabled(shop)
+    ]
+    item_shop = report_shops[0] if len(report_shops) == 1 else None
+
+    cards = _item_share_documents(
+        request,
+        report_shops=report_shops,
+        item_shop=item_shop,
+        range_type=range_type,
+        selected_shop_ids=selected_shop_ids,
+        day_start=day_start,
+        day_end=day_end,
+        filter_context=filter_context,
+    )
+    by_key = {card["key"]: card for card in cards}
+
+    share_key = (request.GET.get("share") or "").strip().lower()
+    paper, wants_estimate, wants_download = _movement_report_output_flags(
+        request
+    )
+    if share_key in by_key and (paper or wants_estimate or wants_download):
+        card = by_key[share_key]
+        document = card["document"]
+        estimate = _movement_estimate_payload(
+            document,
+            card["data_rows"],
+            count_unit=card["count_unit"],
+            kind_label=card["title"],
+        )
+        if wants_estimate:
+            return JsonResponse(estimate)
+        if wants_download:
+            pdf_bytes = build_stock_report_pdf(**document["pdf_params"])
+            return _stock_report_pdf_response(
+                filename=document["filename"], pdf_bytes=pdf_bytes
+            )
+        return render(
+            request,
+            "items/movement_report_print.html",
+            {
+                "document": document,
+                "tables": _movement_print_tables(document),
+                "paper": paper,
+                "kicker": "Stock management · Share reports",
+                "count_unit": card["count_unit"],
+                "title": card["title"],
+                "subtitle": (
+                    f"{document['shop_label']} · {document['period_label']}"
+                ),
+                "movement_count": document["item_count"],
+                "a4_page_estimate": estimate["a4_page_estimate"],
+                "printed_at": document["generated_at"],
+                "company_name": document["pdf_params"]["company_name"],
+                "company_phone": document["pdf_params"]["company_phone"],
+                "company_email": document["pdf_params"]["company_email"],
+                "company_location": document["pdf_params"][
+                    "company_location"
+                ],
+                "auto_print": (request.GET.get("auto") or "").strip() == "1",
+            },
+        )
+
+    report_params = _shelf_share_report_params(
+        range_type, selected_shop_ids, filter_context
+    )
+    active_card = by_key.get(share_key)
+    page_sidebar = sidebar_for_stock_management(
+        profile.role,
+        active_mode="share",
+        shop_ids=selected_shop_ids,
+        report_params=report_params,
+        profile=profile,
+        share_key=active_card["key"] if active_card else "",
+    )
+    return render(
+        request,
+        "items/stock_shelf_share.html",
+        {
+            "profile": profile,
+            "meta": meta,
+            "module": module,
+            "role_label": profile.get_role_display(),
+            "status_label": profile.get_status_display(),
+            "page_sidebar": page_sidebar,
+            "shelf_tab": False,
+            "stock_mode": "share",
+            "share_kicker": "Item stock · Stock management",
+            "back_label": "Item stock report",
+            "filter_shops": filter_shops,
+            "selected_shop_ids": set(selected_shop_ids),
+            "shelf_shop": item_shop,
+            "share_reports": [active_card] if active_card else cards,
+            "share_key": active_card["key"] if active_card else "",
+            "share_page_title": (
+                active_card["title"] if active_card else "Share reports"
+            ),
+            "share_index_url": (
+                _item_share_url(request.path, report_params=report_params)
+                if active_card
+                else ""
+            ),
+            "share_day_index_url": (
+                _item_share_url(
+                    request.path,
+                    report_params=report_params,
+                    share_key="purchases",
+                )
+                if active_card
+                and active_card["key"] == "purchases"
+                and _parse_share_day(request.GET.get("day")) is not None
+                else ""
+            ),
+            "back_url": (
+                f"{request.path}?mode=report&{urlencode(report_params)}"
+            ),
+            "report_range_label": {
+                "day": "Single day",
+                "period": "Period",
+                "month": "Month",
+                "year": "Year",
+            }[range_type],
+            **filter_context,
+        },
+    )
+
+
 def stock_report(request, profile, meta, module, *, page_mode="report"):
     from employees.models import EmployeeRole, SHOP_ASSIGNABLE_ROLES
 
@@ -8622,15 +9384,19 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
         and (request.GET.get("tab") or "").strip().lower() == "shelf"
     )
     if page_mode == "share" and not shelf_tab:
-        # Share reports is a shelf-stock surface — bounce onto the shelf
-        # tab, or to the plain report when shelf stock isn't viewable.
-        params = request.GET.copy()
-        if profile_can_view_shelf_stock(profile):
-            params["tab"] = "shelf"
-        else:
-            params["mode"] = "report"
-            params.pop("tab", None)
-        return redirect(f"{request.path}?{params.urlencode()}")
+        # Item-scope share reports — the shelf tab has its own surface.
+        return _item_share_reports(
+            request,
+            profile,
+            meta,
+            module,
+            filter_shops=filter_shops,
+            selected_shop_ids=selected_shop_ids,
+            range_type=range_type,
+            day_start=day_start,
+            day_end=day_end,
+            filter_context=filter_context,
+        )
     if shelf_tab:
         shelf_shops = [
             shop for shop in filter_shops if _shop_shelf_mode_enabled(shop)
@@ -8726,8 +9492,6 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
 
     # Lazy item-picker catalog: avoid embedding every item on every page load.
     if (request.GET.get("item_picker") or "").strip() == "1":
-        from django.http import JsonResponse
-
         picker_items = list(
             Item.objects.order_by("category", "name").values(
                 "id", "name", "category", "is_suspended"
@@ -9137,9 +9901,22 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
         units_transfer_out = totals["stock_transfer_out"]
         units_return = totals["stock_return"]
 
-        # Paginate report HTML only (PDF download keeps the full set).
-        is_download = (request.GET.get("download") or "").strip() == "1"
-        if not is_download and item_report_rows:
+        # Paginate the daily report HTML only — the item summary renders
+        # flat like the shelf report, and document outputs (print sheet /
+        # PDF / page estimate) always keep the full row set.
+        from .movement_page import _movement_report_output_flags
+
+        report_paper, report_wants_estimate, is_download = (
+            _movement_report_output_flags(request)
+        )
+        wants_report_output = (
+            is_download or bool(report_paper) or report_wants_estimate
+        )
+        if (
+            is_daily_report
+            and not wants_report_output
+            and item_report_rows
+        ):
             try:
                 report_page = max(1, int(request.GET.get("page") or 1))
             except (TypeError, ValueError):
@@ -9248,7 +10025,153 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
         is_item_movement_summary and len(shop_ids_for_query) > 1
     )
 
-    if (request.GET.get("download") or "").strip() == "1":
+    # Movement columns gated by company POS settings — mirrors the shelf
+    # report's show_* keys (disabled features drop their columns).
+    report_col_flags = _stock_report_column_flags()
+
+    # Shelf-style flat report block for the item summary view.
+    item_report = None
+    if (
+        not is_movements
+        and not is_daily_report
+        and item_report_rows
+    ):
+        from django.db.models import Sum as _Sum
+
+        flat_rows = [
+            row for row in item_report_rows if not row.get("is_item_total")
+        ]
+        listed_ids = {
+            getattr(row.get("item"), "pk", None)
+            for row in flat_rows
+        } - {None}
+        units_on_hand = (
+            ShopStock.objects.filter(
+                shop_id__in=shop_ids_for_query,
+                item_id__in=listed_ids,
+                item__is_suspended=False,
+            ).aggregate(qty=_Sum("quantity"))["qty"]
+            if listed_ids
+            else 0
+        ) or 0
+        item_report = {
+            "rows": flat_rows,
+            "totals": totals,
+            "item_count": len(listed_ids),
+            "units_on_hand": units_on_hand,
+            "units_in": totals["stock_in"],
+            "units_out": totals["stock_out"],
+            "units_sold": totals["net_sale"],
+            "multi_shop": item_report_group_by_shop,
+            "show_transfers": report_col_flags["transfers"],
+            "show_trade": report_col_flags["trade"],
+            "show_sale": report_col_flags["sale"],
+            "show_return": report_col_flags["return"],
+            "col_count": (
+                5
+                + int(item_report_group_by_shop)
+                + 2 * int(report_col_flags["transfers"])
+                + int(report_col_flags["trade"])
+                + int(report_col_flags["sale"])
+                + int(report_col_flags["return"])
+            ),
+        }
+
+    from .movement_page import _movement_report_output_flags
+
+    report_paper, report_wants_estimate, wants_download = (
+        _movement_report_output_flags(request)
+    )
+    if (
+        not is_movements
+        and not wants_download
+        and (report_paper or report_wants_estimate)
+    ):
+        # a4/80mm/58mm print sheet or the print modal's page-count JSON —
+        # same shared document the PDF download uses.
+        from shops.services import get_company_profile
+
+        from .movement_page import (
+            _movement_estimate_payload,
+            _movement_print_tables,
+        )
+
+        company = get_company_profile()
+        company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
+        company_phone = (getattr(company, "phone_number", None) or "").strip()
+        company_email = (getattr(company, "email", None) or "").strip()
+        company_location = (getattr(company, "location", None) or "").strip()
+        logo_path = ""
+        if getattr(company, "logo", None):
+            try:
+                logo_path = company.logo.path
+            except Exception:
+                logo_path = ""
+        if selected_shop_ids:
+            shop_label = ", ".join(
+                shops_by_id[sid].name
+                for sid in selected_shop_ids
+                if sid in shops_by_id
+            )
+        elif len(filter_shops) == 1:
+            shop_label = filter_shops[0].name
+        else:
+            shop_label = "All shops"
+        report_kind = _parse_report_kind(request.GET.get("report_kind"))
+        document = _stock_report_document(
+            page_mode=page_mode,
+            filter_context=filter_context,
+            is_item_movement_summary=is_item_movement_summary,
+            movement_events=movement_events,
+            movement_item_rows=movement_item_rows,
+            movement_item_group_by_shop=movement_item_group_by_shop,
+            item_report_rows=item_report_rows,
+            item_report_group_by_shop=item_report_group_by_shop,
+            event_filter=event_filters,
+            view_by=view_by,
+            report_kind=report_kind,
+            day_end=day_end,
+            company_name=company_name,
+            shop_label=shop_label,
+            logo_path=logo_path,
+            company_phone=company_phone,
+            company_email=company_email,
+            company_location=company_location,
+            shop_ids=shop_ids_for_query,
+        )
+        estimate = _movement_estimate_payload(
+            document,
+            item_report_rows,
+            count_unit="item",
+            kind_label="Stock report",
+        )
+        if report_wants_estimate:
+            return JsonResponse(estimate)
+        return render(
+            request,
+            "items/movement_report_print.html",
+            {
+                "document": document,
+                "tables": _movement_print_tables(document),
+                "paper": report_paper,
+                "kicker": "Stock management · Stock report",
+                "count_unit": "item",
+                "title": "Item stock report",
+                "subtitle": (
+                    f"{document['shop_label']} · {document['period_label']}"
+                ),
+                "movement_count": document["item_count"],
+                "a4_page_estimate": estimate["a4_page_estimate"],
+                "printed_at": document["generated_at"],
+                "company_name": company_name,
+                "company_phone": company_phone,
+                "company_email": company_email,
+                "company_location": company_location,
+                "auto_print": (request.GET.get("auto") or "").strip() == "1",
+            },
+        )
+
+    if wants_download:
         from shops.services import get_company_profile
 
         company = get_company_profile()
@@ -9319,10 +10242,29 @@ def stock_report(request, profile, meta, module, *, page_mode="report"):
             "movement_events": movement_events,
             "movement_event_groups": movement_event_groups,
             "item_report_rows": item_report_rows,
+            "item_report": item_report,
+            "report_col_flags": report_col_flags,
             "item_report_totals": totals,
             "item_report_group_by_shop": item_report_group_by_shop,
             "item_report_show_item_col": item_report_show_item_col,
             "is_daily_report": is_daily_report,
+            "share_reports_url": (
+                _item_share_url(
+                    request.path,
+                    report_params=_shelf_share_report_params(
+                        range_type, selected_shop_ids, filter_context
+                    ),
+                )
+                if not is_movements
+                else ""
+            ),
+            "receipts_print_modal": not is_movements,
+            "receipts_print_url": request.path,
+            "receipts_print_title": "Print stock report",
+            "receipts_print_lead": (
+                "Uses the filters on this page — pick a paper size, "
+                "then print or download the A4 PDF."
+            ),
             "movement_item_group_by_shop": movement_item_group_by_shop,
             "movement_count": len(movement_events),
             "item_count": len(item_report_rows),
@@ -9607,7 +10549,11 @@ def stock_low_stock_settings(request, profile, meta, module):
 
 
 def stock_sale_tracking(request, profile, meta, module):
-    """Per-item toggle for auto stock deduction when sold on the shop page."""
+    """Per-item toggle for enforcing stock when sold on the shop page.
+
+    Off items still deduct on every sale (silently, never blocking); on adds
+    the insufficient-stock check at the till.
+    """
     from employees.module_permissions import employee_may
     from employees.workspace import sidebar_for_stock_management, stock_management_url
     from django.utils import timezone
@@ -9797,6 +10743,7 @@ def stock_take_page(request, profile, meta, module):
         close_overdue_stock_takes,
         close_stock_take,
         create_stock_take,
+        reopen_stock_take,
         update_stock_take,
     )
 
@@ -9907,6 +10854,36 @@ def stock_take_page(request, profile, meta, module):
             messages.success(
                 request,
                 "Stock take closed. Any remaining hidden stock numbers are visible again.",
+            )
+            return redirect(_detail_url(take.pk))
+
+        if action == "reopen_stock_take":
+            try:
+                take_id = int(request.POST.get("take_id") or 0)
+            except (TypeError, ValueError):
+                take_id = 0
+            take = StockTake.objects.filter(pk=take_id).first()
+            if not take:
+                messages.error(request, "Stock take not found.")
+                return redirect(list_url)
+            raw_deadline = (request.POST.get("deadline") or "").strip()
+            deadline = parse_datetime(raw_deadline.replace("T", " ", 1))
+            if deadline is None and raw_deadline:
+                try:
+                    deadline = datetime.strptime(raw_deadline, "%Y-%m-%dT%H:%M")
+                except ValueError:
+                    deadline = None
+            try:
+                reopen_stock_take(take=take, deadline=deadline)
+            except ValidationError as exc:
+                message = (
+                    exc.messages[0] if getattr(exc, "messages", None) else str(exc)
+                )
+                messages.error(request, message)
+                return redirect(_detail_url(take.pk))
+            messages.success(
+                request,
+                "Stock take reopened. Pending shops' stock numbers are hidden again until the deadline.",
             )
             return redirect(_detail_url(take.pk))
 
@@ -12102,7 +13079,73 @@ def _manual_report_saved_requested(request):
     ).strip().lower() == "saved"
 
 
-def _shelf_manual_report_page(
+def _manual_report_kind(scope):
+    """Manual-report backend for one stock scope — ``"shelf"`` runs on
+    ``ShelfItem``/``ShelfManualReportEntry``; ``"item"`` runs the same
+    sheet on catalog ``Item``/``ItemManualReportEntry``. The page code is
+    shared; this namespace carries the models, the service functions and
+    the small wording differences."""
+    from types import SimpleNamespace
+
+    if scope == "item":
+        from . import item_manual_report as svc
+        from .models import (
+            ItemManualReportApproval,
+            ItemManualReportEntry,
+        )
+
+        return SimpleNamespace(
+            tab_suffix="",
+            doc_title="Manual item report",
+            entry_model=ItemManualReportEntry,
+            approval_model=ItemManualReportApproval,
+            sheet_items=svc._sheet_items,
+            build_rows=svc.build_manual_report_rows,
+            save_rows=svc.save_manual_report_rows,
+            move_day=svc.move_manual_report_day,
+            approve=svc.approve_manual_report,
+            approval_for=svc.manual_report_approval_for,
+            list_saved_days=svc.list_saved_report_days,
+            parse_decimal=svc.parse_report_decimal,
+        )
+    from . import shelf_manual_report as svc
+    from .models import (
+        ShelfItem,
+        ShelfManualReportApproval,
+        ShelfManualReportEntry,
+    )
+
+    def _sheet_items(shop, report_date):
+        saved_ids = set(
+            ShelfManualReportEntry.objects.filter(
+                shop=shop, report_date=report_date
+            ).values_list("shelf_item_id", flat=True)
+        )
+        return [
+            item
+            for item in ShelfItem.objects.filter(
+                shop=shop, is_archived=False
+            ).only("pk", "name", "is_suspended")
+            if not item.is_suspended or item.pk in saved_ids
+        ]
+
+    return SimpleNamespace(
+        tab_suffix="&tab=shelf",
+        doc_title="Manual shelf report",
+        entry_model=ShelfManualReportEntry,
+        approval_model=ShelfManualReportApproval,
+        sheet_items=_sheet_items,
+        build_rows=svc.build_manual_report_rows,
+        save_rows=svc.save_manual_report_rows,
+        move_day=svc.move_manual_report_day,
+        approve=svc.approve_manual_report,
+        approval_for=svc.manual_report_approval_for,
+        list_saved_days=svc.list_saved_report_days,
+        parse_decimal=svc.parse_report_decimal,
+    )
+
+
+def _manual_report_page(
     request,
     profile,
     meta,
@@ -12112,26 +13155,24 @@ def _shelf_manual_report_page(
     shops,
     selected_shop,
     can_edit,
+    kind,
 ):
-    """Daily manual shelf report — an editable day sheet per shelf item.
+    """Daily manual report — an editable day sheet per item.
 
-    One row per shelf item: opening (movement trail), purchases / usage /
-    total sales / closing (typed in and saved on ``ShelfManualReportEntry``),
-    total and variation derived on the fly. The Expected sheet swaps typed
-    purchases for the day's recorded stock-in quantity.
+    One row per item: opening (movement trail), purchases / usage /
+    total sales / closing (typed in and saved on the scope's
+    ``*ManualReportEntry``), total and variation derived on the fly. The
+    Expected sheet swaps typed purchases for the day's recorded stock-in
+    quantity. ``kind`` selects the shelf/item backend (see
+    ``_manual_report_kind``).
     """
     from datetime import datetime, time, timedelta
 
     from django.utils import timezone
 
-    from .models import ShelfManualReportApproval, ShelfManualReportEntry
     from .movement_page import _movement_report_output_flags
-    from .shelf_manual_report import (
-        build_manual_report_rows,
-        manual_report_approval_for,
-        parse_report_decimal,
-        save_manual_report_rows,
-    )
+
+    parse_report_decimal = kind.parse_decimal
 
     shops_by_id = {shop.pk: shop for shop in shops}
     if selected_shop is None or selected_shop.pk not in shops_by_id:
@@ -12152,7 +13193,7 @@ def _shelf_manual_report_page(
     )
     day_end = day_start + timedelta(days=1)
 
-    base_url = f"{request.path}?mode=manual-report&tab=shelf"
+    base_url = f"{request.path}?mode=manual-report{kind.tab_suffix}"
     if selected_shop is not None:
         base_url += f"&shop_id={selected_shop.pk}"
 
@@ -12168,13 +13209,16 @@ def _shelf_manual_report_page(
             # Posts from the report view (editing saved lines) return to
             # it — landing back on the read-only page.
             next_url = (
-                f"{request.path}?mode=manual-report&tab=shelf&list=saved"
-                f"&shop_id={selected_shop.pk}"
+                f"{request.path}?mode=manual-report{kind.tab_suffix}"
+                f"&list=saved&shop_id={selected_shop.pk}"
                 f"&date={report_date.isoformat()}&view=1"
             )
         elif from_saved and selected_shop is not None:
             # Approvals posted from the saved-days archive return to it.
-            next_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+            next_url = (
+                f"{request.path}?mode=manual-report{kind.tab_suffix}"
+                "&list=saved"
+            )
             filter_shop = (
                 request.POST.get("filter_shop_id") or ""
             ).strip()
@@ -12191,6 +13235,7 @@ def _shelf_manual_report_page(
                 day_end=day_end,
                 next_url=next_url,
                 from_saved=from_saved,
+                kind=kind,
             )
         if action == "redate":
             return _manual_report_redate(
@@ -12199,6 +13244,7 @@ def _shelf_manual_report_page(
                 shop=selected_shop,
                 report_date=report_date,
                 can_edit=can_edit,
+                kind=kind,
             )
         if not can_edit:
             messages.error(
@@ -12211,13 +13257,7 @@ def _shelf_manual_report_page(
             return redirect(next_url)
         posted = {}
         errors = []
-        for item in ShelfItem.objects.filter(
-            shop=selected_shop, is_archived=False
-        ).only("pk", "name", "is_suspended"):
-            if item.is_suspended and not ShelfManualReportEntry.objects.filter(
-                shelf_item=item, report_date=report_date
-            ).exists():
-                continue  # suspended rows only save while already on the sheet
+        for item in kind.sheet_items(selected_shop, report_date):
             if f"usage-{item.pk}" not in request.POST:
                 continue
             try:
@@ -12255,7 +13295,7 @@ def _shelf_manual_report_page(
                 + " — nothing was saved.",
             )
         else:
-            saved = save_manual_report_rows(
+            saved = kind.save_rows(
                 shop=selected_shop,
                 report_date=report_date,
                 posted=posted,
@@ -12285,6 +13325,7 @@ def _shelf_manual_report_page(
             download=wants_download,
             auto_print=(request.GET.get("auto") or "").strip() == "1",
             report_url=_report_url(),
+            kind=kind,
         )
 
     # ?view=1 (opened from the saved-days archive) renders one saved day
@@ -12305,12 +13346,11 @@ def _shelf_manual_report_page(
             day_start=day_start,
             day_end=day_end,
             can_edit=can_edit,
+            kind=kind,
         )
 
     if _manual_report_saved_requested(request):
         import re as _re
-
-        from .shelf_manual_report import list_saved_report_days
 
         # The saved list filters only when a shop was picked — no shop_id
         # in the URL means "all shops" (the sheet defaults to one shop,
@@ -12320,14 +13360,14 @@ def _shelf_manual_report_page(
             if (request.GET.get("shop_id") or "").strip()
             else None
         )
-        saved_days = list_saved_report_days(shops=shops, shop=saved_shop)
+        saved_days = kind.list_saved_days(shops=shops, shop=saved_shop)
 
         # Approvals per listed day (purchases sheet) drive the share
         # modal's state and the row's Approved badge.
         approvals = {}
         day_shops = [day["shop"] for day in saved_days if day["shop"]]
         if day_shops:
-            for approval in ShelfManualReportApproval.objects.filter(
+            for approval in kind.approval_model.objects.filter(
                 shop__in=day_shops,
                 report_date__in=[day["report_date"] for day in saved_days],
                 sheet="purchases",
@@ -12336,7 +13376,9 @@ def _shelf_manual_report_page(
                     approval
                 )
 
-        saved_base = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+        saved_base = (
+            f"{request.path}?mode=manual-report{kind.tab_suffix}&list=saved"
+        )
         saved_filter_qs = (
             f"&shop_id={saved_shop.pk}" if saved_shop is not None else ""
         )
@@ -12349,14 +13391,13 @@ def _shelf_manual_report_page(
         )
         if edit_match:
             return redirect(
-                f"{request.path}?mode=manual-report&tab=shelf&list=saved"
-                f"&shop_id={edit_match.group(1)}"
+                f"{saved_base}&shop_id={edit_match.group(1)}"
                 f"&date={edit_match.group(2)}&view=1&edit=1"
             )
 
         for day in saved_days:
             day["sheet_url"] = (
-                f"{request.path}?mode=manual-report&tab=shelf"
+                f"{request.path}?mode=manual-report{kind.tab_suffix}"
                 f"&shop_id={day['shop'].pk if day['shop'] else ''}"
                 f"&date={day['report_date'].isoformat()}"
             )
@@ -12390,8 +13431,10 @@ def _shelf_manual_report_page(
                 "manual_saved_shop": saved_shop,
                 "manual_saved_days": saved_days,
                 "manual_can_edit": can_edit,
+                "manual_tab": "shelf" if kind.tab_suffix else "",
+                "manual_doc_title": kind.doc_title,
                 "manual_sheet_url": (
-                    f"{request.path}?mode=manual-report&tab=shelf"
+                    f"{request.path}?mode=manual-report{kind.tab_suffix}"
                     + (
                         f"&shop_id={selected_shop.pk}"
                         if selected_shop
@@ -12402,7 +13445,7 @@ def _shelf_manual_report_page(
         )
 
     report = (
-        build_manual_report_rows(
+        kind.build_rows(
             shop=selected_shop,
             day_start=day_start,
             day_end=day_end,
@@ -12413,7 +13456,7 @@ def _shelf_manual_report_page(
               "totals": {}}
     )
 
-    approval = manual_report_approval_for(
+    approval = kind.approval_for(
         shop=selected_shop, report_date=report_date, sheet=sheet
     )
     manual_approval = None
@@ -12452,6 +13495,8 @@ def _shelf_manual_report_page(
             "manual_approval": manual_approval,
             "manual_report": report,
             "manual_can_edit": can_edit,
+            "manual_tab": "shelf" if kind.tab_suffix else "",
+            "manual_doc_title": kind.doc_title,
             "manual_sheet_tabs": [
                 {
                     "key": "purchases",
@@ -12472,6 +13517,90 @@ def _shelf_manual_report_page(
     )
 
 
+def _usage_report_page(
+    request,
+    profile,
+    meta,
+    module,
+    *,
+    shops,
+    selected_shop_ids,
+):
+    """Shelf usage report — the system-autofilled day sheet.
+
+    Every figure comes from records: opening/closing from each item's
+    balance trail, in from the period's recorded stock-ins, expected
+    usage from linked-item sales (sold ÷ portions per shelf unit),
+    stocked out from real OUT movements and traded out from the
+    trade-out legs. Difference is what left the shelf beyond what
+    sales explain. Read-only — the editable version is the manual
+    report.
+    """
+    from employees.workspace import sidebar_for_stock_management
+
+    from .shelf_manual_report import build_usage_report_rows
+
+    range_type, day_start, day_end, filter_context = _report_range_bounds(
+        request
+    )
+    shops_by_id = {shop.pk: shop for shop in shops}
+    report_shops = [
+        shops_by_id[pk] for pk in selected_shop_ids if pk in shops_by_id
+    ] or list(shops)
+
+    report_params = {"range": range_type}
+    if len(report_shops) == 1:
+        report_params["shop_id"] = report_shops[0].pk
+    if range_type == "day":
+        report_params["date"] = filter_context.get("report_date_value")
+    elif range_type == "period":
+        report_params["date_from"] = filter_context.get("report_date_from")
+        report_params["date_to"] = filter_context.get("report_date_to")
+    elif range_type == "month":
+        report_params["month"] = filter_context.get("report_month_value")
+    elif range_type == "year":
+        report_params["year"] = (filter_context.get("report_year_value") or "")[:4]
+
+    page_sidebar = sidebar_for_stock_management(
+        profile.role,
+        active_mode="usage-report",
+        shop_ids=selected_shop_ids,
+        report_params=report_params,
+        profile=profile,
+        shelf_tab=True,
+        minimal=True,
+    )
+    usage_report = build_usage_report_rows(
+        shops=report_shops, day_start=day_start, day_end=day_end
+    )
+    usage_shop = report_shops[0] if len(report_shops) == 1 else None
+
+    return render(
+        request,
+        "items/usage_report.html",
+        {
+            "profile": profile,
+            "meta": meta,
+            "module": module,
+            "page_sidebar": page_sidebar,
+            "filter_shops": shops,
+            "selected_shop_ids": {
+                shop.pk for shop in report_shops if len(report_shops) == 1
+            },
+            "usage_shop": usage_shop,
+            "usage_report": usage_report,
+            "report_range_label": {
+                "day": "Single day",
+                "period": "Period",
+                "month": "Month",
+                "year": "Year",
+                "last30": "Last 30 days",
+            }[range_type],
+            **filter_context,
+        },
+    )
+
+
 def _manual_report_redate(
     request,
     profile,
@@ -12479,6 +13608,7 @@ def _manual_report_redate(
     shop,
     report_date,
     can_edit,
+    kind,
 ):
     """Move a saved manual-report day to another date.
 
@@ -12488,9 +13618,9 @@ def _manual_report_redate(
     """
     from datetime import date as _date
 
-    from .shelf_manual_report import move_manual_report_day
-
-    archive_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+    archive_url = (
+        f"{request.path}?mode=manual-report{kind.tab_suffix}&list=saved"
+    )
     if shop is not None:
         archive_url += f"&shop_id={shop.pk}"
 
@@ -12523,7 +13653,7 @@ def _manual_report_redate(
         )
         return redirect(back_url)
     try:
-        moved = move_manual_report_day(
+        moved = kind.move_day(
             shop=shop,
             report_date=report_date,
             new_date=new_date,
@@ -12560,6 +13690,7 @@ def _manual_report_saved_view(
     day_start,
     day_end,
     can_edit,
+    kind,
 ):
     """Read-only report page for one saved manual-report day.
 
@@ -12567,17 +13698,16 @@ def _manual_report_saved_view(
     day's saved lines only, with the approval state plus print / share /
     edit actions matching the archive row.
     """
-    from .models import ShelfManualReportEntry
     from .shelf_manual_report import (
         _money_display,
         _profile_label,
         _qty_display,
         _signed_display,
-        build_manual_report_rows,
-        manual_report_approval_for,
     )
 
-    archive_url = f"{request.path}?mode=manual-report&tab=shelf&list=saved"
+    archive_url = (
+        f"{request.path}?mode=manual-report{kind.tab_suffix}&list=saved"
+    )
     if shop is not None:
         archive_url += f"&shop_id={shop.pk}"
     view_url = f"{archive_url}&date={report_date.isoformat()}&view=1"
@@ -12586,9 +13716,7 @@ def _manual_report_saved_view(
     )
 
     entries = (
-        ShelfManualReportEntry.objects.filter(
-            shop=shop, report_date=report_date
-        )
+        kind.entry_model.objects.filter(shop=shop, report_date=report_date)
         .select_related("updated_by__user")
         .order_by("-updated_at")
     )
@@ -12596,7 +13724,7 @@ def _manual_report_saved_view(
         messages.error(request, "No saved report for that shop and day.")
         return redirect(archive_url)
 
-    view_report = build_manual_report_rows(
+    view_report = kind.build_rows(
         shop=shop,
         day_start=day_start,
         day_end=day_end,
@@ -12641,11 +13769,11 @@ def _manual_report_saved_view(
 
     day_key = f"{shop.pk}-{report_date.isoformat()}"
     sheet_url = (
-        f"{request.path}?mode=manual-report&tab=shelf"
+        f"{request.path}?mode=manual-report{kind.tab_suffix}"
         f"&shop_id={shop.pk}&date={report_date.isoformat()}"
     )
 
-    approval = manual_report_approval_for(
+    approval = kind.approval_for(
         shop=shop, report_date=report_date, sheet="purchases"
     )
     view_approval = None
@@ -12698,6 +13826,7 @@ def _manual_report_saved_view(
             "view_can_edit": can_edit,
             "view_editing": view_editing,
             "view_url": view_url,
+            "manual_tab": "shelf" if kind.tab_suffix else "",
             "view_back_url": archive_url,
             "view_sheet_url": sheet_url,
             "view_edit_url": f"{view_url}&edit=1",
@@ -12741,15 +13870,16 @@ def _manual_report_approve(
     day_end,
     next_url,
     from_saved=False,
+    kind,
 ):
     """Second-employee sign-off for the manual report print/share.
 
     The approver signs in with their employee ID + password (must be a
     different active employee); on success the saved sheet is frozen into
-    ``ShelfManualReportApproval.payload`` — the document that prints.
-    ``from_saved`` posts come from the saved-days archive and return
-    there with ``?approve_day`` / ``?approved_day`` set so its share
-    modal reopens on that day.
+    the scope's ``*ManualReportApproval.payload`` — the document that
+    prints. ``from_saved`` posts come from the saved-days archive and
+    return there with ``?approve_day`` / ``?approved_day`` set so its
+    share modal reopens on that day.
     """
     import re
 
@@ -12757,11 +13887,6 @@ def _manual_report_approve(
 
     from employees.access import get_profile
     from employees.throttle import get_client_ip, is_rate_limited
-
-    from .shelf_manual_report import (
-        approve_manual_report,
-        build_manual_report_rows,
-    )
 
     if from_saved and shop is not None:
         day_key = f"{shop.pk}-{report_date.isoformat()}"
@@ -12808,7 +13933,7 @@ def _manual_report_approve(
         )
         return redirect(retry_url)
 
-    report = build_manual_report_rows(
+    report = kind.build_rows(
         shop=shop,
         day_start=day_start,
         day_end=day_end,
@@ -12820,7 +13945,7 @@ def _manual_report_approve(
             "Nothing to approve — save the sheet's lines first.",
         )
         return redirect(next_url)
-    approval = approve_manual_report(
+    approval = kind.approve(
         shop=shop,
         report_date=report_date,
         sheet=sheet,
@@ -12849,6 +13974,7 @@ def _manual_report_output(
     download,
     auto_print,
     report_url,
+    kind,
 ):
     """Print sheet / A4 PDF of the approved manual report snapshot."""
     from .movement_page import (
@@ -12856,9 +13982,8 @@ def _manual_report_output(
         _movement_estimate_payload,
         _movement_print_tables,
     )
-    from .shelf_manual_report import manual_report_approval_for
 
-    approval = manual_report_approval_for(
+    approval = kind.approval_for(
         shop=shop, report_date=report_date, sheet=sheet
     )
     payload = approval.payload if approval is not None else {}
@@ -12890,7 +14015,7 @@ def _manual_report_output(
         "view_label": sheet_label,
         "generated_at": generated_at,
         "item_count": payload.get("item_count") or 0,
-        "report_table_title": f"Manual shelf report — {sheet_label} sheet",
+        "report_table_title": f"{kind.doc_title} — {sheet_label} sheet",
         "report_table_subtitle": approved_line,
         "report_numeric_from": 1,
         "report_headers": payload.get("headers") or [],
@@ -12914,7 +14039,7 @@ def _manual_report_output(
             report_headers=document["report_headers"],
             report_rows=document["report_rows"],
             report_numeric_from=1,
-            title_override="Manual Shelf Report",
+            title_override=kind.doc_title.title(),
             approval_label=payload.get("approved_by") or "",
         )
         return _stock_report_pdf_response(
@@ -12925,7 +14050,7 @@ def _manual_report_output(
         document,
         document["report_rows"],
         count_unit="item",
-        kind_label="Manual shelf report",
+        kind_label=kind.doc_title,
     )
     context = {
         "document": document,
@@ -12933,7 +14058,7 @@ def _manual_report_output(
         "paper": paper,
         "kicker": "Stock management · Manual report",
         "count_unit": "item",
-        "title": "Manual shelf report",
+        "title": kind.doc_title,
         "subtitle": (
             f"{shop_label} · {document['period_label']} · "
             f"{sheet_label} sheet"
@@ -12973,14 +14098,17 @@ def _shelf_requisition_dispatch(
     selected_shop,
     page_sidebar,
     can_shelf_stock,
+    req_kind="shelf",
 ):
-    """Shelf requisitions: the submitted list and the standalone printable
-    doc with issue / cancel actions.
+    """Requisitions: the submitted list and the standalone printable doc
+    with issue / cancel actions.
 
-    Scope is the shelf-mode shops the profile can see; ``selected_shop``
-    narrows it to one. Stock never moves — the printed sheet is the record.
-    The multi-shop editor was removed (``mode=requisition`` redirects to the
-    list); requisitions are raised on each shop's Shelf stock page.
+    ``req_kind`` is ``"shelf"`` (``tab=shelf`` — shelf-mode shops) or
+    ``"item"`` (no tab — stock-tracking shops). ``can_shelf_stock`` is the
+    kind's raise/action flag — the caller passes the shelf-stock
+    permission for shelf requisitions and the stock-management in/out
+    permission for item ones. Stock never moves — the printed sheet is
+    the record.
     """
     from django.contrib import messages
     from django.core.exceptions import ValidationError
@@ -12997,6 +14125,7 @@ def _shelf_requisition_dispatch(
         approve_requisition,
         create_requisition,
         document_from_requisition,
+        item_requisition_context,
         list_requisitions,
         parse_requisition_date,
         parse_requisition_lines,
@@ -13018,19 +14147,21 @@ def _shelf_requisition_dispatch(
         whatsapp_share_url,
     )
 
+    is_shelf_req = req_kind == "shelf"
     scope = (
         [selected_shop]
         if selected_shop is not None and selected_shop in shops
         else list(shops)
     )
     req_shop = scope[0] if len(scope) == 1 else None
+    kind_tab = "&tab=shelf" if is_shelf_req else ""
 
     def _doc_url(req):
         return (
-            f"{request.path}?mode=requisition-doc&tab=shelf&req={req.pk}"
+            f"{request.path}?mode=requisition-doc{kind_tab}&req={req.pk}"
         )
 
-    list_url = f"{request.path}?mode=requisitions&tab=shelf"
+    list_url = f"{request.path}?mode=requisitions{kind_tab}"
     if req_shop is not None:
         list_url += f"&shop_id={req_shop.pk}"
 
@@ -13049,6 +14180,9 @@ def _shelf_requisition_dispatch(
         )
 
     def _resolve_req():
+        """The posted/`?req=` requisition — or a redirect when the doc is
+        opened under the wrong kind's tab (a shared shelf link opened
+        without ``tab=shelf`` lands on its own kind)."""
         raw_req = (
             request.POST.get("req") or request.GET.get("req") or ""
         ).strip()
@@ -13057,7 +14191,15 @@ def _shelf_requisition_dispatch(
             if raw_req.isdigit()
             else None
         )
-        if req is None or not requisition_in_scope(req, shops, profile):
+        if req is None:
+            messages.error(request, "That requisition was not found.")
+            return None
+        if req.kind != req_kind:
+            tab = "&tab=shelf" if req.kind == "shelf" else ""
+            return redirect(
+                f"{request.path}?mode={mode}{tab}&req={req.pk}"
+            )
+        if not requisition_in_scope(req, shops, profile):
             messages.error(request, "That requisition was not found.")
             return None
         return req
@@ -13065,8 +14207,8 @@ def _shelf_requisition_dispatch(
     # ── Edit: approver roles fix lines / prices before issue ──
     if mode == "requisition-edit":
         req = _resolve_req()
-        if req is None:
-            return redirect(list_url)
+        if not isinstance(req, ShelfRequisition):
+            return req or redirect(list_url)
         if req.status not in (
             ShelfRequisitionStatus.PENDING,
             ShelfRequisitionStatus.SUBMITTED,
@@ -13087,7 +14229,9 @@ def _shelf_requisition_dispatch(
             return redirect(_doc_url(req))
         if request.method == "POST":
             try:
-                lines = parse_requisition_lines(request.POST, scope)
+                lines = parse_requisition_lines(
+                    request.POST, scope, kind=req_kind
+                )
                 update_requisition_lines(
                     req,
                     lines=lines,
@@ -13129,7 +14273,7 @@ def _shelf_requisition_dispatch(
                 "module": module,
                 "page_sidebar": page_sidebar,
                 "stock_mode": "requisition-edit",
-                "stock_tab": "shelf",
+                "stock_tab": "shelf" if is_shelf_req else "items",
                 "shops": shops,
                 "all_shops": shops,
                 "selected_shop": req_shop,
@@ -13142,8 +14286,8 @@ def _shelf_requisition_dispatch(
     # ── Submitted document: printable page + issue / cancel actions ──
     if mode == "requisition-doc":
         req = _resolve_req()
-        if req is None:
-            return redirect(list_url)
+        if not isinstance(req, ShelfRequisition):
+            return req or redirect(list_url)
         if request.method == "POST":
             action = (request.POST.get("req_action") or "").strip().lower()
             if action in ("approve", "edit"):
@@ -13172,7 +14316,9 @@ def _shelf_requisition_dispatch(
                         ),
                     )
                 elif action == "edit":
-                    lines = parse_requisition_lines(request.POST, scope)
+                    lines = parse_requisition_lines(
+                        request.POST, scope, kind=req_kind
+                    )
                     update_requisition_lines(
                         req,
                         lines=lines,
@@ -13221,7 +14367,7 @@ def _shelf_requisition_dispatch(
                 "can_issue": can_shelf_stock,
                 "can_edit": editable,
                 "edit_url": (
-                    f"{request.path}?mode=requisition-edit&tab=shelf"
+                    f"{request.path}?mode=requisition-edit{kind_tab}"
                     f"&req={req.pk}"
                     if editable
                     else ""
@@ -13245,7 +14391,9 @@ def _shelf_requisition_dispatch(
                     or request.POST.get("employee_code")
                     or ""
                 ).strip()
-                draft = posted_pending_draft(request.POST, profile=profile)
+                draft = posted_pending_draft(
+                    request.POST, profile=profile, kind=req_kind
+                )
                 try:
                     approver = resolve_requisition_approver(
                         code,
@@ -13286,13 +14434,17 @@ def _shelf_requisition_dispatch(
                         status=403,
                     )
                 try:
-                    lines = parse_requisition_lines(request.POST, scope)
+                    lines = parse_requisition_lines(
+                        request.POST, scope, kind=req_kind
+                    )
                 except ValidationError as exc:
                     return JsonResponse(
                         {"ok": False, "error": " ".join(exc.messages)},
                         status=400,
                     )
-                draft = posted_pending_draft(request.POST, profile=profile)
+                draft = posted_pending_draft(
+                    request.POST, profile=profile, kind=req_kind
+                )
                 note = request.POST.get("req_note") or ""
                 if draft is not None:
                     req = update_requisition_draft(
@@ -13314,11 +14466,12 @@ def _shelf_requisition_dispatch(
                             if req_shop
                             else ", ".join(line_shops)
                         )
-                        or "Shelf shops",
+                        or ("Shelf shops" if is_shelf_req else "All shops"),
                         note=note,
                         requested_by=profile,
                         requested_by_label=_actor_label(profile),
                         status=ShelfRequisitionStatus.PENDING,
+                        kind=req_kind,
                     )
                 doc_url = request.build_absolute_uri(_doc_url(req))
                 return JsonResponse(
@@ -13338,8 +14491,11 @@ def _shelf_requisition_dispatch(
                 )
 
             # Register a shelf item from the editor — the picker offers
-            # it when the typed name isn't on the shelf list.
-            if (request.POST.get("req_register") or "").strip():
+            # it when the typed name isn't on the shelf list (shelf
+            # requisitions only; item requisitions pick catalog items).
+            if is_shelf_req and (
+                request.POST.get("req_register") or ""
+            ).strip():
                 if not can_shelf_stock:
                     return JsonResponse(
                         {
@@ -13400,8 +14556,12 @@ def _shelf_requisition_dispatch(
                 )
                 return redirect(list_url)
             try:
-                lines = parse_requisition_lines(request.POST, scope)
-                draft = posted_pending_draft(request.POST, profile=profile)
+                lines = parse_requisition_lines(
+                    request.POST, scope, kind=req_kind
+                )
+                draft = posted_pending_draft(
+                    request.POST, profile=profile, kind=req_kind
+                )
                 approver = resolve_requisition_approver(
                     request.POST.get("req_approver_code") or "",
                     requested_by_id=(
@@ -13427,10 +14587,11 @@ def _shelf_requisition_dispatch(
                     shop_label=(
                         req_shop.name if req_shop else ", ".join(line_shops)
                     )
-                    or "Shelf shops",
+                    or ("Shelf shops" if is_shelf_req else "All shops"),
                     note=note,
                     requested_by=profile,
                     requested_by_label=_actor_label(profile),
+                    kind=req_kind,
                 )
                 submit_requisition(req, approver=approver)
             messages.success(
@@ -13442,18 +14603,25 @@ def _shelf_requisition_dispatch(
         req_ctx = {}
         if can_shelf_stock:
             # The register popup composes the requisition inline — same
-            # editor as the shop page, seeded with the scope's shelf items.
+            # editor as the shop page, seeded with the scope's items.
             from .shelf_stock_services import SHELF_UNIT_CHOICES
 
-            req_ctx = shelf_requisition_context(
-                shops=scope, selected_shop=req_shop
+            context_fn = (
+                shelf_requisition_context
+                if is_shelf_req
+                else item_requisition_context
             )
+            req_ctx = context_fn(shops=scope, selected_shop=req_shop)
             req_ctx.update(
                 {
                     "req_options_json": json.dumps(req_ctx["req_options"]),
                     "req_actor": _actor_label(profile),
                     "req_shop_label": (
-                        req_shop.name if req_shop else "your shelf shops"
+                        req_shop.name
+                        if req_shop
+                        else (
+                            "your shelf shops" if is_shelf_req else "your shops"
+                        )
                     ),
                     "req_back_url": "",
                     "req_note": "",
@@ -13461,24 +14629,26 @@ def _shelf_requisition_dispatch(
                     "requisition_modal": True,
                 }
             )
+        kind_label = "Shelf" if is_shelf_req else "Item"
         return render(
             request,
             "items/stock_management.html",
             {
                 "profile": profile,
                 "meta": {
-                    "title": "Shelf requisitions",
-                    "headline": "Shelf requisitions",
+                    "title": f"{kind_label} requisitions",
+                    "headline": f"{kind_label} requisitions",
                     "summary": (
-                        "Requisitions raised on the shelf stock pages — "
-                        "open one to print it or mark it issued."
+                        f"Requisitions raised on the {kind_label.lower()} "
+                        "stock pages — open one to print it or mark it "
+                        "issued."
                     ),
                     "icon": "files",
                 },
                 "module": module,
                 "page_sidebar": page_sidebar,
                 "stock_mode": "requisitions",
-                "stock_tab": "shelf",
+                "stock_tab": "shelf" if is_shelf_req else "items",
                 "shops": shops,
                 "all_shops": shops,
                 "selected_shop": req_shop,
@@ -13487,6 +14657,7 @@ def _shelf_requisition_dispatch(
                     profile=profile,
                     only_shop=req_shop,
                     url_for=_doc_url,
+                    kind=req_kind,
                 ),
                 "can_shelf_stock": can_shelf_stock,
                 **req_ctx,
@@ -13570,6 +14741,92 @@ def _shelf_stock_action_tabs(
     return tabs
 
 
+def _item_stock_action_tabs(
+    request,
+    profile,
+    *,
+    mode,
+    selected_shop=None,
+    selected_shop_ids=(),
+    requested_from_id="",
+    shelf_scope=False,
+):
+    """'Do with stock' switcher for the item-stock pages.
+
+    Mirrors the shelf tab's action tabs — the sidebar collapses the item
+    in / out / transfer links into the single "Item stock" entry, so this
+    dropdown carries the switching between those flows. A shelf-only scope
+    (every in-scope shop runs shelf-only stock) keeps the shelf labels and
+    the Trade option the old sidebar links exposed.
+    """
+    from employees.module_permissions import employee_may
+    from employees.workspace import stock_management_url
+
+    flow_key = (request.GET.get("flow") or "").strip().lower()
+    active_key = (
+        "trade"
+        if mode == "request" and flow_key in ("trade_out", "trade_in")
+        else mode
+    )
+    selected_shop_id = selected_shop.pk if selected_shop is not None else ""
+
+    def _tab_url(tab_mode, *, flow=""):
+        if tab_mode in ("in", "out"):
+            url = stock_management_url(
+                profile.role, tab_mode, shop_ids=selected_shop_ids
+            )
+        elif tab_mode == "request":
+            url = stock_management_url(
+                profile.role,
+                "request",
+                shop_ids=selected_shop_ids,
+                requested_from_shop_id=requested_from_id,
+            )
+        else:
+            url = stock_management_url(
+                profile.role, "view", shop_id=selected_shop_id
+            )
+        if flow:
+            url += f"&flow={flow}"
+        return url
+
+    entries = [
+        (
+            "view",
+            "",
+            "On the shelf" if shelf_scope else "Current stock",
+            "layers" if shelf_scope else "boxes",
+        ),
+        ("in", "in", "Stock in", "package-plus"),
+        ("out", "out", "Stock out", "package-minus"),
+        ("request", "request", "Transfer", "clipboard-list"),
+    ]
+    if shelf_scope:
+        entries.append(("trade", "request", "Trade", "repeat"))
+
+    tabs = []
+    for key, perm, label, icon in entries:
+        if (
+            perm
+            and profile is not None
+            and not employee_may(profile, "stock-management", perm)
+        ):
+            continue
+        tabs.append(
+            {
+                "key": key,
+                "label": label,
+                "icon": icon,
+                "url": _tab_url(
+                    "request" if key == "trade" else key,
+                    flow="trade_out" if key == "trade" else "",
+                ),
+                "active": active_key == key,
+            }
+        )
+    return tabs
+
+
 @require_http_methods(["GET", "POST"])
 def stock_management(request, profile, meta, module, page_sidebar):
     from employees.models import FULL_STOCK_WORKFLOW_ROLES, EmployeeRole
@@ -13601,6 +14858,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
         "requisition-doc",
         "requisition-edit",
         "manual-report",
+        "usage-report",
         "share",
     ):
         mode = "view"
@@ -13709,6 +14967,40 @@ def stock_management(request, profile, meta, module, page_sidebar):
         and (request.GET.get("tab") or "").strip().lower() == "shelf"
         and any(_shop_shelf_mode_enabled(shop) for shop in shops)
     )
+    # mode=manual-report is scoped by its own tab param — shelf shops for
+    # the shelf sheet, tracked (item) shops for the item sheet.
+    manual_shelf_tab = (
+        mode == "manual-report"
+        and (
+            request.GET.get("tab") or request.POST.get("tab") or ""
+        ).strip().lower()
+        == "shelf"
+    )
+    # Requisition modes are scoped the same way — tab=shelf is the shelf
+    # inbox (shelf-mode shops), no tab is the item inbox (tracked shops).
+    req_shelf_tab = (
+        (
+            request.GET.get("tab") or request.POST.get("tab") or ""
+        ).strip().lower()
+        == "shelf"
+    )
+    req_kind = "shelf" if req_shelf_tab else "item"
+    if mode in ("requisition-doc", "requisition-edit"):
+        # The doc/edit page follows the requisition's own kind — a shared
+        # link's tab param (or its absence) never re-homes a document
+        # onto the wrong inbox.
+        raw_req = (
+            request.POST.get("req") or request.GET.get("req") or ""
+        ).strip()
+        if raw_req.isdigit():
+            from .models import ShelfRequisition
+
+            hinted = ShelfRequisition.objects.filter(
+                pk=int(raw_req)
+            ).only("kind").first()
+            if hinted is not None:
+                req_kind = hinted.kind
+                req_shelf_tab = hinted.kind == "shelf"
     tab_scope_shops = list(shops)
     if shelf_tab:
         shops = [shop for shop in shops if _shop_shelf_mode_enabled(shop)]
@@ -13780,14 +15072,17 @@ def stock_management(request, profile, meta, module, page_sidebar):
         profile=profile,
         shelf_tab=(
             shelf_tab
-            or mode
-            in (
-                "requisition",
-                "requisitions",
-                "requisition-doc",
-                "requisition-edit",
-                "manual-report",
+            or (
+                mode
+                in (
+                    "requisition",
+                    "requisitions",
+                    "requisition-doc",
+                    "requisition-edit",
+                )
+                and req_shelf_tab
             )
+            or (mode == "manual-report" and manual_shelf_tab)
         ),
     )
 
@@ -13797,20 +15092,32 @@ def stock_management(request, profile, meta, module, page_sidebar):
         "requisition-doc",
         "requisition-edit",
     ):
-        if not can_view_shelf_stock:
-            messages.error(
-                request, "You do not have permission to view shelf stock."
-            )
-            return _stock_redirect(request.path, "view")
-        req_shops = [
-            shop
-            for shop in tab_scope_shops
-            if _shop_shelf_mode_enabled(shop)
-        ]
+        if req_kind == "shelf":
+            if not can_view_shelf_stock:
+                messages.error(
+                    request,
+                    "You do not have permission to view shelf stock.",
+                )
+                return _stock_redirect(request.path, "view")
+            req_shops = [
+                shop
+                for shop in tab_scope_shops
+                if _shop_shelf_mode_enabled(shop)
+            ]
+            no_shop_msg = "No shop in your scope runs Shelf mode."
+            can_raise_req = can_shelf_stock
+        else:
+            req_shops = [
+                shop
+                for shop in tab_scope_shops
+                if _shop_stock_tracking_enabled(shop)
+            ]
+            no_shop_msg = "No shop in your scope tracks item stock."
+            # Raising / actioning an item requisition is the stock
+            # manager's job — same gate as the item manual sheet.
+            can_raise_req = employee_may(profile, "stock-management", "in")
         if not req_shops:
-            messages.info(
-                request, "No shop in your scope runs Shelf mode."
-            )
+            messages.info(request, no_shop_msg)
             return _stock_redirect(request.path, "view")
         return _shelf_requisition_dispatch(
             request,
@@ -13821,24 +15128,39 @@ def stock_management(request, profile, meta, module, page_sidebar):
             shops=req_shops,
             selected_shop=selected_shop,
             page_sidebar=page_sidebar,
-            can_shelf_stock=can_shelf_stock,
+            can_shelf_stock=can_raise_req,
+            req_kind=req_kind,
         )
 
     if mode == "manual-report":
-        if not can_view_shelf_stock:
-            messages.error(
-                request, "You do not have permission to view shelf stock."
-            )
-            return _stock_redirect(request.path, "view")
-        report_shops = [
-            shop for shop in tab_scope_shops if _shop_shelf_mode_enabled(shop)
-        ]
+        if manual_shelf_tab:
+            if not can_view_shelf_stock:
+                messages.error(
+                    request,
+                    "You do not have permission to view shelf stock.",
+                )
+                return _stock_redirect(request.path, "view")
+            report_shops = [
+                shop
+                for shop in tab_scope_shops
+                if _shop_shelf_mode_enabled(shop)
+            ]
+            no_shop_msg = "No shop in your scope runs Shelf mode."
+            kind = _manual_report_kind("shelf")
+            can_edit_manual = can_shelf_stock
+        else:
+            report_shops = [
+                shop
+                for shop in tab_scope_shops
+                if _shop_stock_tracking_enabled(shop)
+            ]
+            no_shop_msg = "No shop in your scope tracks item stock."
+            kind = _manual_report_kind("item")
+            can_edit_manual = employee_may(profile, "stock-management", "in")
         if not report_shops:
-            messages.info(
-                request, "No shop in your scope runs Shelf mode."
-            )
+            messages.info(request, no_shop_msg)
             return _stock_redirect(request.path, "view")
-        return _shelf_manual_report_page(
+        return _manual_report_page(
             request,
             profile,
             meta,
@@ -13846,7 +15168,34 @@ def stock_management(request, profile, meta, module, page_sidebar):
             page_sidebar=page_sidebar,
             shops=report_shops,
             selected_shop=selected_shop,
-            can_edit=can_shelf_stock,
+            can_edit=can_edit_manual,
+            kind=kind,
+        )
+
+    if mode == "usage-report":
+        # Shelf usage report — the system-autofilled sheet; shelf scope
+        # only (portion links are shelf-item → catalog item).
+        if not can_view_shelf_stock:
+            messages.error(
+                request,
+                "You do not have permission to view shelf stock.",
+            )
+            return _stock_redirect(request.path, "view")
+        usage_shops = [
+            shop
+            for shop in tab_scope_shops
+            if _shop_shelf_mode_enabled(shop)
+        ]
+        if not usage_shops:
+            messages.info(request, "No shop in your scope runs Shelf mode.")
+            return _stock_redirect(request.path, "view")
+        return _usage_report_page(
+            request,
+            profile,
+            meta,
+            module,
+            shops=usage_shops,
+            selected_shop_ids=selected_shop_ids,
         )
 
     if request.method == "POST":
@@ -14369,15 +15718,35 @@ def stock_management(request, profile, meta, module, page_sidebar):
         and (stock_tab == "shelf" or shelf_only)
     )
     shelf_action_tabs = []
-    if stock_tab == "shelf" and mode in ("view", "in", "out", "request"):
-        shelf_action_tabs = _shelf_stock_action_tabs(
-            request,
-            profile,
-            mode=mode,
-            selected_shop=selected_shop,
-            selected_shop_ids=selected_shop_ids,
-            requested_from_id=requested_from_id,
-        )
+    item_action_tabs = []
+    if mode in ("view", "in", "out", "request"):
+        if stock_tab == "shelf":
+            shelf_action_tabs = _shelf_stock_action_tabs(
+                request,
+                profile,
+                mode=mode,
+                selected_shop=selected_shop,
+                selected_shop_ids=selected_shop_ids,
+                requested_from_id=requested_from_id,
+            )
+        elif profile.role in FULL_STOCK_WORKFLOW_ROLES:
+            # Item tab: the sidebar collapses the in / out / transfer links
+            # into the single "Item stock" entry — this switcher carries them
+            # on the page instead, exactly like the shelf tab.
+            from employees.workspace import _sidebar_shelf_scope
+
+            item_action_tabs = _item_stock_action_tabs(
+                request,
+                profile,
+                mode=mode,
+                selected_shop=selected_shop,
+                selected_shop_ids=selected_shop_ids,
+                requested_from_id=requested_from_id,
+                shelf_scope=(
+                    not item_stock_only
+                    and _sidebar_shelf_scope(selected_shop_ids, profile)
+                ),
+            )
     stock_tab_items_url = ""
     stock_tab_shelf_url = ""
     shelf_tabs_enabled = False
@@ -14736,6 +16105,8 @@ def stock_management(request, profile, meta, module, page_sidebar):
             "shelf_scope_pick": shelf_scope_pick,
             "shelf_tabs_enabled": shelf_tabs_enabled,
             "shelf_action_tabs": shelf_action_tabs,
+            "item_action_tabs": item_action_tabs,
+            "stock_action_tabs": shelf_action_tabs or item_action_tabs,
             "stock_tab": stock_tab,
             "stock_tab_items_url": stock_tab_items_url,
             "stock_tab_shelf_url": stock_tab_shelf_url,

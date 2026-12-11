@@ -450,6 +450,31 @@ def close_stock_take(*, take: StockTake, profile=None) -> StockTake:
     return take
 
 
+@transaction.atomic
+def reopen_stock_take(*, take: StockTake, deadline=None) -> StockTake:
+    """Re-open a closed take so it can be edited and shops can keep counting.
+
+    Pending shops' stock numbers go back to hidden. A deadline that has
+    already passed must be replaced — otherwise the lazy overdue sweep
+    would close the take again on the next read.
+    """
+    take = StockTake.objects.select_for_update().get(pk=take.pk)
+    if take.status != StockTakeStatus.CLOSED:
+        return take
+    if deadline is not None:
+        take.deadline = _normalize_stock_take_deadline(deadline, require_future=True)
+    elif take.deadline is None or take.deadline <= timezone.now():
+        raise ValidationError(
+            "Set a new deadline — the previous one has already passed."
+        )
+    take.status = StockTakeStatus.OPEN
+    take.closed_at = None
+    take.closed_by = None
+    take.save(update_fields=["status", "closed_at", "closed_by", "deadline"])
+    invalidate_stock_take_hide_cache()
+    return take
+
+
 def close_overdue_stock_takes(*, now=None) -> int:
     """Close every open take whose deadline has passed.
 

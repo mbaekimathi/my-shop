@@ -207,6 +207,7 @@ def normalize_submodule(module_slug: str, submodule_slug: str) -> str:
         "requisition-doc",
         "requisition-edit",
         "manual-report",
+        "usage-report",
         "share",
     }:
         if slug in (
@@ -215,10 +216,11 @@ def normalize_submodule(module_slug: str, submodule_slug: str) -> str:
             "requisition-doc",
             "requisition-edit",
             "manual-report",
+            "usage-report",
         ):
-            # Shelf read surfaces — printable requisition doc and the daily
-            # manual report share the Current Stock permission like the
-            # shelf tab itself.
+            # Shelf read surfaces — printable requisition doc, the daily
+            # manual report and the usage report share the Current Stock
+            # permission like the shelf tab itself.
             return "view"
         if slug == "share":
             # Shelf share reports — same gate as the stock report page.
