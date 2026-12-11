@@ -522,6 +522,40 @@ def pending_stock_take_count_for_shop(shop) -> int:
     )
 
 
+def stock_take_revision_for_shop(shop) -> str:
+    """Compact revision of this shop's open stock-take state.
+
+    Changes whenever a take covering the shop opens, closes, is edited, or the
+    shop submits — floor pages poll it (``my_shop_stock_request_status``) so a
+    long-open till can refresh when its rendered Hidden stock / count popup /
+    badge went stale. Running the deadline sweep here also lets an open floor
+    page close overdue takes without waiting for a navigation.
+    """
+    close_overdue_stock_takes()
+    take_ids = [
+        int(pk)
+        for pk in StockTakeAssignment.objects.filter(
+            shop=shop,
+            status=StockTakeAssignmentStatus.PENDING,
+            stock_take__status=StockTakeStatus.OPEN,
+        )
+        .order_by("stock_take_id")
+        .values_list("stock_take_id", flat=True)
+    ]
+    if not take_ids:
+        return ""
+    try:
+        shop_id = int(shop.pk)
+    except (TypeError, ValueError):
+        return ""
+    coverage = open_stock_take_hide_sets()["by_shop"].get(shop_id) or {}
+    item_ids = sorted(coverage.get("item_ids") or [])
+    return "{}:{}".format(
+        ",".join(str(pk) for pk in take_ids),
+        ",".join(str(pk) for pk in item_ids),
+    )
+
+
 def build_stock_take_performance(*, current_shop=None, limit=20) -> list[dict]:
     """Recent stock takes with every shop's submission status and marks."""
     takes = list(

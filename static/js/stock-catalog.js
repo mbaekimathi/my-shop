@@ -20,6 +20,10 @@
   const fromShopId = panel.dataset.stockCatalogFromShop || "";
   const shopName = panel.dataset.stockCatalogShopName || "Shop";
   const fromShopName = panel.dataset.stockCatalogFromShopName || "From shop";
+  // "trade_out" / "trade_in" on the request page — one-way trade with a
+  // person, so the catalog only carries the trading shop's column.
+  const tradeFlow =
+    mode === "request" ? (panel.dataset.stockTradeFlow || "").trim() : "";
   let catalogShopIds = [];
   try {
     const parsedIds = JSON.parse(panel.dataset.stockCatalogShopIds || "[]");
@@ -791,7 +795,11 @@
                 ).trim();
                 const isRequesting =
                   requestingId && String(shop.id) === requestingId;
-                const roleLabel = isRequesting ? "Sending" : "To";
+                const roleLabel = tradeFlow
+                  ? "Trading"
+                  : isRequesting
+                    ? "Sending"
+                    : "To";
                 if (pairLocked) {
                   return `<th
                   scope="col"
@@ -963,7 +971,9 @@
     }
     const searchPlaceholder =
       mode === "request"
-        ? "Search serial to transfer"
+        ? tradeFlow === "trade_in"
+          ? "Scan or type serial number"
+          : "Search serial to transfer"
         : mode === "out"
           ? "Search serial to stock out"
           : "Scan or type serial number";
@@ -1310,10 +1320,25 @@
            <input type="hidden" name="refund" value="" data-stock-refund data-stock-field disabled>
            <input type="hidden" name="refund_amount" value="" data-stock-refund-amount data-stock-field disabled>`
           : mode === "request"
-            ? `<input type="hidden" name="note" value="" data-stock-note data-stock-field disabled>`
+            ? `<input type="hidden" name="note" value="" data-stock-note data-stock-field disabled>${
+                tradeFlow === "trade_in"
+                  ? `<input
+                      type="text"
+                      class="stock-list-input stock-list-input--price"
+                      name="buying_price"
+                      min="0"
+                      step="0.01"
+                      placeholder="${prev || "0"}"
+                      inputmode="decimal"
+                      aria-label="Unit trade value at ${shopLabel}"
+                      title="Unit value paid to the person"
+                      data-stock-buying-price
+                    >`
+                  : ""
+              }`
             : "";
     const supplierHidden =
-      mode === "in"
+      mode === "in" || (mode === "request" && tradeFlow)
         ? `<input type="hidden" name="supplier_id" value="" data-stock-supplier-id data-stock-field disabled>
            <input type="hidden" name="supplier_phone_country_code" value="+254" data-stock-supplier-dial data-stock-field disabled>
            <input type="hidden" value="KE" data-stock-supplier-iso disabled>
@@ -1805,6 +1830,9 @@
     }
     if (mode === "request" && fromShopId) {
       params.set("requested_from_shop_id", fromShopId);
+    }
+    if (mode === "request" && tradeFlow) {
+      params.set("flow", tradeFlow);
     }
     if (q) params.set("q", q);
     return params;

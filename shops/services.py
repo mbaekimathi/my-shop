@@ -3437,6 +3437,45 @@ def qr_code_data_url(payload: str, *, box_size: int = 4, border: int = 1) -> str
         raise ValidationError("Could not generate the QR code image.") from exc
 
 
+def barcode_data_url(
+    payload: str,
+    *,
+    module_width: float = 0.33,
+    module_height: float = 12.0,
+    write_text: bool = True,
+) -> str:
+    """Code128 barcode of `payload` as a PNG data URL (thermal-printer friendly)."""
+    text = (payload or "").strip()
+    if not text:
+        return ""
+    try:
+        import barcode
+        from barcode.writer import ImageWriter
+    except ImportError as exc:
+        raise ValidationError("Barcode support is not installed.") from exc
+
+    try:
+        code = barcode.get("code128", text, writer=ImageWriter())
+        buffer = io.BytesIO()
+        code.write(
+            buffer,
+            options={
+                "module_width": max(0.2, float(module_width)),
+                "module_height": max(6.0, float(module_height)),
+                "quiet_zone": 2.0,
+                "font_size": 8,
+                "text_distance": 2.5,
+                "write_text": bool(write_text),
+            },
+        )
+        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+    except ValidationError:
+        raise
+    except Exception as exc:
+        raise ValidationError("Could not generate the barcode image.") from exc
+
+
 def receipt_qr_for_settings(
     settings_row: CompanyPosSettings | None = None,
     *,
@@ -3469,20 +3508,20 @@ def receipt_qr_for_settings(
             payload = website
             label = "Scan for website"
         else:
-            payload = receipt_details_qr_payload(
-                receipt_number=preview.get("receipt_number") or "RECEIPT",
-                kind_label=preview.get("kind") or "Sale",
-                shop_name=preview.get("shop_name") or "",
-                client_name=preview.get("client") or "",
-                total=preview.get("total") or "",
-                date_label=preview.get("date") or "",
-                payment=preview.get("payment") or "",
+            # Receipt content prints a Code128 barcode of the receipt number —
+            # a scanner reads the number straight back for confirm-receipts.
+            payload = (
+                str(preview.get("receipt_number") or "").strip() or "RECEIPT"
             )
-            label = "Scan for receipt details"
+            label = "Scan to confirm"
     image = ""
     if payload:
         try:
-            image = qr_code_data_url(payload, box_size=6, border=2)
+            image = (
+                qr_code_data_url(payload, box_size=6, border=2)
+                if content == "website"
+                else barcode_data_url(payload)
+            )
         except ValidationError:
             image = ""
     result = {
@@ -3530,37 +3569,19 @@ def receipt_qr_for_receipt(receipt, settings_row: CompanyPosSettings | None = No
         payload = website
         label = "Scan for website"
     else:
-        payment = ""
-        if receipt.kind == ShopReceiptKind.SALE:
-            parts = []
-            channel_amounts = {
-                "cash": receipt.cash_amount,
-                "mpesa": receipt.mpesa_amount,
-                "card": getattr(receipt, "card_amount", 0) or 0,
-                "till": getattr(receipt, "till_amount", 0) or 0,
-            }
-            for channel in payment_method_channels(receipt.payment_method):
-                amount = channel_amounts.get(channel) or 0
-                if Decimal(str(amount or 0)) > 0:
-                    parts.append(
-                        f"{CHANNEL_LABELS[channel]} {_receipt_money(amount)}"
-                    )
-            payment = " + ".join(parts)
-        payload = receipt_details_qr_payload(
-            receipt_number=receipt.receipt_number,
-            kind_label=receipt.get_kind_display(),
-            shop_name=receipt.shop.name if receipt.shop_id else "",
-            client_name=receipt.client_name or "",
-            total=_receipt_money(receipt.total),
-            date_label=timezone.localtime(receipt.created_at).strftime("%d %b %Y %H:%M"),
-            payment=payment,
-        )
-        label = "Scan for receipt details"
+        # Code128 barcode of the receipt number — scanned on the
+        # confirm-receipts page it reads back exactly this number.
+        payload = str(receipt.receipt_number or "").strip()
+        label = "Scan to confirm"
 
     image = ""
     if payload:
         try:
-            image = qr_code_data_url(payload, box_size=6, border=2)
+            image = (
+                qr_code_data_url(payload, box_size=6, border=2)
+                if content == "website"
+                else barcode_data_url(payload)
+            )
         except ValidationError:
             image = ""
     return {

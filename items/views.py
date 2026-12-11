@@ -1455,7 +1455,15 @@ def _parse_request_shop_ids(request, *, allow_csv=True):
     return ids
 
 
-def _stock_redirect(path, mode, *, shop_id="", shop_ids=None, requested_from_shop_id=""):
+def _stock_redirect(
+    path,
+    mode,
+    *,
+    shop_id="",
+    shop_ids=None,
+    requested_from_shop_id="",
+    flow="",
+):
     from urllib.parse import urlencode
 
     params = [("mode", mode)]
@@ -1468,10 +1476,20 @@ def _stock_redirect(path, mode, *, shop_id="", shop_ids=None, requested_from_sho
         params.append(("shop_id", sid))
     if mode == "request" and requested_from_shop_id:
         params.append(("requested_from_shop_id", str(requested_from_shop_id)))
+    if mode == "request" and flow in ("trade_out", "trade_in"):
+        params.append(("flow", flow))
     return redirect(f"{path}?{urlencode(params)}")
 
 
-def _stock_next_url(path, mode, *, shop_id="", shop_ids=None, requested_from_shop_id=""):
+def _stock_next_url(
+    path,
+    mode,
+    *,
+    shop_id="",
+    shop_ids=None,
+    requested_from_shop_id="",
+    flow="",
+):
     from urllib.parse import urlencode
 
     params = [("mode", mode)]
@@ -1484,6 +1502,8 @@ def _stock_next_url(path, mode, *, shop_id="", shop_ids=None, requested_from_sho
         params.append(("shop_id", sid))
     if mode == "request" and requested_from_shop_id:
         params.append(("requested_from_shop_id", str(requested_from_shop_id)))
+    if mode == "request" and flow in ("trade_out", "trade_in"):
+        params.append(("flow", flow))
     return f"{path}?{urlencode(params)}"
 
 
@@ -14801,7 +14821,20 @@ def _item_stock_action_tabs(
         ("out", "out", "Stock out", "package-minus"),
         ("request", "request", "Transfer", "clipboard-list"),
     ]
+    trade_flow = ""
     if shelf_scope:
+        trade_flow = "trade_out"
+    else:
+        # Item trades ride the same transaction-type toggles as the shop
+        # floor — offer the switcher entry while either direction is on.
+        from shops.services import get_company_pos_settings
+
+        pos_row = get_company_pos_settings()
+        if getattr(pos_row, "enable_trade_out", True):
+            trade_flow = "trade_out"
+        elif getattr(pos_row, "enable_trade_in", True):
+            trade_flow = "trade_in"
+    if trade_flow:
         entries.append(("trade", "request", "Trade", "repeat"))
 
     tabs = []
@@ -14819,7 +14852,7 @@ def _item_stock_action_tabs(
                 "icon": icon,
                 "url": _tab_url(
                     "request" if key == "trade" else key,
-                    flow="trade_out" if key == "trade" else "",
+                    flow=trade_flow if key == "trade" else "",
                 ),
                 "active": active_key == key,
             }
@@ -15455,6 +15488,51 @@ def stock_management(request, profile, meta, module, page_sidebar):
             return denied
         shop_id = (request.POST.get("shop_id") or "").strip()
         requested_from_post = (request.POST.get("requested_from_shop_id") or "").strip()
+
+        # Item trades post through the request page with flow=trade_*: a
+        # one-way trade with a person maps to a stock OUT/IN movement tagged
+        # with the trade entry source (no receiving shop).
+        post_flow = (request.POST.get("flow") or "").strip().lower()
+        trade_direction = (
+            post_flow
+            if action_mode == "request" and post_flow in ("trade_out", "trade_in")
+            else ""
+        )
+        if trade_direction:
+            from shops.services import (
+                get_company_pos_settings,
+                get_effective_pos_settings,
+            )
+
+            trade_shop = shops_by_id.get(shop_id)
+            pos_row = (
+                get_effective_pos_settings(trade_shop)
+                if trade_shop is not None
+                else get_company_pos_settings()
+            )
+            if not getattr(pos_row, f"enable_{trade_direction}", True):
+                trade_error = "This trade type is switched off in POS settings."
+                if wants_json:
+                    return JsonResponse(
+                        {"ok": False, "error": trade_error}, status=400
+                    )
+                messages.error(request, trade_error)
+                return _stock_redirect(
+                    request.path,
+                    action_mode,
+                    shop_ids=[shop_id] if shop_id else [],
+                    requested_from_shop_id=requested_from_post,
+                    flow=trade_direction,
+                )
+            denied = require_module_permission(
+                request,
+                profile,
+                "stock-management",
+                "out" if trade_direction == "trade_out" else "in",
+                as_json=wants_json,
+            )
+            if denied is not None:
+                return denied
         redirect_shop_ids = []
         if action_mode == "request":
             if shop_id:
@@ -15474,14 +15552,27 @@ def stock_management(request, profile, meta, module, page_sidebar):
             action_mode,
             shop_ids=redirect_shop_ids,
             requested_from_shop_id=requested_from_post,
+            flow=trade_direction,
         )
         try:
-            movement = apply_stock_movement(
-                profile,
-                action_mode,
-                request.POST,
-                entry_source=StockEntrySource.STOCK_MANAGEMENT,
-            )
+            if trade_direction:
+                movement = apply_stock_movement(
+                    profile,
+                    "out" if trade_direction == "trade_out" else "in",
+                    request.POST,
+                    entry_source=(
+                        StockEntrySource.TRADE_OUT
+                        if trade_direction == "trade_out"
+                        else StockEntrySource.TRADE_IN
+                    ),
+                )
+            else:
+                movement = apply_stock_movement(
+                    profile,
+                    action_mode,
+                    request.POST,
+                    entry_source=StockEntrySource.STOCK_MANAGEMENT,
+                )
         except ValidationError as exc:
             errors = (
                 list(exc.messages)
@@ -15504,6 +15595,7 @@ def stock_management(request, profile, meta, module, page_sidebar):
                 action_mode,
                 shop_ids=redirect_shop_ids,
                 requested_from_shop_id=requested_from_post,
+                flow=trade_direction,
             )
 
         labels = {
@@ -15511,7 +15603,12 @@ def stock_management(request, profile, meta, module, page_sidebar):
             "out": "Stock out submitted successfully.",
             "request": "Stock transfer submitted. The receiving shop will confirm.",
         }
-        success_message = labels[action_mode]
+        if trade_direction == "trade_out":
+            success_message = "Trade out recorded."
+        elif trade_direction == "trade_in":
+            success_message = "Trade in recorded."
+        else:
+            success_message = labels[action_mode]
         if wants_json:
             payload = {
                 "ok": True,
@@ -15526,13 +15623,13 @@ def stock_management(request, profile, meta, module, page_sidebar):
                     build_stock_request_dispatch_note,
                 )
 
-                if action_mode == "request":
+                if action_mode == "request" and not trade_direction:
                     payload.update(
                         build_stock_request_dispatch_note(
                             movement, shop=movement.shop, authorised_by=profile
                         )
                     )
-                elif action_mode == "out":
+                elif action_mode == "out" or trade_direction == "trade_out":
                     payload.update(
                         build_stock_out_voucher(
                             movement, shop=movement.shop, authorised_by=profile
@@ -15572,8 +15669,42 @@ def stock_management(request, profile, meta, module, page_sidebar):
         ):
             requested_from_shop = None
 
+    # Item trades reuse the request page: ?flow=trade_out|trade_in records a
+    # one-way trade with a person, so only the trading shop is needed — the
+    # receiving-shop picker is skipped. Each direction needs its POS toggle
+    # on and the matching in/out permission.
+    item_trade_out_allowed = False
+    item_trade_in_allowed = False
+    item_trade_flow = ""
+    if mode == "request" and not shelf_tab:
+        from shops.services import (
+            get_company_pos_settings,
+            get_effective_pos_settings,
+        )
+
+        pos_row = (
+            get_effective_pos_settings(selected_shop)
+            if selected_shop is not None
+            else get_company_pos_settings()
+        )
+        item_trade_out_allowed = bool(
+            getattr(pos_row, "enable_trade_out", True)
+            and employee_may(profile, "stock-management", "out")
+        )
+        item_trade_in_allowed = bool(
+            getattr(pos_row, "enable_trade_in", True)
+            and employee_may(profile, "stock-management", "in")
+        )
+        flow_key = (request.GET.get("flow") or "").strip().lower()
+        if flow_key == "trade_out" and item_trade_out_allowed:
+            item_trade_flow = "trade_out"
+        elif flow_key == "trade_in" and item_trade_in_allowed:
+            item_trade_flow = "trade_in"
+
     request_pair_ready = bool(
-        mode == "request" and selected_shop and requested_from_shop
+        mode == "request"
+        and selected_shop
+        and (requested_from_shop or item_trade_flow)
     )
 
     # Current stock, stock in/out/request (all shops) use the catalog API.
@@ -15895,10 +16026,16 @@ def stock_management(request, profile, meta, module, page_sidebar):
             .count()
         )
     elif mode == "request" and request_pair_ready:
-        # Sending shop and receiving shop (tracked-stock shops only).
+        # Sending shop and receiving shop (tracked-stock shops only). Trades
+        # list just the trading shop — there is no receiving shop.
+        pair_shops = (
+            (selected_shop,)
+            if item_trade_flow
+            else (selected_shop, requested_from_shop)
+        )
         display_shops = [
             shop
-            for shop in (selected_shop, requested_from_shop)
+            for shop in pair_shops
             if shop and _shop_stock_tracking_enabled(shop)
         ]
         shop_total_units = (
@@ -16013,7 +16150,12 @@ def stock_management(request, profile, meta, module, page_sidebar):
         else:
             shop_filter_label = f"{len(selected_shops)} shops"
     elif mode == "request" and request_pair_ready:
-        shop_filter_label = f"{selected_shop.name} → {requested_from_shop.name}"
+        if item_trade_flow == "trade_out":
+            shop_filter_label = f"{selected_shop.name} · trade out"
+        elif item_trade_flow == "trade_in":
+            shop_filter_label = f"{selected_shop.name} · trade in"
+        else:
+            shop_filter_label = f"{selected_shop.name} → {requested_from_shop.name}"
     elif mode == "request":
         shop_filter_label = "Choose shops"
     else:
@@ -16073,6 +16215,9 @@ def stock_management(request, profile, meta, module, page_sidebar):
             "shop_filter_label": shop_filter_label,
             "requested_from_shop": requested_from_shop,
             "request_pair_ready": request_pair_ready,
+            "item_trade_flow": item_trade_flow,
+            "item_trade_out_allowed": item_trade_out_allowed,
+            "item_trade_in_allowed": item_trade_in_allowed,
             "item_count": item_count,
             "category_count": category_count,
             "total_units": shop_total_units,
@@ -16229,29 +16374,52 @@ def stock_management_catalog(request, role_segment):
                 return JsonResponse({"ok": False, "error": "shop_required"}, status=400)
             from shops.models import Shop
 
-            from_shop = (
-                Shop.objects.filter(
-                    pk=from_id, is_hidden=False, is_suspended=False
-                ).first()
-                if from_id
-                else None
-            )
-            if from_shop is None or not _shop_stock_tracking_enabled(from_shop):
-                return JsonResponse({"ok": False, "error": "shop_required"}, status=400)
-            if from_id == requesting_id:
-                return JsonResponse(
-                    {"ok": False, "error": "from_shop_must_differ"}, status=400
+            catalog_flow = (request.GET.get("flow") or "").strip().lower()
+            if catalog_flow in ("trade_out", "trade_in"):
+                # One-way trades load only the trading shop's column.
+                from shops.services import get_effective_pos_settings
+
+                trading_shop = action_shops[requesting_id]
+                if not getattr(
+                    get_effective_pos_settings(trading_shop),
+                    f"enable_{catalog_flow}",
+                    True,
+                ):
+                    return JsonResponse(
+                        {"ok": False, "error": "trade_disabled"}, status=400
+                    )
+                catalog_shop_ids = (
+                    [requesting_id]
+                    if _shop_stock_tracking_enabled(trading_shop)
+                    else []
                 )
-            shops_for_track = dict(action_shops)
-            shops_for_track[from_id] = from_shop
-            catalog_shop_ids = [
-                sid
-                for sid in (requesting_id, from_id)
-                if _shop_stock_tracking_enabled(shops_for_track[sid])
-            ]
-            if not catalog_shop_ids:
-                return JsonResponse({"ok": False, "error": "shop_required"}, status=400)
-            prefer_shop_id = None
+                if not catalog_shop_ids:
+                    return JsonResponse({"ok": False, "error": "shop_required"}, status=400)
+                prefer_shop_id = None
+            else:
+                from_shop = (
+                    Shop.objects.filter(
+                        pk=from_id, is_hidden=False, is_suspended=False
+                    ).first()
+                    if from_id
+                    else None
+                )
+                if from_shop is None or not _shop_stock_tracking_enabled(from_shop):
+                    return JsonResponse({"ok": False, "error": "shop_required"}, status=400)
+                if from_id == requesting_id:
+                    return JsonResponse(
+                        {"ok": False, "error": "from_shop_must_differ"}, status=400
+                    )
+                shops_for_track = dict(action_shops)
+                shops_for_track[from_id] = from_shop
+                catalog_shop_ids = [
+                    sid
+                    for sid in (requesting_id, from_id)
+                    if _shop_stock_tracking_enabled(shops_for_track[sid])
+                ]
+                if not catalog_shop_ids:
+                    return JsonResponse({"ok": False, "error": "shop_required"}, status=400)
+                prefer_shop_id = None
         elif requested_shop_ids:
             tracked_ids = {
                 pk

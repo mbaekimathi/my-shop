@@ -8545,3 +8545,211 @@ class ShelfRequisitionLineParseTests(TestCase):
         self.assertEqual(document["rows"][1]["unit_price_display"], "—")
         self.assertEqual(document["rows"][1]["total_display"], "—")
         self.assertEqual(document["grand_total"], Decimal("300.00"))
+
+
+class ItemTradeStockManagementTests(TestCase):
+    """Item-stock trades on the stock-management request page (?flow=trade_*)."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="840091",
+            password="trade-pass",
+            email="item-trade@test.local",
+            first_name="ITEM",
+            last_name="TRADE",
+            is_active=True,
+        )
+        self.profile = EmployeeProfile.objects.create(
+            user=self.user,
+            employee_id="840091",
+            phone_country_code="+254",
+            phone_number="700000891",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.IT_SUPPORT,
+        )
+        self.shop = Shop.objects.create(
+            name="TRADE SHOP",
+            location="NAIROBI",
+            email="trade-shop@test.local",
+            phone_number="0700000891",
+            login_code="840991",
+            password_hash="x",
+            created_by=self.profile,
+        )
+        from items.models import Item, ShopStock
+
+        self.item = Item.objects.create(
+            category="BULK",
+            name="TRADE CABLE",
+            minimum_selling_price=Decimal("10.00"),
+            shop_price=Decimal("20.00"),
+            created_by=self.profile,
+        )
+        ShopStock.objects.create(shop=self.shop, item=self.item, quantity=5)
+        self.url = "/it-support/stock-management/"
+        self.client.force_login(self.user)
+
+    def tearDown(self):
+        from shops.services import (
+            _invalidate_pos_settings_cache,
+            get_company_pos_settings,
+        )
+
+        row = get_company_pos_settings()
+        if not row.enable_trade_out or not row.enable_trade_in:
+            row.enable_trade_out = True
+            row.enable_trade_in = True
+            row.save(update_fields=["enable_trade_out", "enable_trade_in", "updated_at"])
+        _invalidate_pos_settings_cache()
+
+    def _post(self, **extra):
+        payload = {
+            "mode": "request",
+            "shop_id": str(self.shop.pk),
+            "requested_from_shop_id": "",
+            "item_id": [str(self.item.pk)],
+            "line_shop_id": [str(self.shop.pk)],
+            "quantity": ["2"],
+            "serial_numbers": [""],
+            "note": ["swap deal"],
+            "supplier_name": ["JOHN DOE"],
+            "supplier_phone_country_code": ["+254"],
+            "supplier_phone_number": ["722000000"],
+            "ajax": "1",
+        }
+        payload.update(extra)
+        return self.client.post(
+            f"{self.url}?mode=request", payload, HTTP_ACCEPT="application/json"
+        )
+
+    def test_trade_out_records_out_movement_with_person(self):
+        from items.models import (
+            ShopStock,
+            StockEntrySource,
+            StockMovementType,
+            StockOutReason,
+        )
+
+        response = self._post(flow="trade_out")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"], payload)
+
+        movement = (
+            self.item.stock_movement_lines.filter(movement__shop=self.shop)
+            .select_related("movement")
+            .latest("pk")
+        )
+        self.assertEqual(
+            movement.movement.movement_type, StockMovementType.OUT
+        )
+        self.assertEqual(
+            movement.movement.entry_source, StockEntrySource.TRADE_OUT
+        )
+        self.assertIsNone(movement.movement.requested_from_shop)
+        self.assertEqual(movement.reason, StockOutReason.TRADE_OUT)
+        self.assertEqual(movement.quantity, Decimal("2.000"))
+        self.assertEqual(movement.supplier_name, "JOHN DOE")
+        self.assertEqual(movement.supplier_phone_number, "722000000")
+        self.assertEqual(movement.note, "swap deal")
+        self.assertEqual(
+            ShopStock.objects.get(shop=self.shop, item=self.item).quantity,
+            Decimal("3.000"),
+        )
+
+    def test_trade_in_records_in_movement_with_person_and_price(self):
+        from items.models import (
+            ShopStock,
+            StockEntrySource,
+            StockMovementType,
+            StockOutReason,
+        )
+
+        response = self._post(
+            flow="trade_in",
+            buying_price=["15"],
+            payment_status=[""],
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"], payload)
+
+        line = (
+            self.item.stock_movement_lines.filter(movement__shop=self.shop)
+            .select_related("movement")
+            .latest("pk")
+        )
+        self.assertEqual(line.movement.movement_type, StockMovementType.IN)
+        self.assertEqual(
+            line.movement.entry_source, StockEntrySource.TRADE_IN
+        )
+        self.assertEqual(line.reason, StockOutReason.TRADE_IN)
+        self.assertEqual(line.quantity, Decimal("2.000"))
+        self.assertEqual(line.buying_price, Decimal("15.00"))
+        self.assertEqual(line.supplier_name, "JOHN DOE")
+        self.assertEqual(line.supplier_phone_number, "722000000")
+        self.assertEqual(
+            ShopStock.objects.get(shop=self.shop, item=self.item).quantity,
+            Decimal("7.000"),
+        )
+
+    def test_trade_post_rejected_when_toggle_off(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="enable_trade_out", enabled=False)
+        response = self._post(flow="trade_out")
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.json()["ok"])
+
+    def test_request_page_renders_trade_flow(self):
+        response = self.client.get(
+            self.url,
+            {"mode": "request", "shop_id": str(self.shop.pk), "flow": "trade_out"},
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn('data-stock-trade-flow="trade_out"', body)
+        self.assertIn('data-stock-trade-flow-pick', body)
+        self.assertIn('data-stock-float-person-name', body)
+        self.assertIn('name="flow" value="trade_out"', body)
+
+    def test_trade_tab_entry_in_action_switcher(self):
+        response = self.client.get(
+            self.url,
+            {"mode": "request", "shop_id": str(self.shop.pk)},
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn("Trade", body)
+        self.assertIn("flow=trade_out", body)
+
+    def test_catalog_api_single_shop_for_trade(self):
+        response = self.client.get(
+            "/it-support/stock-management/catalog/",
+            {
+                "mode": "request",
+                "shop_id": str(self.shop.pk),
+                "flow": "trade_out",
+            },
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"], payload)
+        names = [item["name"] for item in payload.get("items", [])]
+        self.assertIn("TRADE CABLE", names)
+
+    def test_catalog_api_trade_rejected_when_toggle_off(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="enable_trade_in", enabled=False)
+        response = self.client.get(
+            "/it-support/stock-management/catalog/",
+            {
+                "mode": "request",
+                "shop_id": str(self.shop.pk),
+                "flow": "trade_in",
+            },
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(response.status_code, 400)

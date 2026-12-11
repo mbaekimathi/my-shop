@@ -4,6 +4,11 @@
   if (!form || !panel) return;
 
   const mode = panel.dataset.stockMode || "view";
+  // Trade flows reuse the request page — trade_in needs stock-in-style
+  // serial validation even though mode stays "request".
+  const requestTradeFlow =
+    mode === "request" ? (panel.dataset.stockTradeFlow || "").trim() : "";
+  const isTradeInFlow = requestTradeFlow === "trade_in";
 
   const moneyLabel = (value) => {
     const n = Number(value || 0);
@@ -37,7 +42,7 @@
   };
 
   const highUnitBuyingLines = (ready) => {
-    if (mode !== "in" || !Array.isArray(ready)) return [];
+    if ((mode !== "in" && !isTradeInFlow) || !Array.isArray(ready)) return [];
     return ready
       .map((item) => {
         const host = item.cell || item.row;
@@ -148,9 +153,18 @@
   const navigateWithShops = () => {
     const params = new URLSearchParams();
     params.set("mode", mode);
-    if (new URLSearchParams(window.location.search).get("tab") === "shelf") {
+    const current = new URLSearchParams(window.location.search);
+    if (current.get("tab") === "shelf") {
       // Keep the Item stock / Shelf stock tab selection across shop changes.
       params.set("tab", "shelf");
+    }
+    const urlFlow = (current.get("flow") || "").trim();
+    if (
+      mode === "request" &&
+      (urlFlow === "trade_out" || urlFlow === "trade_in")
+    ) {
+      // Keep the trade flow across shop changes.
+      params.set("flow", urlFlow);
     }
     const shopSelect = form.querySelector("[data-stock-shop-nav]");
     const fromSelect = form.querySelector("[data-stock-from-nav]");
@@ -166,6 +180,28 @@
 
   form.querySelectorAll("[data-stock-shop-nav], [data-stock-from-nav]").forEach((select) => {
     select.addEventListener("change", navigateWithShops);
+  });
+
+  // Item-stock flow picker (Transfer / Trade out / Trade in) — switching
+  // reloads the request page with the flow so the right columns render.
+  form.querySelectorAll("[data-stock-trade-flow-pick]").forEach((radio) => {
+    radio.addEventListener("change", () => {
+      if (!radio.checked) return;
+      const pick = String(radio.value || "").trim();
+      const params = new URLSearchParams();
+      params.set("mode", "request");
+      const current = new URLSearchParams(window.location.search);
+      if (current.get("tab") === "shelf") params.set("tab", "shelf");
+      const shopSelect = form.querySelector("[data-stock-shop-nav]");
+      const fromSelect = form.querySelector("[data-stock-from-nav]");
+      if (shopSelect?.value) params.set("shop_id", shopSelect.value);
+      if (pick === "trade_out" || pick === "trade_in") {
+        params.set("flow", pick);
+      } else if (fromSelect?.value) {
+        params.set("requested_from_shop_id", fromSelect.value);
+      }
+      window.location.assign(`${window.location.pathname}?${params.toString()}`);
+    });
   });
 
   form.querySelectorAll("[data-stock-action-nav]").forEach((select) => {
@@ -386,7 +422,8 @@
   };
 
   const runSerialInStockCheck = async (input, { itemId, container } = {}) => {
-    if (mode !== "in" || !(input instanceof HTMLInputElement)) return;
+    if ((mode !== "in" && !isTradeInFlow) || !(input instanceof HTMLInputElement))
+      return;
     const host = getSerialCheckHost(input);
     if (!host) return;
     const serial = String(input.value || "").trim().toUpperCase();
@@ -852,6 +889,23 @@
     let requestingShopName = panel.dataset.stockCatalogShopName || "";
     const requestPairLocked = panel.hasAttribute("data-stock-request-pair");
     const fromShopFixedName = panel.dataset.stockCatalogFromShopName || "";
+    // "trade_out" / "trade_in" when the request page records a one-way trade
+    // with a person instead of a shop-to-shop transfer.
+    const tradeFlow =
+      mode === "request" ? (panel.dataset.stockTradeFlow || "").trim() : "";
+    const isTrade = tradeFlow === "trade_out" || tradeFlow === "trade_in";
+    const isTradeIn = tradeFlow === "trade_in";
+    const personNameInput = floatRoot?.querySelector(
+      "[data-stock-float-person-name]"
+    );
+    const personPhoneInput = floatRoot?.querySelector(
+      "[data-stock-float-person-phone]"
+    );
+    const normalizePersonPhone = (value) =>
+      String(value || "")
+        .replace(/\D/g, "")
+        .replace(/^0+/, "")
+        .slice(0, 9);
     if (mode === "request" && !requestingShopId) {
       requestingShopId =
         new URLSearchParams(window.location.search).get("shop_id") ||
@@ -1219,7 +1273,12 @@
         const isRequesting = requestingShopId && header.dataset.shopId === requestingShopId;
         header.classList.toggle("is-requesting", Boolean(isRequesting));
         const roleEl = header.querySelector("[data-stock-request-role]");
-        if (roleEl) roleEl.textContent = isRequesting ? "Sending" : "To";
+        if (roleEl)
+          roleEl.textContent = isTrade
+            ? "Trading"
+            : isRequesting
+              ? "Sending"
+              : "To";
         if (isRequesting) requestingShopName = header.dataset.shopName || requestingShopName;
       });
       if (requestingLabelEl) {
@@ -1269,7 +1328,22 @@
         return ready.every((item) => cellHasSupplier(item.cell));
       }
       if (mode === "request") {
-        return Boolean(requestingShopId);
+        if (!requestingShopId) return false;
+        if (isTradeIn && stockReq.in.supplier) {
+          const personName = (personNameInput?.value || "").trim();
+          if (!personName || normalizePersonPhone(personPhoneInput?.value).length !== 9) {
+            return false;
+          }
+        }
+        if (isTradeIn && stockReq.in.buying_price) {
+          return ready.every((item) => {
+            const raw = (
+              item.cell.querySelector("[data-stock-buying-price]")?.value || ""
+            ).trim();
+            return Number(raw) > 0;
+          });
+        }
+        return true;
       }
       if (!floatOutReady()) return false;
       return ready.every((item) => cellHasOutDetails(item.cell));
@@ -1475,6 +1549,7 @@
       }
       if (
         mode === "request" &&
+        !isTrade &&
         stockReq.request.note &&
         !(floatNote?.value || "").trim()
       ) {
@@ -1482,6 +1557,36 @@
           "Enter a transfer note first — in Transfer details (submit panel).",
           floatNote
         );
+      }
+      if (mode === "request" && isTradeIn && stockReq.in.supplier) {
+        const personName = (personNameInput?.value || "").trim();
+        if (!personName) {
+          return blockSubmit(
+            "Enter the other person's name first — in the submit panel.",
+            personNameInput
+          );
+        }
+        if (normalizePersonPhone(personPhoneInput?.value).length !== 9) {
+          return blockSubmit(
+            "Enter the other person's phone first — in the submit panel.",
+            personPhoneInput
+          );
+        }
+      }
+      if (mode === "request" && isTradeIn && stockReq.in.buying_price) {
+        const missingPrice = ready.find((item) => {
+          const raw = (
+            item.cell.querySelector("[data-stock-buying-price]")?.value || ""
+          ).trim();
+          return !(Number(raw) > 0);
+        });
+        if (missingPrice) {
+          return blockSubmit(
+            `Enter the unit trade value first — for ${missingPrice.name}.`,
+            missingPrice.cell.querySelector("[data-stock-buying-price]") ||
+              missingPrice.cell
+          );
+        }
       }
       const missingSerial = ready.find((item) => {
         if (item.cell.getAttribute("data-track-serial") !== "1") return false;
@@ -1613,13 +1718,14 @@
       const shopIds = new Set(ready.map((item) => item.shopId).filter(Boolean));
       if (shopLabelEl) {
         if (mode === "request") {
-          shopLabelEl.textContent =
-            fromShopFixedName ||
-            (shopIds.size === 0
-              ? "Choose receiving shop"
-              : shopIds.size === 1
-                ? ready.find((item) => item.shopId)?.shopName || "1 shop"
-                : `${shopIds.size} shops`);
+          shopLabelEl.textContent = isTrade
+            ? (personNameInput?.value || "").trim() || "Person"
+            : fromShopFixedName ||
+              (shopIds.size === 0
+                ? "Choose receiving shop"
+                : shopIds.size === 1
+                  ? ready.find((item) => item.shopId)?.shopName || "1 shop"
+                  : `${shopIds.size} shops`);
         } else {
           const singleShopName = panel.dataset.stockCatalogShopName || "";
           shopLabelEl.textContent =
@@ -1850,7 +1956,7 @@
         return false;
       }
 
-      if (mode === "out" || mode === "request") {
+      if ((mode === "out" || mode === "request") && !isTradeIn) {
         const root = serialModalEntry.closest("[data-serial-search-root]");
         const firstOption = root?.querySelector(
           ".stock-supplier-suggest button:not([disabled])"
@@ -1868,7 +1974,7 @@
       modalCommitBusy = true;
       let ok = false;
       try {
-        if (mode === "in") {
+        if (mode === "in" || isTradeIn) {
           serialModalEntry.value = serial;
           await runSerialInStockCheck(serialModalEntry, {
             itemId: activeSerialCell?.dataset.itemId || "",
@@ -1917,6 +2023,14 @@
       const shopName = cell.dataset.shopName || "Shop";
       if (serialModalTitle) serialModalTitle.textContent = itemName;
       if (serialModalShop) serialModalShop.textContent = shopName;
+      if (serialModalEntry) {
+        // Trade-in brings serials that are not in stock yet — free entry.
+        serialModalEntry.placeholder = isTradeIn
+          ? "Enter serial number"
+          : mode === "request"
+            ? "Search serial to transfer"
+            : serialModalEntry.placeholder;
+      }
       resetSerialModal();
       lastModalCommitSerial = "";
       lastModalCommitAt = 0;
@@ -1973,7 +2087,7 @@
         focusItemSearch();
         return;
       }
-      if (save && mode === "in") {
+      if (save && (mode === "in" || isTradeIn)) {
         const price = cell.querySelector("[data-stock-buying-price]");
         if (price && !String(price.value || "").trim()) {
           price.focus();
@@ -1985,6 +2099,7 @@
     const runSerialSearch = async (input) => {
       if (
         (mode !== "out" && mode !== "request") ||
+        isTradeIn ||
         !serialSearchUrl ||
         !activeSerialCell
       )
@@ -2329,6 +2444,7 @@
       event.target.classList.remove("is-duplicate");
       if (
         (mode === "out" || mode === "request") &&
+        !isTradeIn &&
         event.target.matches("[data-serial-search]")
       ) {
         window.clearTimeout(serialSearchTimer);
@@ -2337,7 +2453,7 @@
           220
         );
       }
-      if (mode === "in") {
+      if (mode === "in" || isTradeIn) {
         queueSerialInStockCheck(event.target, {
           itemId: activeSerialCell?.dataset.itemId || "",
           container: serialModalScanned,
@@ -2356,7 +2472,7 @@
     });
 
     serialModal?.addEventListener("focusout", (event) => {
-      if (mode !== "in") return;
+      if (mode !== "in" && !isTradeIn) return;
       const target = event.target;
       if (!(target instanceof Element)) return;
       if (!target.matches("[data-stock-serial-modal-entry]")) return;
@@ -2923,9 +3039,29 @@
       if (mode === "request") {
         if (requestingShopInput) requestingShopInput.value = requestingShopId;
         const noteValue = (floatNote?.value || "").trim();
+        const personName = isTrade
+          ? (personNameInput?.value || "").trim().toUpperCase()
+          : "";
+        const personPhone = isTrade
+          ? normalizePersonPhone(personPhoneInput?.value)
+          : "";
         ready.forEach((item) => {
           const noteField = item.cell.querySelector("[data-stock-note]");
           if (noteField) noteField.value = noteValue;
+          if (isTrade) {
+            const nameField = item.cell.querySelector(
+              "[data-stock-supplier-name]"
+            );
+            const dialField = item.cell.querySelector(
+              "[data-stock-supplier-dial]"
+            );
+            const phoneField = item.cell.querySelector(
+              "[data-stock-supplier-phone]"
+            );
+            if (nameField) nameField.value = personName;
+            if (dialField) dialField.value = "+254";
+            if (phoneField) phoneField.value = personPhone;
+          }
         });
       }
 
@@ -2971,7 +3107,9 @@
           ? "Submitting stock in…"
           : mode === "out"
             ? "Submitting stock out…"
-            : "Submitting request…";
+            : isTrade
+              ? "Recording trade…"
+              : "Submitting request…";
       setApplyStatus(pendingLabel);
       enableReadyFields(ready);
 

@@ -726,6 +726,9 @@ def _shop_floor_chrome(
             from items.stock_take import pending_stock_take_count_for_shop
 
             pending_stock_take_count = pending_stock_take_count_for_shop(shop)
+        from items.stock_take import stock_take_revision_for_shop
+
+        stock_take_revision = stock_take_revision_for_shop(shop)
         # Icon badges = incoming only (this shop must confirm receipt).
         stock_request_status_url = reverse(
             "employees:my_shop_stock_request_status", kwargs={"shop_id": shop.pk}
@@ -736,6 +739,7 @@ def _shop_floor_chrome(
     else:
         pending_request_count = pending_request_count or 0
         pending_stock_take_count = pending_stock_take_count or 0
+        stock_take_revision = ""
         stock_transfers_url = ""
     day_state = (
         shop_day_floor_state(shop=shop, pos=pos) if shop is not None else {}
@@ -782,6 +786,7 @@ def _shop_floor_chrome(
         "shop_portal": portal,
         "stock_request_status_url": stock_request_status_url,
         "stock_transfers_url": stock_transfers_url,
+        "stock_take_revision": stock_take_revision,
         "sidebar_pending_request_count": pending_request_count,
         "sidebar_pending_stock_take_count": pending_stock_take_count,
         "low_stock_alerts": low_stock_alerts,
@@ -1606,6 +1611,7 @@ def _outgoing_pending_stock_requests_for_shop(shop):
 def _stock_request_status_payload(shop):
     """Lean JSON for floor polling: incoming alerts + decision updates."""
     from django.db.models import Sum
+    from items.stock_take import stock_take_revision_for_shop
 
     pending = list(
         StockMovement.objects.filter(
@@ -1672,6 +1678,7 @@ def _stock_request_status_payload(shop):
         "pending": alerts,
         "decision_count": len(decision_alerts),
         "decisions": decision_alerts,
+        "stock_take_revision": stock_take_revision_for_shop(shop),
     }
 
 

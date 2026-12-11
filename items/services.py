@@ -3062,7 +3062,7 @@ def _validate_supplier(
     )
 
 
-def _parse_movement_lines(data, movement_type: str):
+def _parse_movement_lines(data, movement_type: str, *, trade_kind: str = ""):
     raw_ids = data.getlist("item_id") if hasattr(data, "getlist") else data.get("item_id") or []
     raw_qtys = data.getlist("quantity") if hasattr(data, "getlist") else data.get("quantity") or []
     raw_prices = (
@@ -3220,13 +3220,25 @@ def _parse_movement_lines(data, movement_type: str):
         refund_amount = None
         buying_price = None
         supplier = None
+        is_trade_in = (
+            movement_type == StockMovementType.IN
+            and trade_kind == StockOutReason.TRADE_IN
+        )
+        is_trade_out = (
+            movement_type == StockMovementType.OUT
+            and trade_kind == StockOutReason.TRADE_OUT
+        )
 
         if movement_type == StockMovementType.IN:
             payment_status = (
                 raw_payments[index] if index < len(raw_payments) else ""
             ).strip().lower()
             valid_payments = {choice.value for choice in StockPaymentStatus}
-            if stock_req.require_payment_status_on_in:
+            if is_trade_in:
+                # Trade-ins are not purchases — payment status stays optional.
+                if payment_status not in valid_payments:
+                    payment_status = ""
+            elif stock_req.require_payment_status_on_in:
                 if payment_status not in valid_payments:
                     errors.append(
                         f"{line_label}: choose a payment status (unpaid, paid, or partial)."
@@ -3285,7 +3297,15 @@ def _parse_movement_lines(data, movement_type: str):
             )
             # Dial defaults to +254 in the UI; only treat name/phone as "provided".
             supplier_any = bool(str(name_raw).strip() or str(phone_raw).strip())
-            if stock_req.require_supplier_on_in or supplier_any:
+            if is_trade_in and not stock_req.require_supplier_on_in:
+                # The trade counterparty is stored as-entered (no supplier
+                # validation, and they are not upserted into Suppliers).
+                supplier = {
+                    "supplier_name": str(name_raw).strip().upper()[:160],
+                    "supplier_phone_country_code": str(dial_raw).strip()[:8],
+                    "supplier_phone_number": str(phone_raw).strip()[:40],
+                }
+            elif stock_req.require_supplier_on_in or supplier_any:
                 supplier, supplier_error = _validate_supplier(
                     name=name_raw,
                     dial=dial_raw,
@@ -3304,16 +3324,20 @@ def _parse_movement_lines(data, movement_type: str):
 
         if movement_type == StockMovementType.OUT:
             reason = (raw_reasons[index] if index < len(raw_reasons) else "").strip().lower()
-            valid_reasons = {choice.value for choice in StockOutReason}
-            if stock_req.require_reason_on_out:
-                if reason not in valid_reasons:
-                    errors.append(
-                        f"{line_label}: choose a reason (waste, transfer, display, "
-                        "supplier return, trade out, or custom)."
-                    )
-                    continue
-            elif reason not in valid_reasons:
-                reason = ""
+            if is_trade_out:
+                # Trade posts force the trade_out reason on every line.
+                reason = StockOutReason.TRADE_OUT
+            else:
+                valid_reasons = {choice.value for choice in StockOutReason}
+                if stock_req.require_reason_on_out:
+                    if reason not in valid_reasons:
+                        errors.append(
+                            f"{line_label}: choose a reason (waste, transfer, display, "
+                            "supplier return, trade out, or custom)."
+                        )
+                        continue
+                elif reason not in valid_reasons:
+                    reason = ""
 
             if reason == StockOutReason.CUSTOM:
                 if not note:
@@ -3324,20 +3348,42 @@ def _parse_movement_lines(data, movement_type: str):
                         f"{line_label}: custom reason must be 200 characters or fewer."
                     )
                     continue
+            elif is_trade_out:
+                # Trade-out lines keep a short free-text context note.
+                note = note[:200]
             else:
                 # Preset reasons do not carry free-text notes from this form.
                 note = ""
 
-            refund = (raw_refunds[index] if index < len(raw_refunds) else "").strip().lower()
-            refund_amount = None
-            if stock_req.require_refund_on_out:
-                if refund not in ("yes", "no"):
-                    errors.append(
-                        f"{line_label}: choose whether a refund applies (yes or no)."
-                    )
-                    continue
-            elif refund not in ("yes", "no"):
+            if is_trade_out:
                 refund = ""
+                refund_amount = None
+                # The counterparty rides on the supplier_* fields.
+                name_raw = (
+                    raw_supplier_names[index] if index < len(raw_supplier_names) else ""
+                )
+                dial_raw = (
+                    raw_supplier_dials[index] if index < len(raw_supplier_dials) else ""
+                )
+                phone_raw = (
+                    raw_supplier_phones[index] if index < len(raw_supplier_phones) else ""
+                )
+                supplier = {
+                    "supplier_name": str(name_raw).strip().upper()[:160],
+                    "supplier_phone_country_code": str(dial_raw).strip()[:8],
+                    "supplier_phone_number": str(phone_raw).strip()[:40],
+                }
+            else:
+                refund = (raw_refunds[index] if index < len(raw_refunds) else "").strip().lower()
+                refund_amount = None
+                if stock_req.require_refund_on_out:
+                    if refund not in ("yes", "no"):
+                        errors.append(
+                            f"{line_label}: choose whether a refund applies (yes or no)."
+                        )
+                        continue
+                elif refund not in ("yes", "no"):
+                    refund = ""
 
             if refund == "yes":
                 amount_raw = (
@@ -3382,10 +3428,14 @@ def _parse_movement_lines(data, movement_type: str):
                 raw_supplier_ids[index] if index < len(raw_supplier_ids) else ""
             )
             line["supplier_id"] = str(supplier_id_raw or "").strip()
+            if is_trade_in:
+                line["reason"] = StockOutReason.TRADE_IN
         if movement_type == StockMovementType.OUT:
             line["reason"] = reason
             line["refund"] = refund
             line["refund_amount"] = refund_amount
+            if supplier:
+                line.update(supplier)
         lines.append(line)
 
     if errors:
@@ -3926,7 +3976,15 @@ def apply_stock_movement(
     if source and source not in {choice.value for choice in StockEntrySource}:
         raise ValidationError("Unknown stock entry source.")
 
-    line_payloads = _parse_movement_lines(data, movement_type)
+    trade_kind = ""
+    if source == StockEntrySource.TRADE_OUT:
+        trade_kind = StockOutReason.TRADE_OUT
+    elif source == StockEntrySource.TRADE_IN:
+        trade_kind = StockOutReason.TRADE_IN
+
+    line_payloads = _parse_movement_lines(
+        data, movement_type, trade_kind=trade_kind
+    )
 
     if movement_type == StockMovementType.REQUEST:
         # shop_id = sending shop. requested_from_shop_id = receiving shop.
@@ -4233,7 +4291,10 @@ def apply_stock_movement(
                     # average_cost is unchanged on outbound; unit_cost was stamped on the line.
 
             if movement_type == StockMovementType.IN:
-                upsert_suppliers_from_lines([line for _item, line in prepared])
+                if trade_kind != StockOutReason.TRADE_IN:
+                    # Trade counterparties are kept on the lines only — they
+                    # are not suppliers.
+                    upsert_suppliers_from_lines([line for _item, line in prepared])
                 if paid_total > 0:
                     line_statuses = {
                         (line.get("payment_status") or "").strip()

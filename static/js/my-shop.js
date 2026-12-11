@@ -1579,6 +1579,32 @@
         if (!response.ok) return;
         const data = await response.json();
         if (!data?.ok) return;
+
+        // Stock-take state changed since this page rendered (a take opened,
+        // closed, or this shop submitted) — the rendered Hidden stock flags,
+        // count popup, and sidebar badge are all stale. Reload so everything
+        // server-rendered comes back in sync.
+        const takeRevision = String(data.stock_take_revision ?? "");
+        const renderedTakeRevision = statusRoot?.hasAttribute(
+          "data-stock-take-revision"
+        )
+          ? String(statusRoot.getAttribute("data-stock-take-revision") ?? "")
+          : null;
+        if (
+          renderedTakeRevision !== null &&
+          takeRevision !== renderedTakeRevision
+        ) {
+          statusRoot.setAttribute("data-stock-take-revision", takeRevision);
+          pushStockRequestToast(
+            "Stock take updated — refreshing the page.",
+            "success"
+          );
+          window.setTimeout(() => {
+            window.location.reload();
+          }, 900);
+          return;
+        }
+
         const pending = Array.isArray(data.pending) ? data.pending : [];
         const decisions = Array.isArray(data.decisions) ? data.decisions : [];
         const pendingCount =

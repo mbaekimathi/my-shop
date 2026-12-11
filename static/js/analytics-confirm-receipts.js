@@ -1709,7 +1709,7 @@ ${confirmPanelHtml}`;
     }
   };
 
-  const postReceiptStatus = async (row, status) => {
+  const postReceiptStatus = async (row, status, extras = {}) => {
     const receiptId = Number(row.getAttribute("data-receipt-id") || 0);
     const shopId = Number(row.getAttribute("data-shop-id") || 0);
     const source = row.getAttribute("data-receipt-source") || "pos";
@@ -1725,6 +1725,10 @@ ${confirmPanelHtml}`;
     try {
       const body = new URLSearchParams();
       body.set("status", status);
+      Object.entries(extras || {}).forEach(([key, value]) => {
+        if (value === undefined || value === null || value === "") return;
+        body.set(key, String(value));
+      });
       const res = await fetch(urlFor(setStatusUrlTemplate, shopId, receiptId), {
         method: "POST",
         headers: {
@@ -1870,6 +1874,161 @@ ${confirmPanelHtml}`;
     loadDetail(shopId, receiptId, source);
   };
 
+  // --- Barcode scanning -------------------------------------------------
+  // Receipts can print a Code128 barcode of the receipt number. A scanner
+  // types the digits fast and ends with Enter — scans typed into the live
+  // search box go through its Enter listener; the document-level buffer
+  // below catches scans while focus sits outside inputs.
+  const SCAN_KEY_GAP_MS = 80;
+  const SCAN_MIN_LENGTH = 3;
+  let scanBuffer = "";
+  let scanLastKeyAt = 0;
+  let scanBusy = false;
+
+  const scanFeedback = (text, tone = "success") => {
+    if (typeof window.showWorkspaceToast === "function") {
+      window.showWorkspaceToast(text, tone);
+      return;
+    }
+    if (footnote) footnote.textContent = text;
+  };
+
+  const rowForReceiptNumber = (code) => {
+    const needle = String(code || "").trim().toLowerCase();
+    if (!needle) return null;
+    const matches = allRows().filter((row) => {
+      const shown = (row.getAttribute("data-receipt-number") || "")
+        .trim()
+        .toLowerCase();
+      if (shown === needle) return true;
+      // The barcode carries the raw receipt number while the row may show a
+      // tally code — the raw number is the first token of data-search-text.
+      return (row.getAttribute("data-search-text") || "")
+        .toLowerCase()
+        .split(/\s+/)
+        .includes(needle);
+    });
+    if (!matches.length) return null;
+    // Numbers can repeat across shops — prefer the row that can still be
+    // confirmed over an already-done one.
+    return (
+      matches.find((row) => row.getAttribute("data-can-confirm") === "1") ||
+      matches[0]
+    );
+  };
+
+  const confirmMethodOptions = (receipt = {}) => {
+    const enabled = (
+      Array.isArray(receipt.payment_methods) && receipt.payment_methods.length
+        ? receipt.payment_methods
+        : ["cash", "mpesa", "both"]
+    )
+      .map((method) => String(method || "").trim().toLowerCase())
+      .filter((method) => CONFIRM_METHOD_CHANNELS[method]);
+    // Credits only offer single-channel methods — the same rule the modal's
+    // "Paid by" select applies.
+    const options = isCreditReceipt(receipt)
+      ? enabled.filter((method) => confirmMethodChannels(method).length === 1)
+      : enabled;
+    const recorded = String(receipt.payment_method || "").trim().toLowerCase();
+    if (
+      recorded &&
+      CONFIRM_METHOD_CHANNELS[recorded] &&
+      !options.includes(recorded)
+    ) {
+      options.push(recorded);
+    }
+    return options;
+  };
+
+  const fetchReceiptDetailPayload = async (row) => {
+    const receiptId = Number(row.getAttribute("data-receipt-id") || 0);
+    const shopId = Number(row.getAttribute("data-shop-id") || 0);
+    const source = row.getAttribute("data-receipt-source") || "pos";
+    if (!receiptId || !shopId || !detailUrlTemplate) return null;
+    try {
+      const res = await fetch(
+        `${urlFor(detailUrlTemplate, shopId, receiptId)}?source=${encodeURIComponent(
+          source
+        )}`,
+        {
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      return res.ok && data.ok ? data : null;
+    } catch (_err) {
+      return null;
+    }
+  };
+
+  const silentConfirmRow = async (row, { paymentMethod = "" } = {}) => {
+    const result = await postReceiptStatus(row, "confirmed", {
+      payment_method: paymentMethod,
+    });
+    if (!result.ok) {
+      window.alert(result.error || "Could not confirm the receipt.");
+      openConfirmWithDetails(row);
+      return false;
+    }
+    if (reloadOnChange) {
+      window.location.reload();
+      return true;
+    }
+    await loadRows();
+    scanFeedback(
+      `Receipt ${row.getAttribute("data-receipt-number") || ""} confirmed.`
+    );
+    return true;
+  };
+
+  const handleScannedCode = async (code) => {
+    const number = String(code || "").trim();
+    if (!number || scanBusy || busy) return;
+    const row = rowForReceiptNumber(number);
+    if (!row) {
+      scanFeedback(`No receipt ${number} in this list.`, "warning");
+      if (liveSearch) {
+        liveSearch.value = number;
+        filterRows();
+      }
+      return;
+    }
+    if (row.getAttribute("data-can-confirm") !== "1") {
+      openRowDetail(row);
+      return;
+    }
+    const checkOnly = row.getAttribute("data-check-only") === "1";
+    const credit = (row.getAttribute("data-receipt-kind") || "") === "credit";
+    // Credits and compulsory-detail receipts always need the modal — the
+    // same cases bulk confirm defers to openConfirmWithDetails.
+    if (!checkOnly && (credit || rowRequiresConfirmDetails(row))) {
+      openConfirmWithDetails(row);
+      return;
+    }
+    scanBusy = true;
+    try {
+      if (checkOnly) {
+        // Independent mode: confirming only records this role's check — no
+        // payment details to collect, same as the bulk confirm path.
+        await silentConfirmRow(row);
+        return;
+      }
+      const detail = await fetchReceiptDetailPayload(row);
+      const options = confirmMethodOptions(detail?.receipt || {});
+      // Exactly one payment method → confirm in place. More than one → open
+      // the confirm modal so the cashier picks how it was paid.
+      if (options.length === 1) {
+        await silentConfirmRow(row, { paymentMethod: options[0] });
+        return;
+      }
+      openConfirmWithDetails(row);
+    } finally {
+      scanBusy = false;
+    }
+  };
+
   card?.addEventListener("click", (event) => {
     const row = event.target.closest(".ax-receipt-row[data-receipt-id]");
     if (!row || !card.contains(row)) return;
@@ -1922,6 +2081,15 @@ ${confirmPanelHtml}`;
   liveSearch?.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
+    // A scan (or a fully typed number) that exactly matches a row goes
+    // straight to confirming it instead of just ticking the checkbox.
+    const typed = (liveSearch.value || "").trim();
+    const scannedRow = typed ? rowForReceiptNumber(typed) : null;
+    if (scannedRow) {
+      clearLiveSearch({ focus: true });
+      handleScannedCode(typed);
+      return;
+    }
     const match = pickBestSearchMatch();
     if (!match) return;
     selectRow(match, { clearSearch: true });
@@ -2462,6 +2630,59 @@ ${confirmPanelHtml}`;
   setPendingBtn?.addEventListener("click", () => submitModalStatus("pending"));
   setCancelledBtn?.addEventListener("click", () =>
     submitModalStatus("cancelled")
+  );
+
+  // HID barcode scanners burst the digits then send Enter. Capture phase so
+  // the scan wins over the row's own Enter handler (open detail) — buffered
+  // only while focus is outside editable fields.
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.defaultPrevented || busy || scanBusy) return;
+      if (modal && !modal.hidden) {
+        scanBuffer = "";
+        return;
+      }
+      const target = event.target;
+      if (target instanceof HTMLElement) {
+        if (target === liveSearch) return;
+        if (
+          target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+        ) {
+          scanBuffer = "";
+          return;
+        }
+      }
+      if (event.key === "Enter") {
+        const code = scanBuffer;
+        scanBuffer = "";
+        if (code.length >= SCAN_MIN_LENGTH) {
+          event.preventDefault();
+          event.stopPropagation();
+          handleScannedCode(code);
+        }
+        return;
+      }
+      if (
+        event.key.length !== 1 ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (now - scanLastKeyAt > SCAN_KEY_GAP_MS) {
+        scanBuffer = "";
+      }
+      scanLastKeyAt = now;
+      scanBuffer += event.key;
+      if (scanBuffer.length > 64) {
+        scanBuffer = scanBuffer.slice(-64);
+      }
+    },
+    true
   );
 
   document.addEventListener("keydown", (event) => {

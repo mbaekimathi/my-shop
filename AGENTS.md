@@ -2351,6 +2351,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   backend is correct).
 - Tests: `shops/tests/test_receipt_kind_change.py`.
 
+## Receipt barcode + scan-to-confirm
+- The receipt-settings "QR / barcode" content option `receipt_details`
+  prints a **Code128 barcode of the receipt number** (`barcode_data_url`,
+  `receipt_qr_for_settings` / `receipt_qr_for_receipt` in
+  `shops/services.py` — needs `python-barcode`, label "Scan to confirm");
+  `website` stays a real QR. ESC/POS prints the raster image either way.
+- On the confirm-receipts page `analytics-confirm-receipts.js` reads HID
+  scanner bursts (fast keys + Enter): typed into the live-search box its
+  Enter handler takes it, outside inputs a capture-phase buffer catches
+  it. `rowForReceiptNumber` exact-matches `data-receipt-number` (tally
+  code) or any `data-search-text` token (raw `receipt_number` is the
+  first token), preferring a `data-can-confirm` row. A check-only row
+  confirms silently (role tick via `set_confirm_receipt_status`); a sale
+  fetches the detail payload and confirms in place **only when exactly
+  one payment method is selectable** (`confirmMethodOptions` mirrors the
+  modal's "Paid by" options) — otherwise, and for credits or
+  compulsory-detail receipts, it opens the confirm modal
+  (`openConfirmWithDetails`).
+
 ## Credit settlement → sale (paid-day revenue)
 - A credit converts to `kind=SALE` + `settled_from_credit=True` the moment
   it's fully paid (`convert_settled_credit_to_sale` /

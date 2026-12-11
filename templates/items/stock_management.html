@@ -10,7 +10,7 @@
   data-stock-layout
   {% if stock_mode != 'requisition-edit' %}data-stock-bulk-form{% endif %}
   {% if stock_mode == 'in' %}data-supplier-search-url="{{ supplier_search_url }}"{% endif %}
-  {% if stock_mode == 'in' %}data-serial-check-url="{{ serial_check_url }}"{% endif %}
+  {% if stock_mode == 'in' or stock_mode == 'request' and item_trade_in_allowed %}data-serial-check-url="{{ serial_check_url }}"{% endif %}
   {% if stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %}data-serial-scan-extract="gpon-sn"{% endif %}
   {% if stock_mode == 'out' or stock_mode == 'request' %}data-serial-search-url="{{ serial_search_url }}"{% endif %}
   {% if stock_mode == 'in' or stock_mode == 'out' or stock_mode == 'request' %}data-stock-multi-shop="1"{% endif %}
@@ -21,6 +21,7 @@
   {% if stock_mode == 'request' %}
   <input type="hidden" name="shop_id" value="{{ selected_shop.pk|default:'' }}" data-stock-requesting-shop>
   <input type="hidden" name="requested_from_shop_id" value="{% if stock_tab == 'shelf' or shelf_only %}{{ shelf_to_shop.pk|default:'' }}{% else %}{{ requested_from_shop.pk|default:'' }}{% endif %}" data-stock-from-shop-input>
+  <input type="hidden" name="flow" value="{{ item_trade_flow|default:'transfer' }}" data-stock-flow-input>
   {% endif %}
 
   <section
@@ -36,9 +37,12 @@
     {% elif stock_mode == 'request' and request_pair_ready %}
     data-stock-catalog-shop="{{ selected_shop.pk }}"
     data-stock-catalog-shop-name="{{ selected_shop.name }}"
+    {% if requested_from_shop %}
     data-stock-catalog-from-shop="{{ requested_from_shop.pk }}"
     data-stock-catalog-from-shop-name="{{ requested_from_shop.name }}"
+    {% endif %}
     data-stock-request-pair="1"
+    {% if item_trade_flow %}data-stock-trade-flow="{{ item_trade_flow }}"{% endif %}
     {% elif shop_filter_active %}
     data-stock-catalog-shop-ids="{{ selected_shop_ids_json }}"
     {% if selected_shops|length == 1 %}
@@ -62,7 +66,7 @@
             {% if stock_mode == 'out' %}
             {% if stock_tab == 'shelf' %}Shelf stock out{% else %}Stock out{% endif %} · {{ shop_filter_label }}
             {% elif stock_mode == 'request' %}
-            {% if stock_tab == 'shelf' %}Shelf stock transfer{% else %}Transfer stock{% endif %} · {{ shop_filter_label }}
+            {% if stock_tab == 'shelf' %}Shelf stock transfer{% elif item_trade_flow %}Trade items{% else %}Transfer stock{% endif %} · {{ shop_filter_label }}
             {% elif stock_mode == 'requisitions' %}
             {% if stock_tab == 'shelf' %}Shelf requisitions{% else %}Item requisitions{% endif %} · {% if selected_shop %}{{ selected_shop.name }}{% else %}All shops{% endif %}
             {% elif stock_mode == 'in' %}
@@ -75,7 +79,7 @@
             {% if stock_mode == 'out' %}
             {% if stock_tab == 'shelf' %}Shelf stock out{% else %}Remove stock{% endif %}
             {% elif stock_mode == 'request' %}
-            {% if stock_tab == 'shelf' %}Shelf stock transfer{% else %}Transfer stock{% endif %}
+            {% if stock_tab == 'shelf' %}Shelf stock transfer{% elif item_trade_flow %}Trade items{% else %}Transfer stock{% endif %}
             {% elif stock_mode == 'requisitions' %}
             {% if stock_tab == 'shelf' %}Shelf requisitions{% else %}Item requisitions{% endif %}
             {% elif stock_mode == 'in' %}
@@ -88,7 +92,7 @@
             {% if stock_mode == 'out' %}
             {% if stock_tab == 'shelf' %}Enter a quantity, then Remove shelf stock from this shop.{% else %}Enter quantity{% if shop_filter_active %} for {{ shop_filter_label }}{% else %} per shop{% endif %}. Serial items open a popup. Set reason and refund in the submit panel.{% endif %}
             {% elif stock_mode == 'request' %}
-            {% if stock_tab == 'shelf' %}Enter a quantity, then pick the flow in the submit panel — Transfer sends to another shelf shop, Trade out / Trade in records a trade with a person.{% else %}Choose the sending shop and the receiving shop. Enter quantities under the sending shop. Serial items open a picker — quantity follows the serials you select.{% endif %}
+            {% if stock_tab == 'shelf' %}Enter a quantity, then pick the flow in the submit panel — Transfer sends to another shelf shop, Trade out / Trade in records a trade with a person.{% elif item_trade_flow %}Enter a quantity for each item traded, then record it in the submit panel — trades are with a person, not another shop.{% else %}Choose the sending shop and the receiving shop. Enter quantities under the sending shop. Serial items open a picker — quantity follows the serials you select.{% endif %}
             {% elif stock_mode == 'requisitions' %}
             Requisitions raised on the {% if stock_tab == 'shelf' %}shelf{% else %}item{% endif %} stock pages — open one to print it, or mark it issued once the goods move.
             {% elif stock_mode == 'in' %}
@@ -316,8 +320,8 @@
             <i data-lucide="arrow-right"></i>
           </div>
           <label class="stock-shop-pick">
-            <span>To shop</span>
-            <select data-stock-from-nav aria-label="Shop receiving the transfer">
+            <span data-stock-from-nav-label>To shop</span>
+            <select data-stock-from-nav aria-label="Shop receiving the transfer" {% if item_trade_flow %}disabled{% endif %}>
               <option value="">Choose shop…</option>
               {% if stock_tab == 'shelf' or shelf_only %}
               {% for shop in shelf_to_options %}
@@ -351,16 +355,20 @@
         </p>
         {% elif request_pair_ready %}
         <p class="stock-shop-bar-hint stock-shop-bar-hint--matrix">
-          <i data-lucide="package" aria-hidden="true"></i>
+          <i data-lucide="{% if item_trade_flow %}repeat{% else %}package{% endif %}" aria-hidden="true"></i>
           <span>
+            {% if item_trade_flow %}
+            <strong>{{ selected_shop.name }}</strong> is trading — enter qty, then pick Trade out / Trade in in the submit panel.
+            {% else %}
             <strong>{{ selected_shop.name }}</strong> is sending to
             <strong>{{ requested_from_shop.name }}</strong> — enter qty under Sending.
+            {% endif %}
           </span>
         </p>
         {% else %}
         <p class="stock-shop-bar-hint stock-shop-bar-hint--matrix">
           <i data-lucide="store" aria-hidden="true"></i>
-          <span>Select both shops to load items and stock levels.</span>
+          <span>{% if item_trade_flow %}Pick the trading shop to load items.{% else %}Select both shops to load items and stock levels.{% endif %}</span>
         </p>
         {% endif %}
         {% endif %}
@@ -420,7 +428,7 @@
     {% elif stock_mode == 'request' and not request_pair_ready %}
     <div class="dashboard-placeholder">
       <i data-lucide="arrow-left-right" aria-hidden="true"></i>
-      <p>Choose the sending shop and the receiving shop to continue.</p>
+      <p>{% if item_trade_flow %}Choose the shop trading with a person to continue.{% else %}Choose the sending shop and the receiving shop to continue.{% endif %}</p>
     </div>
     {% elif use_stock_catalog_api and item_count %}
     {% if stock_mode == 'in' or stock_mode == 'out' %}
@@ -1235,12 +1243,12 @@
           {% endif %}
           {% elif stock_mode == 'request' %}
           <p class="stock-float-shop-readout">
-            <span>Sending</span>
-            <strong data-stock-float-requesting-label>{% if selected_shop %}{{ selected_shop.name }}{% else %}Choose sending shop{% endif %}</strong>
+            <span>{% if item_trade_flow %}Trading{% else %}Sending{% endif %}</span>
+            <strong data-stock-float-requesting-label>{% if selected_shop %}{{ selected_shop.name }}{% else %}{% if item_trade_flow %}Choose trading shop{% else %}Choose sending shop{% endif %}{% endif %}</strong>
           </p>
           <p class="stock-float-shop-readout">
-            <span>To</span>
-            <strong data-stock-float-shop-label>{% if requested_from_shop %}{{ requested_from_shop.name }}{% else %}Choose receiving shop{% endif %}</strong>
+            <span>{% if item_trade_flow %}With{% else %}To{% endif %}</span>
+            <strong data-stock-float-shop-label>{% if item_trade_flow %}Person{% elif requested_from_shop %}{{ requested_from_shop.name }}{% else %}Choose receiving shop{% endif %}</strong>
           </p>
           {% else %}
           <p class="stock-float-shop-readout">
@@ -1589,13 +1597,62 @@
         </div>
         {% elif stock_mode == 'request' %}
         <div class="stock-float-apply" data-stock-float-apply>
-          <p class="stock-float-apply-title">Transfer details (applies to all items)</p>
+          <p class="stock-float-apply-title">{% if item_trade_flow %}Trade{% else %}Transfer{% endif %} details (applies to all items)</p>
+          {% if item_trade_out_allowed or item_trade_in_allowed %}
+          <div class="stock-float-field">
+            <span>Flow</span>
+            <div class="shop-cart-seg stock-trade-seg" role="group" aria-label="Item stock flow">
+              <label class="shop-cart-seg-option">
+                <input type="radio" name="item_flow_pick" value="transfer" data-stock-trade-flow-pick {% if not item_trade_flow %}checked{% endif %}>
+                <span>Transfer</span>
+              </label>
+              {% if item_trade_out_allowed %}
+              <label class="shop-cart-seg-option">
+                <input type="radio" name="item_flow_pick" value="trade_out" data-stock-trade-flow-pick {% if item_trade_flow == 'trade_out' %}checked{% endif %}>
+                <span>Trade out</span>
+              </label>
+              {% endif %}
+              {% if item_trade_in_allowed %}
+              <label class="shop-cart-seg-option">
+                <input type="radio" name="item_flow_pick" value="trade_in" data-stock-trade-flow-pick {% if item_trade_flow == 'trade_in' %}checked{% endif %}>
+                <span>Trade in</span>
+              </label>
+              {% endif %}
+            </div>
+          </div>
+          <p class="shop-cart-client-note stock-trade-note" data-stock-trade-flow-hint>
+            {% if item_trade_flow == 'trade_out' %}Trade out removes the entered qty — record who takes the items.{% elif item_trade_flow == 'trade_in' %}Trade in adds the entered qty — record who brings the items.{% else %}Transfer sends the entered qty to the To shop.{% endif %}
+          </p>
+          <div data-stock-trade-person-wrap {% if not item_trade_flow %}hidden{% endif %}>
+            <label class="stock-float-field">
+              <span>Other person's name{% if stock_req.require_supplier_on_in %} <em>required for trade in</em>{% else %} <em>optional</em>{% endif %}</span>
+              <input
+                type="text"
+                maxlength="160"
+                placeholder="Full name"
+                autocomplete="off"
+                data-uppercase
+                data-stock-float-person-name
+              >
+            </label>
+            <label class="stock-float-field">
+              <span>Other person's phone{% if stock_req.require_supplier_on_in %} <em>required for trade in</em>{% else %} <em>optional</em>{% endif %}</span>
+              <input
+                type="tel"
+                maxlength="40"
+                placeholder="e.g. 0722 000 000"
+                autocomplete="off"
+                data-stock-float-person-phone
+              >
+            </label>
+          </div>
+          {% endif %}
           <label class="stock-float-field">
-            <span>Transfer note{% if stock_req.require_note_on_request %} <em>required</em>{% else %} <em>optional</em>{% endif %}</span>
+            <span>{% if item_trade_flow %}Trade note{% else %}Transfer note{% endif %}{% if stock_req.require_note_on_request %} <em>required for transfers</em>{% else %} <em>optional</em>{% endif %}</span>
             <input
               type="text"
               maxlength="255"
-              placeholder="Reference for this transfer…"
+              placeholder="{% if item_trade_flow %}Trade reference…{% else %}Reference for this transfer…{% endif %}"
               data-stock-float-note
             >
           </label>
@@ -1605,8 +1662,8 @@
 
         <button class="stock-float-submit" type="submit" data-stock-float-submit disabled>
           <i data-lucide="check" aria-hidden="true"></i>
-          <span>
-            {% if stock_mode == 'in' %}Submit stock in{% elif stock_mode == 'out' %}Submit stock out{% else %}Submit request{% endif %}
+          <span data-stock-submit-label>
+            {% if stock_mode == 'in' %}Submit stock in{% elif stock_mode == 'out' %}Submit stock out{% elif item_trade_flow == 'trade_out' %}Record trade out{% elif item_trade_flow == 'trade_in' %}Record trade in{% else %}Submit request{% endif %}
           </span>
         </button>
         {% endif %}
@@ -2156,7 +2213,7 @@
           <div class="stock-serial-input-wrap">
             <input
               type="text"
-              placeholder="{% if stock_mode == 'out' %}Search serial to stock out{% elif stock_mode == 'request' %}Search serial to transfer{% else %}Enter serial number{% endif %}"
+              placeholder="{% if stock_mode == 'out' %}Search serial to stock out{% elif stock_mode == 'request' %}{% if item_trade_flow == 'trade_in' %}Enter serial number{% else %}Search serial to transfer{% endif %}{% else %}Enter serial number{% endif %}"
               autocomplete="off"
               spellcheck="false"
               data-stock-serial-modal-entry
@@ -2309,10 +2366,10 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script defer src="{% static 'js/stock-catalog.js' %}?v=20261208-req-note"></script>
+<script defer src="{% static 'js/stock-catalog.js' %}?v=20261215-item-trade"></script>
 <script defer src="{% static 'js/item-search.js' %}?v=7"></script>
 <script defer src="{% static 'js/input-uppercase.js' %}"></script>
-<script defer src="{% static 'js/stock-bulk.js' %}?v=20261208-shelf-supplier"></script>
+<script defer src="{% static 'js/stock-bulk.js' %}?v=20261215-item-trade"></script>
 <script
   defer
   src="{% static 'js/serial-scan.js' %}?v=9"

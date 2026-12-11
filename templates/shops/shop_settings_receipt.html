@@ -450,13 +450,13 @@
 
     <section class="pos-settings-group receipt-qr-group">
       <div class="pos-settings-group-head">
-        <h3>QR code <span class="shop-custom-tag" data-custom-tag="enable_receipt_qr,receipt_qr_content,receipt_qr_website"{% if not custom_detail.receipt_qr %} hidden{% endif %}>Custom</span></h3>
-        <p>Optional scannable QR on printed receipts.</p>
+        <h3>QR / barcode <span class="shop-custom-tag" data-custom-tag="enable_receipt_qr,receipt_qr_content,receipt_qr_website"{% if not custom_detail.receipt_qr %} hidden{% endif %}>Custom</span></h3>
+        <p>Optional scannable code on printed receipts.</p>
       </div>
       <ul class="pos-settings-list">
         <li class="pos-settings-row">
           <div class="pos-settings-copy">
-            <strong>Show QR code on receipt</strong>
+            <strong>Show QR / barcode on receipt</strong>
           </div>
           <label class="perm-switch">
             <input
@@ -464,7 +464,7 @@
               class="perm-switch-input"
               {% if enable_receipt_qr %}checked{% endif %}
               data-receipt-qr-enabled
-              aria-label="Show QR code on receipt"
+              aria-label="Show QR / barcode on receipt"
             >
             <span class="perm-switch-ui" aria-hidden="true"></span>
             <span class="perm-switch-state" data-receipt-qr-enabled-label>
@@ -475,7 +475,7 @@
       </ul>
 
       <div class="receipt-qr-options" data-receipt-qr-options{% if not enable_receipt_qr %} hidden{% endif %}>
-        <div class="receipt-paper-picker receipt-qr-content" role="group" aria-label="QR code content">
+        <div class="receipt-paper-picker receipt-qr-content" role="group" aria-label="Receipt code content">
           <label class="receipt-paper-option{% if receipt_qr_content == 'website' %} is-active{% endif %}">
             <input
               type="radio"
@@ -498,8 +498,8 @@
               {% if receipt_qr_content == "receipt_details" %}checked{% endif %}
             >
             <span class="receipt-paper-option-copy">
-              <strong>Receipt details</strong>
-              <em>Number, total, shop</em>
+              <strong>Receipt barcode</strong>
+              <em>Number, scannable</em>
             </span>
           </label>
         </div>
