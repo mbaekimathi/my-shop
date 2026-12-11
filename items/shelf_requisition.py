@@ -1,8 +1,9 @@
 """Shelf stock requisitions — pick shelf items, price the lines, print the doc.
 
 A requisition is a printable request for goods: the manager ticks shelf
-items (or types their own lines), enters a requested qty, unit and unit
-price per line, and generates a branded document. Nothing is stored —
+items (or types their own lines), enters a requested qty and unit
+price per line (the unit label is optional, picked per line), and
+generates a branded document. Nothing is stored —
 the printed sheet is the record.
 """
 
@@ -60,7 +61,7 @@ def _line_from_row(row) -> dict:
         "name": row["name"],
         "category": row["category"],
         "shop_name": row["shop_name"],
-        "unit": row["unit"],
+        "unit": "",
         "on_hand_display": row["quantity_display"],
         "image_url": row["image_url"],
         "last_buying_price_display": row["last_buying_price_display"],
@@ -1355,7 +1356,7 @@ def build_requisition_pdf(document: dict, company=None) -> bytes:
     headers = ["#", "Item"]
     if show_shop:
         headers.append("Shop")
-    headers += ["Unit", onhand_label, "Qty req.", "Unit price", "Total"]
+    headers += [onhand_label, "Qty req.", "Unit price", "Total"]
     numeric_idx = len(headers) - 4  # On-hand onward right-aligns
 
     head_paras = [
@@ -1380,10 +1381,12 @@ def build_requisition_pdf(document: dict, company=None) -> bytes:
             cells.append(
                 Paragraph(_esc(row.get("shop_name") or "—"), p_cell)
             )
+        qty_label = str(row.get("qty_display") or "")
+        if row.get("unit"):
+            qty_label = f"{qty_label} {row['unit']}"
         cells += [
-            Paragraph(_esc(row.get("unit") or "—"), p_cell),
             Paragraph(_esc(row.get("on_hand_display") or "—"), p_cell_r),
-            Paragraph(_esc(row.get("qty_display") or ""), p_cell_r),
+            Paragraph(_esc(qty_label), p_cell_r),
             Paragraph(_esc(row.get("unit_price_display") or ""), p_cell_r),
             Paragraph(_esc(row.get("total_display") or ""), p_cell_r),
         ]
@@ -1393,7 +1396,6 @@ def build_requisition_pdf(document: dict, company=None) -> bytes:
     if show_shop:
         footer.append(Paragraph("", p_cell))
     footer += [
-        Paragraph("", p_cell),
         Paragraph("", p_cell_r),
         Paragraph("", p_cell_r),
         Paragraph("", p_cell_r),
@@ -1402,9 +1404,9 @@ def build_requisition_pdf(document: dict, company=None) -> bytes:
     table_data.append(footer)
 
     if show_shop:
-        widths = [0.05, 0.28, 0.12, 0.08, 0.12, 0.12, 0.12, 0.11]
+        widths = [0.05, 0.30, 0.13, 0.12, 0.12, 0.14, 0.14]
     else:
-        widths = [0.05, 0.37, 0.09, 0.14, 0.13, 0.11, 0.11]
+        widths = [0.05, 0.42, 0.14, 0.12, 0.14, 0.13]
     grid = Table(
         table_data,
         colWidths=[doc.width * w for w in widths],

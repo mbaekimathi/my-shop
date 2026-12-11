@@ -2413,22 +2413,6 @@ tr[data-item-row][hidden] + tr[data-shelf-row-inputs] {
   font-weight: 700;
 }
 
-.req-unit-chip {
-  flex: 0 0 auto;
-  max-width: 4rem;
-  padding: 0.2rem 0.55rem;
-  border-radius: 999px;
-  background: var(--surface-2, color-mix(in srgb, var(--border) 35%, var(--surface)));
-  color: var(--text-muted);
-  font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .req-unit-input {
   max-width: 4.75rem;
   text-align: left;

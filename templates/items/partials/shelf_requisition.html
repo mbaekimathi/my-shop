@@ -67,7 +67,6 @@
                 aria-label="Quantity for {{ line.name }}"
                 data-req-qty
               >
-              <span class="req-unit-chip" data-req-unit-chip{% if not line.unit %} hidden{% endif %}>{{ line.unit }}</span>
               <input
                 class="store-stock-qty-input req-unit-input"
                 type="text"
@@ -76,8 +75,7 @@
                 maxlength="40"
                 list="req-unit-list"
                 placeholder="Unit"
-                aria-label="Unit for {{ line.name }}"
-                hidden
+                aria-label="Unit for {{ line.name }} — optional"
               >
               <span class="req-qty-sep" aria-hidden="true">×</span>
               <input
@@ -179,7 +177,6 @@
             aria-label="Quantity"
             data-req-qty
           >
-          <span class="req-unit-chip" data-req-unit-chip hidden></span>
           <input
             class="store-stock-qty-input req-unit-input"
             type="text"
@@ -188,8 +185,7 @@
             maxlength="40"
             list="req-unit-list"
             placeholder="Unit"
-            aria-label="Unit"
-            hidden
+            aria-label="Unit — optional"
           >
           <span class="req-qty-sep" aria-hidden="true">×</span>
           <input

@@ -491,7 +491,6 @@
           <th scope="col" class="ctr" style="width:2.2rem">#</th>
           <th scope="col">Item</th>
           {% if document.show_shop %}<th scope="col">Shop</th>{% endif %}
-          <th scope="col">Unit</th>
           <th scope="col" class="num">{{ document.onhand_label|default:"On shelf" }}</th>
           <th scope="col" class="num">Qty req.</th>
           <th scope="col" class="num">Unit price</th>
@@ -509,9 +508,8 @@
             </span>
           </td>
           {% if document.show_shop %}<td>{{ row.shop_name|default:"—" }}</td>{% endif %}
-          <td>{{ row.unit|default:"—" }}</td>
           <td class="num">{{ row.on_hand_display|default:"—" }}</td>
-          <td class="num">{{ row.qty_display }}</td>
+          <td class="num">{{ row.qty_display }}{% if row.unit %} {{ row.unit }}{% endif %}</td>
           <td class="num">{{ row.unit_price_display }}</td>
           <td class="num">{{ row.total_display }}</td>
         </tr>
@@ -519,7 +517,7 @@
       </tbody>
       <tfoot>
         <tr>
-          <td colspan="{% if document.show_shop %}5{% else %}4{% endif %}">Grand total</td>
+          <td colspan="{% if document.show_shop %}4{% else %}3{% endif %}">Grand total</td>
           <td class="num" colspan="3">{{ document.grand_total_display }}</td>
         </tr>
       </tfoot>

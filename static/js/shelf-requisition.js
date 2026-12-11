@@ -189,8 +189,6 @@
     const nameEdit = row.querySelector("[data-req-name-edit]");
     const tagEl = row.querySelector("[data-req-tag]");
     const subEl = row.querySelector("[data-req-sub]");
-    const unitInput = row.querySelector('input[name="line_unit"]');
-    const unitChip = row.querySelector("[data-req-unit-chip]");
     const qtyInput = row.querySelector("[data-req-qty]");
     const priceInput = row.querySelector("[data-req-price]");
 
@@ -207,8 +205,6 @@
         nameEdit.value = name;
       }
       if (tagEl) tagEl.hidden = false;
-      if (unitChip) unitChip.remove();
-      if (unitInput) unitInput.hidden = false;
     } else if (option) {
       if (idField) idField.value = option.id;
       if (nameHidden) nameHidden.value = option.name;
@@ -222,13 +218,6 @@
         if (multiShop && option.shop_name) bits.push(option.shop_name);
         subEl.textContent = bits.join(" · ");
         subEl.hidden = !bits.length;
-      }
-      // Shelf items post their own unit and show it as a chip — only
-      // custom lines get an editable unit input.
-      if (unitInput) unitInput.value = option.unit || "";
-      if (unitChip) {
-        unitChip.textContent = option.unit || "";
-        unitChip.hidden = !option.unit;
       }
       // Known shelf items prefill the unit price with the last buying
       // price — editable per line and saved on the requisition only,
