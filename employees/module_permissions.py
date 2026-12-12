@@ -209,6 +209,7 @@ def normalize_submodule(module_slug: str, submodule_slug: str) -> str:
         "manual-report",
         "usage-report",
         "share",
+        "shelf-changes",
     }:
         if slug in (
             "requisition",
@@ -222,6 +223,10 @@ def normalize_submodule(module_slug: str, submodule_slug: str) -> str:
             # manual report and the usage report share the Current Stock
             # permission like the shelf tab itself.
             return "view"
+        if slug == "shelf-changes":
+            # The editable recent-changes log lives on the shelf movements
+            # page's sidebar — same gate as the ledger it lists.
+            return "movements"
         if slug == "share":
             # Shelf share reports — same gate as the stock report page.
             return "report"

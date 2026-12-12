@@ -77,6 +77,18 @@
           All days
         </a>
         {% endif %}
+        {% if share_supplier_index_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_supplier_index_url }}">
+          <i data-lucide="truck" aria-hidden="true"></i>
+          All suppliers
+        </a>
+        {% endif %}
+        {% if share_req_index_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_req_index_url }}">
+          <i data-lucide="files" aria-hidden="true"></i>
+          All requisitions
+        </a>
+        {% endif %}
         {% if share_index_url %}
         <a class="stock-report-apply stock-report-apply--ghost" href="{{ share_index_url }}">
           <i data-lucide="share-2" aria-hidden="true"></i>
@@ -96,19 +108,18 @@
   {% for card in share_reports %}
   <section class="store-stock-panel store-stock-panel--list stock-shelf-report share-report" data-share-report>
     <div class="shelf-report-head">
-      <div class="shelf-report-head-copy">
-        <h3>
-          <i data-lucide="{{ card.icon }}" aria-hidden="true"></i>
-          {{ card.title }}
-        </h3>
-        <p>{{ card.lead }}</p>
+      <div class="share-report-title">
+        <span class="share-report-icon"><i data-lucide="{{ card.icon }}" aria-hidden="true"></i></span>
+        <div>
+          <h3>{{ card.title }}</h3>
+          <p>{{ card.lead }}</p>
+        </div>
       </div>
       <div class="shelf-report-side">
         <ul class="shelf-report-metrics">
-          <li>
-            <span>{{ card.count_label_plural|capfirst }}</span>
-            <strong>{{ card.count }}</strong>
-          </li>
+          {% for stat in card.stats %}
+          <li><span>{{ stat.label }}</span><strong>{{ stat.value }}</strong></li>
+          {% endfor %}
         </ul>
       </div>
     </div>
@@ -118,8 +129,8 @@
       <table class="staff-table stock-report-table share-report-table">
         <thead>
           <tr>
-            {% for header in card.headers %}
-            <th scope="col">{{ header }}</th>
+            {% for header in card.header_cells %}
+            <th scope="col"{% if header.num %} class="num"{% endif %}>{{ header.value }}</th>
             {% endfor %}
           </tr>
         </thead>
@@ -137,7 +148,7 @@
       </table>
     </div>
     {% if card.more_count %}
-    <p class="store-stock-panel-note">
+    <p class="store-stock-panel-note share-report-note">
       Showing the latest {{ card.preview_rows|length }} rows — the PDF and
       print sheet list all {{ card.count }} {{ card.count_label_plural }}.
     </p>
@@ -150,42 +161,48 @@
     {% endif %}
 
     <div class="share-report-actions">
-      <a
-        class="store-stock-btn store-stock-btn--primary"
-        href="{{ card.whatsapp_url }}"
-        data-share-wa
-        data-pdf-url="{{ card.pdf_url }}"
-        data-file-name="{{ card.filename }}"
-        data-share-title="{{ card.share_title }}"
-        data-share-text="{{ card.share_text }}"
-        target="_blank"
-        rel="noopener noreferrer"
-      >
-        <i data-lucide="message-circle" aria-hidden="true"></i>
-        WhatsApp PDF
-      </a>
-      <a class="store-stock-btn store-stock-btn--ghost" href="{{ card.pdf_url }}">
-        <i data-lucide="download" aria-hidden="true"></i>
-        Download PDF
-      </a>
-      <label class="share-report-paper">
-        <span>Paper</span>
-        <select data-share-paper aria-label="Paper size">
-          <option value="a4" selected>A4</option>
-          <option value="80">80 mm</option>
-          <option value="58">58 mm</option>
-        </select>
-      </label>
-      <a
-        class="store-stock-btn store-stock-btn--ghost"
-        href="{{ card.print_url }}"
-        target="_blank"
-        rel="noopener noreferrer"
-        data-share-print
-      >
-        <i data-lucide="printer" aria-hidden="true"></i>
-        Print
-      </a>
+      <span class="share-report-actions-label">
+        <i data-lucide="send" aria-hidden="true"></i>
+        Share this report
+      </span>
+      <div class="share-report-actions-btns">
+        <a
+          class="store-stock-btn store-stock-btn--primary"
+          href="{{ card.whatsapp_url }}"
+          data-share-wa
+          data-pdf-url="{{ card.pdf_url }}"
+          data-file-name="{{ card.filename }}"
+          data-share-title="{{ card.share_title }}"
+          data-share-text="{{ card.share_text }}"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <i data-lucide="message-circle" aria-hidden="true"></i>
+          WhatsApp PDF
+        </a>
+        <a class="store-stock-btn store-stock-btn--ghost" href="{{ card.pdf_url }}">
+          <i data-lucide="download" aria-hidden="true"></i>
+          Download PDF
+        </a>
+        <label class="share-report-paper">
+          <span>Paper</span>
+          <select data-share-paper aria-label="Paper size">
+            <option value="a4" selected>A4</option>
+            <option value="80">80 mm</option>
+            <option value="58">58 mm</option>
+          </select>
+        </label>
+        <a
+          class="store-stock-btn store-stock-btn--ghost"
+          href="{{ card.print_url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-share-print
+        >
+          <i data-lucide="printer" aria-hidden="true"></i>
+          Print
+        </a>
+      </div>
     </div>
   </section>
   {% endfor %}

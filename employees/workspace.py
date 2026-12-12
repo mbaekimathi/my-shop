@@ -1400,6 +1400,11 @@ def sidebar_for_store_management(
                         "package-plus",
                         href=f"{share_href}&tab=shelf&share=purchases",
                     ),
+                    _link(
+                        "Suppliers",
+                        "truck",
+                        href=f"{share_href}&tab=shelf&share=suppliers",
+                    ),
                 ]
             )
         if profile is None or employee_may(
@@ -3618,7 +3623,10 @@ def stock_management_url(
         params.append(("shop_id", sid))
     if mode == "request" and requested_from_shop_id:
         params.append(("requested_from_shop_id", str(requested_from_shop_id)))
-    if mode in ("report", "movements", "share", "usage-report") and report_params:
+    if (
+        mode in ("report", "movements", "share", "usage-report", "shelf-changes")
+        and report_params
+    ):
         for key, value in report_params.items():
             if value in (None, "", [], (), False):
                 continue
@@ -4304,6 +4312,12 @@ def sidebar_for_stock_management(
                                 href=f"{share_href}&tab=shelf&share=purchases",
                                 active=share_key == "purchases",
                             ),
+                            _link(
+                                "Suppliers",
+                                "truck",
+                                href=f"{share_href}&tab=shelf&share=suppliers",
+                                active=share_key == "suppliers",
+                            ),
                         ]
                     )
                 if _allowed("view"):
@@ -4370,6 +4384,40 @@ def sidebar_for_stock_management(
                             ),
                         )
                     )
+        elif (
+            role in full_workflow_roles
+            and active_mode in ("movements", "shelf-changes")
+            and _allowed("movements")
+            and (shelf_tab or _sidebar_shelf_scope(resolved_shop_ids, profile))
+        ):
+            # Shelf movement pages keep a focused sidebar: the ledger and
+            # the recent-changes edit log the in/out pages used to carry.
+            tab_suffix = "&tab=shelf" if shelf_tab else ""
+            primary.append(
+                _link(
+                    "Shelf stock movement" if shelf_tab else "Shelf movement",
+                    "arrow-down-up",
+                    href=f"{movements_href}{tab_suffix}",
+                    active=active_mode == "movements",
+                )
+            )
+            primary.append(
+                _link(
+                    "Recent shelf changes",
+                    "history",
+                    href=(
+                        stock_management_url(
+                            role,
+                            "shelf-changes",
+                            report_params=(
+                                report_params or default_report_params
+                            ),
+                        )
+                        + tab_suffix
+                    ),
+                    active=active_mode == "shelf-changes",
+                )
+            )
 
     return resolve_sidebar_hrefs(
         {

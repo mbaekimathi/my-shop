@@ -639,6 +639,169 @@ def build_usage_report_rows(*, shops, day_start, day_end):
     }
 
 
+def build_usage_report_days(*, shops, day_start, day_end):
+    """Per-day index for the usage report — one row per day that has
+    shelf activity (stock in, stock out, trade out or linked sales).
+
+    Each day links into the single-day usage sheet; the buckets match
+    the item-level report exactly (ins/registers count as "in", trade
+    and transfer legs are split out, expected usage comes from
+    linked-item sales ÷ portions per unit).
+    """
+    days = {}
+
+    def _bucket(day):
+        return days.setdefault(
+            day,
+            {
+                "in": Decimal("0"),
+                "out": Decimal("0"),
+                "trade": Decimal("0"),
+                "usage": Decimal("0"),
+            },
+        )
+
+    for movement_type, reason, note, qty, created_at in (
+        ShelfStockMovement.objects.filter(
+            shelf_item__shop__in=shops,
+            created_at__gte=day_start,
+            created_at__lt=day_end,
+        ).values_list(
+            "movement_type", "reason", "note", "quantity", "created_at"
+        )
+    ):
+        reason = (reason or "").strip().lower()
+        note = (note or "").strip().lower()
+        day = timezone.localtime(created_at).date()
+        if movement_type == ShelfStockMovementType.OUT:
+            if reason == StockOutReason.TRADE_OUT:
+                _bucket(day)["trade"] += qty
+            elif (
+                reason == StockOutReason.TRANSFER
+                or note.startswith("sent to ")
+            ):
+                continue
+            else:
+                _bucket(day)["out"] += qty
+        else:
+            if movement_type == ShelfStockMovementType.IN and (
+                reason in (StockOutReason.TRADE_IN, StockOutReason.TRANSFER)
+                or note.startswith(_TRANSFER_IN_NOTE)
+            ):
+                continue
+            _bucket(day)["in"] += qty
+
+    item_ids = list(
+        ShelfItem.objects.filter(shop__in=shops, is_archived=False)
+        .values_list("id", flat=True)
+    )
+    if item_ids:
+        from items.shelf_stock_services import shelf_portions_enabled
+        from shops.models import (
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptLine,
+            ShopReceiptStatus,
+        )
+
+        if shelf_portions_enabled():
+            links = list(
+                ShelfItemPortionTarget.objects.filter(
+                    shelf_item_id__in=item_ids, portions__gt=0
+                ).values_list(
+                    "shelf_item__shop_id", "item_id", "portions"
+                )
+            )
+            sold_item_ids = {link[1] for link in links}
+            if sold_item_ids:
+                receipt_ids = ShopReceipt.objects.filter(
+                    shop__in=shops,
+                    created_at__gte=day_start,
+                    created_at__lt=day_end,
+                    kind__in=(
+                        ShopReceiptKind.SALE,
+                        ShopReceiptKind.CREDIT,
+                    ),
+                ).exclude(status=ShopReceiptStatus.CANCELLED)
+                # Net sold qty per (catalog item, shop) per day — a day
+                # that nets negative is dropped, not carried across.
+                net_by_key = {}
+                for row in ShopReceiptLine.objects.filter(
+                    item_id__in=sold_item_ids,
+                    receipt_id__in=receipt_ids,
+                ).values(
+                    "item_id",
+                    "receipt__shop_id",
+                    "receipt__created_at",
+                    "quantity",
+                    "returned_quantity",
+                ):
+                    net = Decimal(row["quantity"] or 0) - Decimal(
+                        row["returned_quantity"] or 0
+                    )
+                    if net <= 0:
+                        continue
+                    day = timezone.localtime(
+                        row["receipt__created_at"]
+                    ).date()
+                    key = (row["item_id"], row["receipt__shop_id"])
+                    net_by_key.setdefault(key, {})
+                    net_by_key[key][day] = (
+                        net_by_key[key].get(day, Decimal("0")) + net
+                    )
+                quant = Decimal("0.001")
+                for shop_id, item_id, portions in links:
+                    for day, net in net_by_key.get(
+                        (item_id, shop_id), {}
+                    ).items():
+                        _bucket(day)["usage"] += (net / portions).quantize(
+                            quant
+                        )
+
+    rows = []
+    totals = {
+        key: Decimal("0") for key in ("in", "out", "trade", "usage", "difference")
+    }
+    for day in sorted(days, reverse=True):
+        bucket = days[day]
+        if not (
+            bucket["in"] or bucket["out"] or bucket["trade"] or bucket["usage"]
+        ):
+            continue
+        difference = bucket["out"] + bucket["trade"] - bucket["usage"]
+        rows.append(
+            {
+                "day": day,
+                "day_iso": day.isoformat(),
+                "day_label": day.strftime("%a %d %b %Y"),
+                "in_display": _qty_display(bucket["in"]),
+                "out_display": _qty_display(bucket["out"]),
+                "trade_out_display": _qty_display(bucket["trade"]),
+                "usage_display": _qty_display(bucket["usage"]),
+                "difference": difference,
+                "difference_display": _signed_display(difference),
+            }
+        )
+        totals["in"] += bucket["in"]
+        totals["out"] += bucket["out"]
+        totals["trade"] += bucket["trade"]
+        totals["usage"] += bucket["usage"]
+        totals["difference"] += difference
+
+    return {
+        "rows": rows,
+        "day_count": len(rows),
+        "totals": {
+            "in_display": _qty_display(totals["in"]),
+            "out_display": _qty_display(totals["out"]),
+            "trade_out_display": _qty_display(totals["trade"]),
+            "usage_display": _qty_display(totals["usage"]),
+            "difference_display": _signed_display(totals["difference"]),
+            "difference": totals["difference"],
+        },
+    }
+
+
 def list_saved_report_days(*, shops, shop=None):
     """Days with a saved manual sheet — one row per shop·day, newest first."""
     qs = ShelfManualReportEntry.objects.filter(shop__in=shops)

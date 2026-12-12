@@ -11,7 +11,7 @@
         <p class="stock-kicker">Shelf stock · Stock management</p>
         <h2>Usage report</h2>
         <p>
-          {{ usage_shop.name|default:"All shops" }} · {{ report_range_label }} · {{ report_period_label }}
+          {{ usage_shop.name|default:"All shops" }} · {{ usage_caption }}
           — expected usage = linked sales ÷ portions per unit.
         </p>
       </div>
@@ -73,11 +73,91 @@
 
       <div class="stock-report-filter-actions">
         <button type="submit" class="stock-report-apply">Apply</button>
+        {% if usage_day_index_url %}
+        <a class="stock-report-apply stock-report-apply--ghost" href="{{ usage_day_index_url }}">
+          <i data-lucide="calendar-days" aria-hidden="true"></i>
+          All days
+        </a>
+        {% endif %}
       </div>
     </form>
   </header>
 
-  {% if usage_report.rows %}
+  {% if usage_days %}
+  <section class="store-stock-panel store-stock-panel--list stock-shelf-report share-report usage-days" aria-labelledby="usage-days-title">
+    <div class="shelf-report-head">
+      <div class="share-report-title">
+        <span class="share-report-icon"><i data-lucide="calendar-days" aria-hidden="true"></i></span>
+        <div>
+          <h3 id="usage-days-title">Daily breakdown</h3>
+          <p>
+            {% if usage_days.rows %}
+            Days with shelf activity — open a day for its shelf-item usage sheet.
+            {% else %}
+            No shelf activity inside the selected period.
+            {% endif %}
+          </p>
+        </div>
+      </div>
+      <div class="shelf-report-side">
+        <ul class="shelf-report-metrics">
+          <li><span>Days</span><strong>{{ usage_days.day_count }}</strong></li>
+          <li><span>In</span><strong>{{ usage_days.totals.in_display }}</strong></li>
+          <li><span>Stocked out</span><strong>{{ usage_days.totals.out_display }}</strong></li>
+          <li><span>Traded out</span><strong>{{ usage_days.totals.trade_out_display }}</strong></li>
+          <li class="is-out"><span>Expected usage</span><strong>{{ usage_days.totals.usage_display }}</strong></li>
+          <li><span>Difference</span><strong>{{ usage_days.totals.difference_display }}</strong></li>
+        </ul>
+      </div>
+    </div>
+
+    {% if usage_days.rows %}
+    <div class="staff-table-wrap stock-report-table-wrap">
+      <table class="staff-table stock-report-table share-report-table usage-days-table">
+        <thead>
+          <tr>
+            <th scope="col">Day</th>
+            <th scope="col" class="num" title="Recorded stock in — registrations count as in">In</th>
+            <th scope="col" class="num" title="Recorded stock out — waste, display, supplier return, gift or custom">Stocked out</th>
+            <th scope="col" class="num" title="Recorded trade out — shelf stock given out to stock items in the store">Traded out</th>
+            <th scope="col" class="num" title="Linked-item sales ÷ portions per unit">Expected usage</th>
+            <th scope="col" class="num" title="(Stocked out + traded out) − expected usage">Difference</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in usage_days.rows %}
+          <tr>
+            <td><a class="share-report-link" href="{{ row.url }}">{{ row.day_label }}</a></td>
+            <td class="num">{{ row.in_display }}</td>
+            <td class="num">{{ row.out_display }}</td>
+            <td class="num">{{ row.trade_out_display }}</td>
+            <td class="num">{{ row.usage_display }}</td>
+            <td class="num">
+              <span class="stock-count-variance{% if row.difference > 0 %} is-short{% elif row.difference < 0 %} is-excess{% else %} is-match{% endif %}">{{ row.difference_display }}</span>
+            </td>
+          </tr>
+          {% endfor %}
+          <tr class="is-total">
+            <td><strong>Total</strong></td>
+            <td class="num">{{ usage_days.totals.in_display }}</td>
+            <td class="num">{{ usage_days.totals.out_display }}</td>
+            <td class="num">{{ usage_days.totals.trade_out_display }}</td>
+            <td class="num">{{ usage_days.totals.usage_display }}</td>
+            <td class="num">
+              <span class="stock-count-variance{% if usage_days.totals.difference > 0 %} is-short{% elif usage_days.totals.difference < 0 %} is-excess{% else %} is-match{% endif %}">{{ usage_days.totals.difference_display }}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="dashboard-placeholder">
+      <i data-lucide="calendar-days" aria-hidden="true"></i>
+      <p>No shelf activity in this period.</p>
+    </div>
+    {% endif %}
+  </section>
+  {% elif usage_report.rows %}
   <section class="store-stock-panel store-stock-panel--list stock-shelf-report" aria-labelledby="usage-report-title" data-usage-report>
     <div class="shelf-report-head">
       <div class="shelf-report-head-copy">
@@ -85,6 +165,7 @@
           Shelf items{% if usage_shop %} — {{ usage_shop.name }}{% endif %}
         </h3>
         <p>
+          {% if usage_day_label %}{{ usage_day_label }} · {% endif %}
           Everything is read from records — no typed figures.
           Difference = (stocked out + traded out) − expected usage.
         </p>
@@ -367,8 +448,8 @@
     const salesWrap = modal.querySelector("[data-usage-detail-sales-wrap]");
     const salesBody = modal.querySelector("[data-usage-detail-sales]");
     const salesEmpty = modal.querySelector("[data-usage-detail-sales-empty]");
-    const periodLabel = "{{ report_period_label|escapejs }}";
-    const rangeLabel = "{{ report_range_label|escapejs }}";
+    const periodLabel = "{{ usage_caption|escapejs }}";
+    const rangeLabel = "";
 
     // workspace_base watches [data-modal] for scroll lock, Esc and focus.
     const openModal = () => {

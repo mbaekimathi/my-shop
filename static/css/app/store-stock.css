@@ -3855,18 +3855,86 @@ button.manual-report-open {
   }
 }
 
-/* ── Share reports (shelf tab) ── */
-.share-report h3 {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
+/* ── Share reports (shelf tab) ──
+   Each shareable report is a self-contained document card: a tinted
+   head (icon tile + title + stat chips), the preview table, then a
+   muted footer band with the share actions. */
+.stock-shelf-report.share-report {
+  margin-top: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--text-strong) 6%, transparent),
+    0 12px 28px -20px color-mix(in srgb, var(--text-strong) 35%, transparent);
+  overflow: hidden;
 }
 
-.share-report h3 i,
-.share-report h3 svg {
-  width: 1.05rem;
-  height: 1.05rem;
+.share-report .shelf-report-head {
+  padding: 0.9rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel-muted) 55%, var(--surface));
+}
+
+.share-report-title {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.share-report-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 2.4rem;
+  height: 2.4rem;
+  border-radius: 10px;
   color: var(--ss-accent);
+  background: var(--ss-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--ss-accent) 24%, transparent);
+}
+
+.share-report-icon i,
+.share-report-icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.share-report-title h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 750;
+  color: var(--text-strong);
+}
+
+.share-report-title p {
+  margin: 0.15rem 0 0;
+  font-size: 0.8rem;
+  color: var(--mist-dim);
+}
+
+.share-report .shelf-report-side {
+  justify-content: flex-end;
+}
+
+.share-report .dashboard-placeholder {
+  margin: 1.1rem;
+  padding: 1.8rem 1rem;
+  border-color: var(--line);
+}
+
+.share-report .stock-report-table-wrap {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.share-report-table th.num {
+  text-align: right;
+  white-space: nowrap;
 }
 
 .share-report-table td.num {
@@ -3875,10 +3943,15 @@ button.manual-report-open {
   font-variant-numeric: tabular-nums;
 }
 
+.share-report-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--ss-accent-soft) 45%, transparent);
+}
+
+.share-report-table tr.is-total:hover td,
 .share-report-table tr.is-total td {
   font-weight: 800;
   border-top: 1.5px solid var(--border-strong, var(--border));
-  background: color-mix(in srgb, var(--surface-2, var(--surface)) 80%, transparent);
+  background: color-mix(in srgb, var(--panel-muted) 75%, var(--surface));
 }
 
 .share-report-link {
@@ -3887,16 +3960,67 @@ button.manual-report-open {
   text-decoration: none;
 }
 
+.share-report-link::after {
+  content: "→";
+  display: inline-block;
+  margin-left: 0.4rem;
+  font-weight: 600;
+  opacity: 0.65;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
 .share-report-link:hover {
   text-decoration: underline;
+}
+
+.share-report-link:hover::after {
+  transform: translateX(2px);
+  opacity: 1;
+}
+
+.share-report-note {
+  margin: 0;
+  padding: 0.6rem 1.1rem;
+  border-top: 1px dashed var(--line);
+  font-size: 0.78rem;
+  color: var(--mist-dim);
 }
 
 .share-report-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 0.9rem;
+  padding: 0.75rem 1.1rem;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel-muted) 55%, var(--surface));
+}
+
+.share-report-actions-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--mist-dim);
+}
+
+.share-report-actions-label i,
+.share-report-actions-label svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--ss-accent);
+}
+
+.share-report-actions-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.55rem;
-  padding: 0 1.05rem 1.05rem;
+  margin-left: auto;
 }
 
 .share-report-paper {
@@ -3918,12 +4042,22 @@ button.manual-report-open {
 }
 
 @media (max-width: 720px) {
+  .share-report .shelf-report-head,
   .share-report-actions {
     padding-left: 0.95rem;
     padding-right: 0.95rem;
   }
 
-  .share-report-actions .store-stock-btn {
+  .share-report-actions-label {
+    width: 100%;
+  }
+
+  .share-report-actions-btns {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .share-report-actions-btns .store-stock-btn {
     flex: 1 1 auto;
     justify-content: center;
   }

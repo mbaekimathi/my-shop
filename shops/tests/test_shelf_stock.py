@@ -846,9 +846,10 @@ class ShelfStockTests(TestCase):
         self.assertEqual(item_b.name, "SALT 1KG")
         self.assertEqual(item_b.unit, "PACKETS")
 
-    def test_recent_changes_rows_edit_qty_and_price(self):
-        """Each Recent shelf changes row can be re-quantified / re-priced —
-        the delta shifts that row's and every later row's balance and the
+    def test_recent_changes_page_edit_full_transaction(self):
+        """The dedicated Recent shelf changes page lists rows and its edit
+        posts can correct qty plus the transaction meta — the qty delta
+        still shifts that row's and every later row's balance and the
         item's on-shelf qty."""
         set_company_pos_setting(field="stock_mode_shelf", enabled=True)
         admin_user = User.objects.create_user(
@@ -903,8 +904,13 @@ class ShelfStockTests(TestCase):
         from employees.workspace import stock_management_url
 
         url = (
-            f"{stock_management_url(admin.role, 'in', shop_id=self.shop.pk)}"
-            "&tab=shelf"
+            stock_management_url(
+                admin.role,
+                "shelf-changes",
+                shop_id=self.shop.pk,
+                report_params={"range": "day"},
+            )
+            + "&tab=shelf"
         )
         page = self.client.get(url)
         self.assertEqual(page.status_code, 200)
@@ -912,17 +918,26 @@ class ShelfStockTests(TestCase):
         self.assertContains(page, "data-shelf-move-edit")
         self.assertContains(page, 'data-modal="shelf-move-edit"')
 
-        # Editing the first stock-in's qty + price shifts its own balance,
-        # the later row's balance, and the item's on-shelf qty.
+        # Editing the first stock-in rewrites qty, price and the IN meta;
+        # the delta still cascades through later balances and shelf qty.
         response = self.client.post(
             url,
             {
                 "shelf_action": f"edit_movement:{first.pk}",
                 "qty": "5",
                 "price": "38.50",
+                "supplier_name": "karibu supply",
+                "supplier_phone": "0712000111",
+                "payment_status": "partial",
+                "amount_paid": "50",
+                "reason": "waste",
+                "refund": "yes",
+                "refund_amount": "99",
+                "note": "corrected invoice",
             },
         )
         self.assertEqual(response.status_code, 302)
+        self.assertIn("mode=shelf-changes", response["Location"])
         self.assertIn("tab=shelf", response["Location"])
         first.refresh_from_db()
         last.refresh_from_db()
@@ -930,6 +945,14 @@ class ShelfStockTests(TestCase):
         self.assertEqual(first.quantity, Decimal("5"))
         self.assertEqual(first.balance_after, Decimal("10"))
         self.assertEqual(first.buying_price, Decimal("38.50"))
+        self.assertEqual(first.supplier_name, "KARIBU SUPPLY")
+        self.assertEqual(first.supplier_phone, "0712000111")
+        self.assertEqual(first.payment_status, "partial")
+        self.assertEqual(first.amount_paid, Decimal("50"))
+        self.assertEqual(first.reason, "")
+        self.assertEqual(first.refund, "")
+        self.assertIsNone(first.refund_amount)
+        self.assertEqual(first.note, "corrected invoice")
         self.assertEqual(last.balance_after, Decimal("12"))
         self.assertEqual(item.quantity, Decimal("12"))
 
@@ -939,6 +962,7 @@ class ShelfStockTests(TestCase):
             shelf_item_id=item.pk,
             mode="out",
             qty="4",
+            reason="waste",
             actor=self.profile,
         )
         item.refresh_from_db()
@@ -954,14 +978,22 @@ class ShelfStockTests(TestCase):
         self.assertEqual(out_move.quantity, Decimal("4"))
         self.assertEqual(item.quantity, Decimal("8"))
 
-        # A valid out-row edit applies — and a posted price is ignored
-        # (buying price only lives on stock-ins).
+        # A valid out-row edit applies: OUT meta changes, while a posted
+        # price is ignored because buying price only lives on stock-ins.
         response = self.client.post(
             url,
             {
                 "shelf_action": f"edit_movement:{out_move.pk}",
                 "qty": "3",
                 "price": "99",
+                "supplier_name": "SHOULD BE CLEARED",
+                "supplier_phone": "999",
+                "payment_status": "paid",
+                "amount_paid": "999",
+                "reason": "return",
+                "refund": "yes",
+                "refund_amount": "12.50",
+                "note": "returned to supplier",
             },
         )
         self.assertEqual(response.status_code, 302)
@@ -969,6 +1001,14 @@ class ShelfStockTests(TestCase):
         item.refresh_from_db()
         self.assertEqual(out_move.quantity, Decimal("3"))
         self.assertIsNone(out_move.buying_price)
+        self.assertEqual(out_move.reason, "return")
+        self.assertEqual(out_move.refund, "yes")
+        self.assertEqual(out_move.refund_amount, Decimal("12.50"))
+        self.assertEqual(out_move.note, "returned to supplier")
+        self.assertEqual(out_move.supplier_name, "")
+        self.assertEqual(out_move.supplier_phone, "")
+        self.assertEqual(out_move.payment_status, "")
+        self.assertEqual(out_move.amount_paid, Decimal("0"))
         self.assertEqual(item.quantity, Decimal("9"))
 
     def test_shelf_movement_edit_locks_portion_trade_out(self):

@@ -1964,68 +1964,6 @@
   </div>
 </div>
 {% endif %}
-{% if can_shelf_stock %}
-<div
-  class="workspace-modal stock-shelf-modal"
-  data-modal="shelf-move-edit"
-  hidden
-  aria-hidden="true"
->
-  <div class="workspace-modal-backdrop" data-shelf-move-edit-close></div>
-  <div
-    class="workspace-modal-dialog stock-print-dialog shelf-register-dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="shelf-move-edit-title"
-  >
-    <div class="workspace-modal-head shelf-register-head">
-      <div class="shelf-register-head-copy">
-        <span class="shelf-register-icon" aria-hidden="true">
-          <i data-lucide="pencil"></i>
-        </span>
-        <div>
-          <h2 id="shelf-move-edit-title">Edit shelf change</h2>
-          <p class="stock-print-lead"><strong data-shelf-move-edit-label></strong> — fix the recorded quantity (and the unit price on a stock in). The shelf total and later balances shift to match.</p>
-        </div>
-      </div>
-      <button
-        type="button"
-        class="workspace-icon-btn"
-        data-shelf-move-edit-close
-        aria-label="Close"
-      >
-        <i data-lucide="x" aria-hidden="true"></i>
-      </button>
-    </div>
-
-    <form method="post" class="store-stock-meta-grid shelf-stock-register" data-shelf-move-edit-form>
-      {% csrf_token %}
-      <input type="hidden" name="shelf_action" value="edit_movement" data-shelf-move-edit-action>
-      <label class="store-stock-field">
-        <span>Quantity</span>
-        <div class="store-stock-input-wrap">
-          <i data-lucide="package" aria-hidden="true"></i>
-          <input type="text" name="qty" required inputmode="decimal" placeholder="0" data-shelf-move-edit-qty>
-        </div>
-      </label>
-      <label class="store-stock-field" data-shelf-move-edit-price-wrap>
-        <span>Unit buying price <em>optional</em></span>
-        <div class="store-stock-input-wrap">
-          <i data-lucide="banknote" aria-hidden="true"></i>
-          <input type="text" name="price" inputmode="decimal" placeholder="0" data-shelf-move-edit-price>
-        </div>
-      </label>
-      <div class="workspace-modal-actions">
-        <button type="button" class="btn btn--ghost" data-shelf-move-edit-close>Cancel</button>
-        <button type="submit" class="store-stock-btn store-stock-btn--primary shelf-register-submit">
-          <i data-lucide="pencil" aria-hidden="true"></i>
-          Save changes
-        </button>
-      </div>
-    </form>
-  </div>
-</div>
-{% endif %}
 {% if stock_mode == 'view' and can_print_stock != False %}
 <div
   class="workspace-modal stock-print-modal"
@@ -2381,7 +2319,7 @@
 {% if low_stock_popup %}
 <script defer src="{% static 'js/stock-low-stock-alert.js' %}?v=1"></script>
 {% endif %}
-<script defer src="{% static 'js/stock-shelf.js' %}?v=20261209-move-edit"></script>
+<script defer src="{% static 'js/stock-shelf.js' %}?v=20261212-shelfchanges"></script>
 {% if requisition_modal or stock_mode == 'requisition-edit' %}
 <script defer src="{% static 'js/shelf-requisition.js' %}?v=20261211-req-units"></script>
 {% endif %}

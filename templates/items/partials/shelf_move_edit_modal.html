@@ -1,0 +1,142 @@
+{% comment %}
+Edit-one-shelf-change modal — opened from the Recent shelf changes rows
+(data-shelf-move-edit buttons carry the movement's current values; stock-shelf.js
+fills and shows the fields that apply to the row's type). Posts
+shelf_action=edit_movement:<pk> to the page URL — update_shelf_movement rewrites
+the balance trail when qty shifts. Needs can_shelf_stock, payment_status_choices
+and reason_choices in context.
+{% endcomment %}
+{% if can_shelf_stock %}
+<div
+  class="workspace-modal stock-shelf-modal"
+  data-modal="shelf-move-edit"
+  hidden
+  aria-hidden="true"
+>
+  <div class="workspace-modal-backdrop" data-shelf-move-edit-close></div>
+  <div
+    class="workspace-modal-dialog stock-print-dialog shelf-register-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="shelf-move-edit-title"
+  >
+    <div class="workspace-modal-head shelf-register-head">
+      <div class="shelf-register-head-copy">
+        <span class="shelf-register-icon" aria-hidden="true">
+          <i data-lucide="pencil"></i>
+        </span>
+        <div>
+          <h2 id="shelf-move-edit-title">Edit shelf change</h2>
+          <p class="stock-print-lead"><strong data-shelf-move-edit-label></strong> — correct what this transaction recorded. The shelf total and later balances shift to match a changed quantity.</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="workspace-icon-btn"
+        data-shelf-move-edit-close
+        aria-label="Close"
+      >
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+
+    <form method="post" class="store-stock-meta-grid shelf-stock-register" data-shelf-move-edit-form>
+      {% csrf_token %}
+      <input type="hidden" name="shelf_action" value="edit_movement" data-shelf-move-edit-action>
+      <label class="store-stock-field">
+        <span>Quantity</span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="package" aria-hidden="true"></i>
+          <input type="text" name="qty" required inputmode="decimal" placeholder="0" data-shelf-move-edit-qty>
+        </div>
+        <small class="shelf-move-edit-hint" data-shelf-move-edit-qty-hint hidden>This trade out stocked portions into the store — its qty is locked.</small>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-price-wrap>
+        <span>Unit buying price <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="banknote" aria-hidden="true"></i>
+          <input type="text" name="price" inputmode="decimal" placeholder="0" data-shelf-move-edit-price>
+        </div>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-supplier-wrap>
+        <span data-shelf-move-edit-supplier-title>Supplier name <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="user" aria-hidden="true"></i>
+          <input type="text" name="supplier_name" maxlength="160" placeholder="Supplier name" data-uppercase data-shelf-move-edit-supplier>
+        </div>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-phone-wrap>
+        <span data-shelf-move-edit-phone-title>Supplier phone <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="phone" aria-hidden="true"></i>
+          <input type="text" name="supplier_phone" maxlength="40" placeholder="e.g. 0712 345 678" data-shelf-move-edit-phone>
+        </div>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-payment-wrap>
+        <span>Payment status <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="wallet" aria-hidden="true"></i>
+          <select name="payment_status" data-shelf-move-edit-payment>
+            <option value="">—</option>
+            {% for value, label in payment_status_choices %}
+            <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-paid-wrap>
+        <span>Amount paid <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="banknote" aria-hidden="true"></i>
+          <input type="text" name="amount_paid" inputmode="decimal" placeholder="0" data-shelf-move-edit-paid>
+        </div>
+        <small class="shelf-move-edit-hint" data-shelf-move-edit-paid-hint hidden>"Paid" settles at qty × unit price automatically.</small>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-reason-wrap>
+        <span>Reason <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="tag" aria-hidden="true"></i>
+          <select name="reason" data-shelf-move-edit-reason>
+            <option value="">—</option>
+            {% for value, label in reason_choices %}
+            <option value="{{ value }}">{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-refund-wrap>
+        <span>Refund <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="undo-2" aria-hidden="true"></i>
+          <select name="refund" data-shelf-move-edit-refund>
+            <option value="">—</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </div>
+      </label>
+      <label class="store-stock-field" data-shelf-move-edit-refund-amount-wrap>
+        <span>Refund amount</span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="banknote" aria-hidden="true"></i>
+          <input type="text" name="refund_amount" inputmode="decimal" placeholder="0" data-shelf-move-edit-refund-amount>
+        </div>
+      </label>
+      <label class="store-stock-field store-stock-field--full">
+        <span>Note <em>optional</em></span>
+        <div class="store-stock-input-wrap">
+          <i data-lucide="notebook-pen" aria-hidden="true"></i>
+          <input type="text" name="note" maxlength="255" placeholder="Note on this change" data-shelf-move-edit-note>
+        </div>
+      </label>
+      <div class="workspace-modal-actions">
+        <button type="button" class="btn btn--ghost" data-shelf-move-edit-close>Cancel</button>
+        <button type="submit" class="store-stock-btn store-stock-btn--primary shelf-register-submit">
+          <i data-lucide="pencil" aria-hidden="true"></i>
+          Save changes
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}

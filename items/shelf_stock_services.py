@@ -1060,16 +1060,37 @@ def set_shelf_item_suspended(
 
 
 @transaction.atomic
-def update_shelf_movement(*, movement, qty, price=None) -> ShelfStockMovement:
-    """Correct a recorded shelf change's qty (and unit price on stock-ins).
+def update_shelf_movement(
+    *,
+    movement,
+    qty,
+    price=None,
+    note=None,
+    supplier_name=None,
+    supplier_phone=None,
+    payment_status=None,
+    amount_paid=None,
+    reason=None,
+    refund=None,
+    refund_amount=None,
+) -> ShelfStockMovement:
+    """Correct a recorded shelf change — qty, price and the transaction meta.
 
     The qty delta rewrites the ledger: this row's and every later
     movement's ``balance_after`` shift together, and the shelf item's
     current quantity follows. Rejected when any resulting balance dips
     below 0. Trade outs that stocked portions into the store can't be
-    re-derived, so their qty is locked. ``price=None`` leaves the
-    recorded buying price untouched; a posted-but-empty price clears it.
+    re-derived, so their qty is locked.
+
+    Every other kwarg is ``None``-gated: ``None`` leaves the recorded
+    value untouched while a posted value (blank included) rewrites it.
+    Which fields apply follows the row's type — supplier / payment /
+    buying price only live on stock ins, reason / refund only on stock
+    outs (an out leg keeps its person fields while its reason is
+    trade out, exactly like ``record_shelf_movement``).
     """
+    from items.services import _parse_price
+
     movement = (
         ShelfStockMovement.objects.select_for_update()
         .select_related("shelf_item")
@@ -1114,27 +1135,108 @@ def update_shelf_movement(*, movement, qty, price=None) -> ShelfStockMovement:
             raise ValidationError(
                 f"That change would take “{item.name}” below 0 on the shelf."
             )
+    is_in = movement.movement_type == ShelfStockMovementType.IN
+    is_out = movement.movement_type == ShelfStockMovementType.OUT
     update_fields = ["quantity", "balance_after"]
-    if (
-        price is not None
-        and movement.movement_type == ShelfStockMovementType.IN
+
+    if is_out and reason is not None:
+        reason_clean = str(reason).strip().lower()
+        valid_reasons = {choice.value for choice in StockOutReason}
+        if reason_clean and reason_clean not in valid_reasons:
+            raise ValidationError("Choose a valid reason.")
+        movement.reason = reason_clean[:16]
+        update_fields.append("reason")
+
+    # Person fields live on stock ins and trade-out legs only — switching
+    # an out row to any other reason drops them like a fresh record would.
+    keep_person = is_in or (
+        is_out and movement.reason == StockOutReason.TRADE_OUT
+    )
+    if not keep_person and (
+        movement.supplier_name or movement.supplier_phone
     ):
-        new_price = _parse_buying_price(price, item.name)
-        if new_price is None and _shelf_requirement(
-            "require_buying_price_on_in"
+        movement.supplier_name = ""
+        movement.supplier_phone = ""
+        update_fields += ["supplier_name", "supplier_phone"]
+    if keep_person:
+        if supplier_name is not None:
+            movement.supplier_name = str(supplier_name).strip().upper()[:160]
+            update_fields.append("supplier_name")
+        if supplier_phone is not None:
+            movement.supplier_phone = str(supplier_phone).strip()[:40]
+            update_fields.append("supplier_phone")
+
+    if is_in:
+        if payment_status is not None:
+            status_clean = str(payment_status).strip().lower()[:16]
+            valid_status = {choice.value for choice in StockPaymentStatus}
+            if status_clean and status_clean not in valid_status:
+                raise ValidationError(
+                    "Choose a payment status (unpaid, paid, or partial)."
+                )
+            movement.payment_status = status_clean
+            update_fields.append("payment_status")
+        if price is not None:
+            new_price = _parse_buying_price(price, item.name)
+            if new_price is None and _shelf_requirement(
+                "require_buying_price_on_in"
+            ):
+                raise ValidationError("Enter the unit buying price.")
+            movement.buying_price = new_price
+            update_fields.append("buying_price")
+        # Amount paid follows the payment status: paid recomputes off the
+        # unit price, partial takes the typed figure, unpaid/none is 0.
+        if (
+            payment_status is not None
+            or price is not None
+            or amount_paid is not None
+            or movement.payment_status == StockPaymentStatus.PAID
         ):
-            raise ValidationError("Enter the unit buying price.")
-        movement.buying_price = new_price
-        movement.amount_paid = (
-            (new_price * amount).quantize(Decimal("0.01"))
-            if movement.payment_status == StockPaymentStatus.PAID
-            and new_price is not None
-            else Decimal("0")
-        )
-        update_fields += ["buying_price", "amount_paid"]
+            if movement.payment_status == StockPaymentStatus.PAID:
+                unit = movement.buying_price or Decimal("0")
+                movement.amount_paid = (unit * amount).quantize(
+                    Decimal("0.01")
+                )
+            elif (
+                movement.payment_status == StockPaymentStatus.PARTIAL
+                and amount_paid is not None
+            ):
+                movement.amount_paid = (
+                    _parse_price(amount_paid, "Amount paid")
+                    if str(amount_paid or "").strip()
+                    else Decimal("0")
+                )
+            elif movement.payment_status != StockPaymentStatus.PARTIAL:
+                movement.amount_paid = Decimal("0")
+            update_fields.append("amount_paid")
+    elif is_out:
+        if refund is not None:
+            refund_clean = str(refund).strip().lower()
+            if refund_clean not in ("", "yes", "no"):
+                raise ValidationError(
+                    "Choose whether a refund applies (yes or no)."
+                )
+            movement.refund = refund_clean[:8]
+            update_fields.append("refund")
+        if refund_amount is not None or refund is not None:
+            if movement.refund == "yes":
+                if refund_amount is not None:
+                    movement.refund_amount = (
+                        _parse_price(refund_amount, "Refund amount")
+                        if str(refund_amount or "").strip()
+                        else None
+                    )
+            else:
+                movement.refund_amount = None
+            update_fields.append("refund_amount")
+
+    if note is not None:
+        movement.note = str(note).strip()[:255]
+        update_fields.append("note")
+
     movement.quantity = amount
     movement.balance_after = new_balance
-    movement.save(update_fields=update_fields)
+    movement.save(update_fields=list(dict.fromkeys(update_fields)))
     if delta:
         for row in later:
             row.balance_after += delta

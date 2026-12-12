@@ -113,8 +113,9 @@
   }
 
   /* --- Edit shelf change popup (Recent shelf changes rows). The button
-   * carries the movement id + current values; the price field only applies
-   * to stock-ins, so it hides and disables for register/out rows. */
+   * carries the movement id + current values; fields that do not apply to
+   * the row's type are hidden and disabled so they post nothing, while
+   * visible blanks intentionally clear stored values. */
   const moveEditModal = document.querySelector(
     "[data-modal='shelf-move-edit']"
   );
@@ -137,6 +138,15 @@
         Boolean(anyOpen)
       );
     };
+    const setField = (wrapSel, fieldSel, show, value = "") => {
+      const wrap = moveEditModal.querySelector(wrapSel);
+      const field = moveEditForm.querySelector(fieldSel);
+      if (wrap) wrap.hidden = !show;
+      if (field) {
+        field.disabled = !show;
+        field.value = show ? value : "";
+      }
+    };
     moveEditButtons.forEach((btn) => {
       btn.addEventListener("click", (event) => {
         event.preventDefault();
@@ -154,21 +164,111 @@
           const name = btn.getAttribute("data-movement-name") || "";
           label.textContent = kind ? `${kind} · ${name}` : name;
         }
-        moveEditForm.querySelector("[data-shelf-move-edit-qty]").value =
-          btn.getAttribute("data-movement-qty") || "";
-        const isStockIn =
-          (btn.getAttribute("data-movement-type") || "") === "in";
-        const priceWrap = moveEditModal.querySelector(
-          "[data-shelf-move-edit-price-wrap]"
+
+        const type = btn.getAttribute("data-movement-type") || "";
+        const isIn = type === "in";
+        const isOut = type === "out";
+        const qtyLocked = btn.getAttribute("data-movement-qty-locked") === "1";
+        const qtyField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-qty]"
         );
-        const priceField = moveEditForm.querySelector(
-          "[data-shelf-move-edit-price]"
+        const qtyHint = moveEditModal.querySelector(
+          "[data-shelf-move-edit-qty-hint]"
         );
-        if (priceWrap) priceWrap.hidden = !isStockIn;
-        if (priceField) {
-          priceField.disabled = !isStockIn;
-          priceField.value = btn.getAttribute("data-movement-price") || "";
+        if (qtyField) {
+          qtyField.value = btn.getAttribute("data-movement-qty") || "";
+          qtyField.disabled = qtyLocked;
+          qtyField.required = !qtyLocked;
         }
+        if (qtyHint) qtyHint.hidden = !qtyLocked;
+
+        const reasonField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-reason]"
+        );
+        const refundField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-refund]"
+        );
+        const paymentField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-payment]"
+        );
+        const syncSupplier = () => {
+          const keepPerson =
+            isIn || (isOut && reasonField && reasonField.value === "trade_out");
+          setField(
+            "[data-shelf-move-edit-supplier-wrap]",
+            "[data-shelf-move-edit-supplier]",
+            keepPerson,
+            btn.getAttribute("data-movement-supplier") || ""
+          );
+          setField(
+            "[data-shelf-move-edit-phone-wrap]",
+            "[data-shelf-move-edit-phone]",
+            keepPerson,
+            btn.getAttribute("data-movement-phone") || ""
+          );
+        };
+        const syncPaid = () => {
+          const show = isIn && paymentField && paymentField.value === "partial";
+          setField(
+            "[data-shelf-move-edit-paid-wrap]",
+            "[data-shelf-move-edit-paid]",
+            show,
+            btn.getAttribute("data-movement-paid") || ""
+          );
+          const paidHint = moveEditModal.querySelector(
+            "[data-shelf-move-edit-paid-hint]"
+          );
+          if (paidHint) {
+            paidHint.hidden = !(isIn && paymentField && paymentField.value === "paid");
+          }
+        };
+        const syncRefund = () => {
+          const show = isOut && refundField && refundField.value === "yes";
+          setField(
+            "[data-shelf-move-edit-refund-amount-wrap]",
+            "[data-shelf-move-edit-refund-amount]",
+            show,
+            btn.getAttribute("data-movement-refund-amount") || ""
+          );
+        };
+
+        setField(
+          "[data-shelf-move-edit-price-wrap]",
+          "[data-shelf-move-edit-price]",
+          isIn,
+          btn.getAttribute("data-movement-price") || ""
+        );
+        setField(
+          "[data-shelf-move-edit-payment-wrap]",
+          "[data-shelf-move-edit-payment]",
+          isIn,
+          btn.getAttribute("data-movement-payment") || ""
+        );
+        setField(
+          "[data-shelf-move-edit-reason-wrap]",
+          "[data-shelf-move-edit-reason]",
+          isOut,
+          btn.getAttribute("data-movement-reason") || ""
+        );
+        setField(
+          "[data-shelf-move-edit-refund-wrap]",
+          "[data-shelf-move-edit-refund]",
+          isOut,
+          btn.getAttribute("data-movement-refund") || ""
+        );
+        syncSupplier();
+        syncPaid();
+        syncRefund();
+        if (reasonField) reasonField.onchange = syncSupplier;
+        if (paymentField) paymentField.onchange = syncPaid;
+        if (refundField) refundField.onchange = syncRefund;
+        const noteField = moveEditForm.querySelector(
+          "[data-shelf-move-edit-note]"
+        );
+        if (noteField) {
+          noteField.value = btn.getAttribute("data-movement-note") || "";
+        }
+
         moveEditModal.hidden = false;
         moveEditModal.setAttribute("aria-hidden", "false");
         document.body.classList.add("workspace-modal-open");
@@ -178,9 +278,10 @@
           /* ignore */
         }
         window.setTimeout(() => {
-          moveEditForm
-            .querySelector("[data-shelf-move-edit-qty]")
-            ?.focus();
+          (qtyLocked
+            ? moveEditForm.querySelector("[data-shelf-move-edit-note]")
+            : qtyField
+          )?.focus();
         }, 40);
       });
     });

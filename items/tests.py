@@ -4104,12 +4104,14 @@ class ItSupportItemStockPagesTests(TestCase):
         page = self.client.get(self.url, {"mode": "view"})
         self.assertEqual(page.status_code, 200)
         tabs = {tab["key"]: tab for tab in page.context["item_action_tabs"]}
-        self.assertEqual(set(tabs), {"view", "in", "out", "request"})
+        self.assertEqual(set(tabs), {"view", "in", "out", "request", "trade"})
         for tab in tabs.values():
             self.assertNotIn("tab=shelf", tab["url"])
         self.assertIn("mode=in", tabs["in"]["url"])
         self.assertIn("mode=out", tabs["out"]["url"])
         self.assertIn("mode=request", tabs["request"]["url"])
+        self.assertIn("mode=request", tabs["trade"]["url"])
+        self.assertIn("flow=trade_out", tabs["trade"]["url"])
         self.assertTrue(tabs["view"]["active"])
         self.assertFalse(tabs["in"]["active"])
         self.assertContains(page, 'data-stock-action-nav')
@@ -4388,8 +4390,16 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "Shelf stock movement")
         self.assertContains(page, "IT SHELF WIDGET")
-        # The focused movements page keeps the minimal sidebar.
-        self.assertEqual(page.context["page_sidebar"]["primary"], [])
+        # The focused movements page keeps the minimal shelf sidebar.
+        items = {
+            item["label"]: item
+            for item in page.context["page_sidebar"]["primary"]
+        }
+        self.assertEqual(
+            set(items), {"Shelf stock movement", "Recent shelf changes"}
+        )
+        self.assertTrue(items["Shelf stock movement"]["active"])
+        self.assertFalse(items["Recent shelf changes"]["active"])
 
     def test_shelf_tab_movements_print_and_estimate(self):
         from items.models import ShelfStockMovement, ShelfStockMovementType
@@ -4670,16 +4680,17 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertContains(page, "Share reports")
         self.assertContains(page, share_url.replace("&", "&amp;"))
 
-    def test_shelf_tab_share_redirects_onto_shelf_tab(self):
+    def test_share_page_without_tab_lists_item_reports(self):
         from shops.services import set_company_pos_setting
 
         set_company_pos_setting(field="stock_mode_both", enabled=True)
         self._shelf_item()
 
+        # mode=share without tab=shelf is the item-scope share surface.
         page = self.client.get(self.url, {"mode": "share"})
-        self.assertEqual(page.status_code, 302)
-        self.assertIn("mode=share", page["Location"])
-        self.assertIn("tab=shelf", page["Location"])
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "Fulfilled transfers")
+        self.assertContains(page, "Purchases")
 
     def test_shelf_tab_share_page_lists_reports(self):
         from items.models import ShelfStockMovement, ShelfStockMovementType
@@ -4705,7 +4716,10 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertContains(page, "Purchases")
         self.assertContains(page, "data-share-wa")
         self.assertContains(page, req.number)
-        self.assertContains(page, "mode=requisition-doc")
+        # Rows drill into the requisition's own share sheet, which lists
+        # the items it requests.
+        self.assertContains(page, "share=requisitions")
+        self.assertContains(page, f"req={req.pk}")
         # Purchases previews days, not movements — the item shows on the
         # day's own sheet.
         self.assertContains(
@@ -4713,10 +4727,14 @@ class ItSupportItemStockPagesTests(TestCase):
         )
 
         cards = {card["key"]: card for card in page.context["share_reports"]}
-        self.assertEqual(set(cards), {"requisitions", "purchases"})
+        self.assertEqual(
+            set(cards), {"requisitions", "purchases", "suppliers"}
+        )
         self.assertEqual(cards["requisitions"]["count"], 1)
         self.assertEqual(cards["purchases"]["count"], 1)
-        for key in ("requisitions", "purchases"):
+        # The stock-in carried no supplier — the suppliers index is empty.
+        self.assertEqual(cards["suppliers"]["count"], 0)
+        for key in ("requisitions", "purchases", "suppliers"):
             self.assertIn(f"share={key}", cards[key]["pdf_url"])
             self.assertIn("download=1", cards[key]["pdf_url"])
             self.assertIn("paper=a4", cards[key]["print_url"])
@@ -4778,6 +4796,54 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(payload["receipt_count"], 1)
         self.assertEqual(payload["count_label"], "requisition")
 
+    def test_shelf_tab_share_requisition_item_list(self):
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        self._shelf_item()
+        req = self._issued_requisition()
+
+        params = {
+            "mode": "share",
+            "tab": "shelf",
+            "share": "requisitions",
+            "range": "day",
+            "date": timezone.localdate().isoformat(),
+        }
+        # The index row links into the requisition's own share sheet.
+        page = self.client.get(self.url, params)
+        self.assertEqual(page.status_code, 200)
+        card = page.context["share_reports"][0]
+        drill_url = card["preview_rows"][0]["cells"][0]["url"]
+        self.assertIn("share=requisitions", drill_url)
+        self.assertIn(f"req={req.pk}", drill_url)
+
+        # The drilled page lists the items the requisition requests and
+        # the share actions send that item list.
+        page = self.client.get(self.url, {**params, "req": req.pk})
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "SUGAR 1KG")
+        card = page.context["share_reports"][0]
+        self.assertTrue(card["drilled"])
+        self.assertEqual(card["count"], 1)  # one line on the requisition
+        rows = card["document"]["report_rows"]
+        self.assertEqual(len(rows), 2)  # one item + the Total row
+        self.assertIn("SUGAR 1KG", rows[0][1])
+        self.assertIn("300.00", rows[0][-1])
+        self.assertIn(f"req={req.pk}", card["pdf_url"])
+        self.assertIn(f"req={req.pk}", card["print_url"])
+        self.assertIn(
+            "share=requisitions", page.context["share_req_index_url"]
+        )
+        self.assertNotIn("req=", page.context["share_req_index_url"])
+
+        pdf = self.client.get(
+            self.url, {**params, "req": req.pk, "download": "1"}
+        )
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("requisition-", pdf["Content-Disposition"])
+
     def test_shelf_tab_share_purchases_outputs(self):
         from items.models import (
             ShelfStockMovement,
@@ -4834,13 +4900,18 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(page.context["share_page_title"], "Purchases")
 
         # The card opens on the per-day index — one row per day that had
-        # purchases, each linking into that day's purchases sheet.
+        # purchases, each linking into that day's purchases sheet. The
+        # shared document carries the itemized sheet, not the dates.
         card = page.context["share_reports"][0]
         self.assertEqual(card["count"], 1)  # one day with purchases
+        self.assertIn(
+            "Shelf item", card["document"]["report_headers"]
+        )
         rows = card["document"]["report_rows"]
-        self.assertEqual(len(rows), 2)  # one day + the Total row
-        self.assertEqual(rows[0][1], 1)  # one stock-in that day
-        self.assertIn("360.00", rows[0][-1])
+        self.assertEqual(len(rows), 2)  # one stock-in + the Total row
+        self.assertIn("IT SHELF WIDGET", rows[0][1])
+        self.assertIn("360.00", rows[0][-3])
+        self.assertIn("ACME", rows[0][-2])
         day_url = card["preview_rows"][0]["cells"][0]["url"]
         day_iso = timezone.localdate().isoformat()
         self.assertIn("share=purchases", day_url)
@@ -4879,6 +4950,122 @@ class ItSupportItemStockPagesTests(TestCase):
         self.assertEqual(pdf["Content-Type"], "application/pdf")
         self.assertIn("shelf-purchases", pdf["Content-Disposition"])
 
+    def test_shelf_tab_share_suppliers_report(self):
+        from items.models import ShelfStockMovement, ShelfStockMovementType
+        from shops.services import set_company_pos_setting
+
+        set_company_pos_setting(field="stock_mode_both", enabled=True)
+        shelf_item = self._shelf_item()
+        # Two stock-ins from the same supplier — the differently formatted
+        # phones still merge into one supplier identity.
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("3"),
+            balance_after=Decimal("11"),
+            buying_price=Decimal("120.00"),
+            amount_paid=Decimal("360.00"),
+            supplier_name="ACME",
+            supplier_phone="0722000111",
+            created_by=self.profile,
+        )
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("2"),
+            balance_after=Decimal("13"),
+            buying_price=Decimal("100.00"),
+            amount_paid=Decimal("50.00"),
+            supplier_name="ACME",
+            supplier_phone="0722 000 111",
+            created_by=self.profile,
+        )
+        # Supplier-free stock-ins stay off the report.
+        ShelfStockMovement.objects.create(
+            shelf_item=shelf_item,
+            movement_type=ShelfStockMovementType.IN,
+            quantity=Decimal("4"),
+            balance_after=Decimal("17"),
+            buying_price=Decimal("80.00"),
+            created_by=self.profile,
+        )
+
+        params = {
+            "mode": "share",
+            "tab": "shelf",
+            "share": "suppliers",
+            "range": "day",
+            "date": timezone.localdate().isoformat(),
+        }
+        page = self.client.get(self.url, params)
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(
+            [card["key"] for card in page.context["share_reports"]],
+            ["suppliers"],
+        )
+        self.assertEqual(page.context["share_key"], "suppliers")
+        self.assertEqual(page.context["share_page_title"], "Suppliers")
+
+        # The card opens on the per-supplier index — one row per supplier,
+        # each linking into that supplier's supplies sheet.
+        card = page.context["share_reports"][0]
+        self.assertEqual(card["count"], 1)
+        rows = card["document"]["report_rows"]
+        self.assertEqual(len(rows), 2)  # one supplier + the Total row
+        self.assertIn("ACME", rows[0][0])
+        self.assertEqual(rows[0][1], 2)  # two stock-ins
+        self.assertEqual(rows[0][-1], "Partial")  # 560 supplied, 410 paid
+        self.assertIn("560.00", rows[0][4])
+        self.assertIn("150.00", rows[0][6])
+        drill_url = card["preview_rows"][0]["cells"][0]["url"]
+        self.assertIn("share=suppliers", drill_url)
+        self.assertIn("supplier=", drill_url)
+
+        # Drilling into the supplier lists the items they supplied.
+        from urllib.parse import parse_qs, urlparse
+
+        supplier_key = parse_qs(urlparse(drill_url).query)["supplier"][0]
+        drill = self.client.get(
+            self.url, {**params, "supplier": supplier_key}
+        )
+        self.assertEqual(drill.status_code, 200)
+        drill_card = drill.context["share_reports"][0]
+        self.assertEqual(drill_card["count"], 2)
+        self.assertTrue(drill_card["drilled"])
+        drill_rows = drill_card["document"]["report_rows"]
+        self.assertEqual(len(drill_rows), 3)  # two lines + the Total row
+        self.assertIn("IT SHELF WIDGET", drill_rows[0][1])
+        # Newest first — the underpaid line leads, the paid one follows.
+        self.assertEqual(drill_rows[0][-1], "Partial")
+        self.assertEqual(drill_rows[1][-1], "Paid")
+        self.assertIn("supplier=", drill_card["pdf_url"])
+        self.assertIn("supplier=", drill_card["print_url"])
+        self.assertIn(
+            "share=suppliers", drill.context["share_supplier_index_url"]
+        )
+        self.assertNotIn(
+            "supplier=", drill.context["share_supplier_index_url"]
+        )
+
+        sheet = self.client.get(
+            self.url, {**params, "supplier": supplier_key, "paper": "a4"}
+        )
+        self.assertEqual(sheet.status_code, 200)
+        self.assertContains(sheet, "Supplies — ACME")
+        self.assertContains(sheet, "IT SHELF WIDGET")
+
+        pdf = self.client.get(self.url, {**params, "download": "1"})
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertIn("shelf-suppliers", pdf["Content-Disposition"])
+
+        estimate = self.client.get(self.url, {**params, "estimate": "1"})
+        self.assertEqual(estimate.status_code, 200)
+        payload = estimate.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["receipt_count"], 1)
+        self.assertEqual(payload["count_label"], "supplier")
+
     def test_shelf_tab_share_sidebar_link(self):
         from shops.services import set_company_pos_setting
 
@@ -4905,6 +5092,7 @@ class ItSupportItemStockPagesTests(TestCase):
         for label, key in (
             ("Issued requisitions", "requisitions"),
             ("Purchases", "purchases"),
+            ("Suppliers", "suppliers"),
         ):
             self.assertIn(label, hrefs)
             self.assertIn("mode=share", hrefs[label])

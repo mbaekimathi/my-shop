@@ -53,17 +53,24 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `list_suspended_shelf_items` live in `items/shelf_stock_services.py`;
   `apply_shelf_action` handles `edit` / `suspend` / `unsuspend`. Re-registering
   the same name or a stock-in-by-name unsuspends the item.
-- The stock-management panel's **"Recent shelf changes"** rows
-  (`items/partials/stock_shelf_panel.html`, `shelf_movements`, last 20) are
-  editable when `can_shelf_stock`: the pencil opens `data-modal="shelf-move-edit"`
-  (wired in `stock-shelf.js`), posting `shelf_action=edit_movement:<pk>` →
+- **"Recent shelf changes"** is now its own stock-management page,
+  `?mode=shelf-changes&tab=shelf` (`items/shelf_changes.html`,
+  `_shelf_changes_page` in `items/views.py`), reached from the focused
+  sidebar on the shelf movements page; `shelf-changes` normalizes to the
+  `movements` permission and still needs a full stock-workflow role. It
+  lists `shelf_movements_in_period` for the filtered shops/period. Rows are
+  editable when `can_shelf_stock`: the pencil opens the shared
+  `items/partials/shelf_move_edit_modal.html` (`data-modal="shelf-move-edit"`,
+  wired in `stock-shelf.js`), posting `shelf_action=edit_movement:<pk>` →
   `update_shelf_movement` (`items/shelf_stock_services.py`). The qty delta
   rewrites that row's and every later movement's `balance_after` plus the
   item's on-shelf qty (rejected if any balance would dip below 0); the
-  price field only posts on `in` rows (`buying_price`, `amount_paid`
-  recomputed for `paid` rows, `shelf_require_buying_price_on_in` enforced).
-  Trade-out rows with portion targets are qty-locked — the store legs they
-  spawned can't be re-derived.
+  modal can also correct note, and by row type supplier name/phone,
+  payment status/amount paid, buying price (`in` only), reason, refund and
+  refund amount (`out` only — person fields survive only on `trade_out`).
+  Non-applicable fields are hidden/disabled so they post nothing; posted
+  blanks clear stored values. Trade-out rows with portion targets are
+  qty-locked — the store legs they spawned can't be re-derived.
 - **Trade-out portions** (`ShelfItem.portions_per_unit` +
   `ShelfItemPortionTarget` legs): register/edit can link a shelf item to
   one or more catalog `Item`s and give each a per-unit `portions` count —
@@ -163,8 +170,21 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `share_day_index_url` — returns to the index). The day sheet carries
   a **Stock now** column — the shelf item's
   live `quantity`, Total row sums it over the listed items — plus
-  `report_col_weights` for the PDF column widths). Same shop/date
-  filters as the shelf report; each card
+  `report_col_weights` for the PDF column widths). **Suppliers**
+  (`&share=suppliers`, sidebar "Suppliers") is two-level the same way:
+  the card opens on a **per-supplier index** — stock-ins carrying a
+  supplier rolled up by `_supplier_identity_key` (name + normalized
+  phone digits merge `0722…`/`+254…` variants) into Supplier /
+  Stock-ins / Items / Qty / Amount / Paid / Due / Status rows
+  (unpaid-first, then highest due), and each supplier links to
+  `&share=suppliers&supplier=<name>|<phone-digits>` — that supplier's
+  own supplies sheet (When / Shelf item / Shop? / Qty / Unit price /
+  Amount / Paid / Due / Status, card `drilled=True`; an "All suppliers"
+  filter button — `share_supplier_index_url` — returns to the index).
+  Amount/due/status come from each stock-in's `buying_price × qty`
+  (falling back to `amount_paid`) vs `amount_paid` — Paid / Partial /
+  Unpaid; the source queryset is `_shelf_share_purchases`, so trades
+  and transfers never count as supplies. Same shop/date
   carries a preview table plus a `report_headers`/`report_rows` document
   built by `_shelf_share_documents` that feeds three actions — WhatsApp
   PDF (`data-share-wa` + `requisition-share.js`: `navigator.share` with
