@@ -2759,19 +2759,20 @@ def _message_drafts_settings(request, context):
                 if request.GET.get("group_counts"):
                     return _group_send_counts(request, profile)
                 return _group_send_pdf(request, profile)
-            except Exception:
+            except Exception as exc:
                 import logging
 
+                from django.conf import settings
                 from django.http import JsonResponse
 
                 logging.getLogger(__name__).exception(
                     "group-send preview failed"
                 )
+                error = "Could not build the recipients preview."
+                if settings.DEBUG:
+                    error = f"{error} {exc.__class__.__name__}: {exc}"
                 return JsonResponse(
-                    {
-                        "ok": False,
-                        "error": "Could not build the recipients preview.",
-                    },
+                    {"ok": False, "error": error},
                     status=500,
                 )
     if request.method == "POST":
