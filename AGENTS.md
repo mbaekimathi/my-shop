@@ -2836,3 +2836,29 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `communications/tests.py` (`test_staff_draft_sends_to_picked_users_only`,
   `test_supply_draft_specific_users_notifies_staff_not_supplier`,
   `test_save_draft_specific_users_requires_a_pick`).
+- **Send to a group** (same page, `data-group-compose` card) creates one-off
+  `BroadcastCampaign`s tagged `filters.source = "message_drafts"`
+  (`GROUP_SEND_SOURCE` in `communications/constants.py`). The form posts
+  `action=send_group` with `audience_type` (GROUP_AUDIENCE_CHOICES: credit /
+  sale / quotation / leads), `payment_status` (credit only: "" = anyone still
+  owing, `partial` = paid something but still owes, `unpaid` = paid nothing),
+  `date_from`/`date_to` (receipt `created_at` bounds, aware-datetime range —
+  never `created_at__date`, MySQL has no tz tables), `channel`
+  (`GROUP_CHANNEL_MAP` maps the trigger-channel select onto send channel
+  lists), and `send_status` = `send` (queue now) | `draft`
+  (`create_campaign(..., draft=True)` → `CAMPAIGN_DRAFT`, skips the Twilio
+  readiness check + `enqueue_campaign`; `dispatch_campaign` moves a draft to
+  the queue — checking Twilio only then when a pending WhatsApp leg exists).
+  `message-drafts.js` hides/disables the payment-status select unless the
+  audience is credit, and previews with the broadcast placeholders
+  (`render_placeholders` — `{first_name}` `{last_name}` `{full_name}`
+  `{last_product}` `{last_purchase_date}` `{lifetime_spend}` `{balance}`;
+  `{balance}` = Σ(total − amount_paid) over the filtered receipts, exposed
+  via `Recipient.balance`). The "Group sends" list (`group_send_as_dict`)
+  only shows `filters__source="message_drafts"` campaigns; row actions are
+  dispatch_send (drafts), cancel_send (`cancel_campaign`), delete_send
+  (draft/cancelled only) — all guarded by the same source tag via
+  `_group_send_campaign`. New filter plumbing lives in
+  `services.parse_filters` (`payment_status`, `date_from`, `date_to`,
+  `source` pass-through) → `_base_receipt_qs`, threaded through
+  `_query_receipt_audience` and its category/item sub-queries.

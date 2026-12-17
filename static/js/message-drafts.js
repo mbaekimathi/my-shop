@@ -150,3 +150,87 @@
   syncRecipients();
   renderPreview();
 })();
+
+// One-off "Send to a group" composer on the same page.
+(() => {
+  const root = document.querySelector("[data-group-compose]");
+  if (!root) return;
+
+  const form = root.querySelector("[data-group-form]");
+  if (!form) return;
+
+  const body = form.querySelector("[data-group-body]");
+  const audienceSel = form.querySelector('select[name="audience_type"]');
+  const paymentField = form.querySelector("[data-group-payment]");
+  const statusSel = form.querySelector('select[name="send_status"]');
+  const channelSel = form.querySelector('select[name="channel"]');
+
+  const preview = root.querySelector("[data-group-preview]");
+  const pvBody = preview?.querySelector("[data-pv-body]");
+  const pvMeta = preview?.querySelector("[data-pv-meta]");
+  const submitBtn = form.querySelector("[data-group-submit]");
+
+  const sample = {
+    first_name: "Kim",
+    last_name: "Otieno",
+    full_name: "Kim Otieno",
+    last_product: "Sugar 2kg",
+    last_purchase_date: "12 Dec 2026",
+    lifetime_spend: "4,200.00",
+    balance: "1,350.00",
+  };
+
+  function syncAudience() {
+    const credit = (audienceSel?.value || "") === "credit";
+    if (paymentField) {
+      paymentField.style.display = credit ? "" : "none";
+      paymentField.querySelectorAll("select").forEach((el) => {
+        el.disabled = !credit;
+      });
+    }
+  }
+
+  function renderPreview() {
+    const isDraft = statusSel?.value === "draft";
+    if (submitBtn) {
+      submitBtn.textContent = isDraft ? "Save draft" : "Send message";
+    }
+    if (!pvBody) return;
+    let text = (body.value || "").trim();
+    if (!text) text = "Write a message to see a preview…";
+    Object.entries(sample).forEach(([key, value]) => {
+      text = text.split(`{${key}}`).join(value);
+    });
+    pvBody.textContent = text;
+
+    if (pvMeta) {
+      const group =
+        audienceSel?.selectedOptions[0]?.textContent?.trim().toLowerCase() ||
+        "clients";
+      const via =
+        channelSel?.selectedOptions[0]?.textContent?.trim() || "WhatsApp";
+      const when = isDraft ? "Draft — won’t send" : "Sends now";
+      pvMeta.textContent = `${when} · ${via} · to ${group}`;
+    }
+  }
+
+  root.querySelectorAll("[data-insert]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const token = chip.dataset.insert;
+      const start = body.selectionStart ?? body.value.length;
+      const end = body.selectionEnd ?? start;
+      body.value = body.value.slice(0, start) + token + body.value.slice(end);
+      body.focus();
+      body.selectionStart = body.selectionEnd = start + token.length;
+      renderPreview();
+    });
+  });
+
+  form.addEventListener("input", renderPreview);
+  form.addEventListener("change", () => {
+    syncAudience();
+    renderPreview();
+  });
+  syncAudience();
+  renderPreview();
+})();

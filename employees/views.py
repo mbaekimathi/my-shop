@@ -2531,6 +2531,18 @@ def _communications_settings_hub(request, context):
     return render(request, "employees/settings_communications.html", context)
 
 
+def _group_send_campaign(request):
+    from communications.constants import GROUP_SEND_SOURCE
+    from communications.models import BroadcastCampaign
+
+    campaign = BroadcastCampaign.objects.filter(
+        pk=request.POST.get("campaign_id"), filters__source=GROUP_SEND_SOURCE
+    ).first()
+    if campaign is None:
+        raise ValidationError("Send not found.")
+    return campaign
+
+
 def _message_drafts_settings(request, context):
     from communications.automations import (
         ensure_company_credit_drafts,
@@ -2539,22 +2551,93 @@ def _message_drafts_settings(request, context):
         staff_recipient_choices,
         triggered_message_as_dict,
     )
+    from communications.campaigns import (
+        cancel_campaign,
+        create_campaign,
+        dispatch_campaign,
+        group_send_as_dict,
+    )
     from communications.constants import (
+        CAMPAIGN_CANCELLED,
+        CAMPAIGN_DRAFT,
+        GROUP_AUDIENCE_CHOICES,
+        GROUP_CHANNEL_MAP,
+        GROUP_MESSAGE_PLACEHOLDERS,
+        GROUP_SEND_SOURCE,
         MESSAGE_STATUS_CHOICES,
+        PAYMENT_STATUS_CHOICES,
         TRIGGER_CHANNEL_CHOICES,
         TRIGGER_DELAY_UNITS,
         TRIGGER_MESSAGE_CHOICES,
         TRIGGER_MESSAGE_GROUPS,
         TRIGGER_MESSAGE_PLACEHOLDERS,
     )
-    from communications.models import TriggeredMessage
+    from communications.models import BroadcastCampaign, TriggeredMessage
 
+    profile = context["profile"]
     if request.method == "POST":
         action = (request.POST.get("action") or "").strip()
         try:
             if action == "save_draft":
                 save_triggered_message(request.POST)
                 messages.success(request, "Message saved.")
+            elif action == "send_group":
+                channels = GROUP_CHANNEL_MAP.get(
+                    (request.POST.get("channel") or "").strip()
+                )
+                if channels is None:
+                    raise ValidationError(
+                        "Choose how this message should be sent."
+                    )
+                save_draft = (
+                    (request.POST.get("send_status") or "send").strip()
+                    == "draft"
+                )
+                campaign = create_campaign(
+                    profile=profile,
+                    body_template=request.POST.get("body") or "",
+                    filters={
+                        "audience_type": request.POST.get("audience_type")
+                        or "",
+                        "payment_status": request.POST.get("payment_status")
+                        or "",
+                        "date_from": request.POST.get("date_from") or "",
+                        "date_to": request.POST.get("date_to") or "",
+                        "source": GROUP_SEND_SOURCE,
+                    },
+                    channels=channels,
+                    draft=save_draft,
+                )
+                if save_draft:
+                    messages.success(
+                        request,
+                        f"Saved — {campaign.recipient_count} client(s) "
+                        "matched. Send it when ready.",
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f"Queued {campaign.recipient_count} message(s).",
+                    )
+            elif action == "dispatch_send":
+                campaign = _group_send_campaign(request)
+                dispatch_campaign(campaign.pk)
+                messages.success(
+                    request,
+                    f"Sending to {campaign.recipient_count} client(s).",
+                )
+            elif action == "cancel_send":
+                campaign = _group_send_campaign(request)
+                cancel_campaign(campaign.pk)
+                messages.success(request, "Send cancelled.")
+            elif action == "delete_send":
+                campaign = _group_send_campaign(request)
+                if campaign.status not in {CAMPAIGN_DRAFT, CAMPAIGN_CANCELLED}:
+                    raise ValidationError(
+                        "Only drafts and cancelled sends can be deleted."
+                    )
+                campaign.delete()
+                messages.success(request, "Send deleted.")
             elif action == "set_status":
                 draft = TriggeredMessage.objects.filter(
                     pk=request.POST.get("draft_id"), shop__isnull=True
@@ -2578,6 +2661,8 @@ def _message_drafts_settings(request, context):
                 request,
                 "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc),
             )
+        except (ValueError, RuntimeError) as exc:
+            messages.error(request, str(exc))
         return redirect(request.path)
 
     # Keep Credit sale / follow-up and Delivery drafts in Saved messages.
@@ -2620,6 +2705,16 @@ def _message_drafts_settings(request, context):
             ),
             "composer_cancel_url": request.path,
             "composer_sample_shop": get_company_display_name(),
+            "group_sends": [
+                group_send_as_dict(row)
+                for row in BroadcastCampaign.objects.filter(
+                    filters__source=GROUP_SEND_SOURCE
+                ).order_by("-created_at")[:10]
+            ],
+            "group_audience_choices": GROUP_AUDIENCE_CHOICES,
+            "payment_status_choices": PAYMENT_STATUS_CHOICES,
+            "group_channel_choices": TRIGGER_CHANNEL_CHOICES,
+            "group_placeholders": GROUP_MESSAGE_PLACEHOLDERS,
         }
     )
     return render(request, "employees/settings_message_drafts.html", context)

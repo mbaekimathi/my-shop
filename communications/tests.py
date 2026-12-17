@@ -989,6 +989,202 @@ class WhatsAppAutomationsPageTests(TestCase):
             [self.customer.pk],
         )
 
+    def _credit_client(self, suffix, name, total, paid, days_ago=None):
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from django.utils import timezone
+        from shops.models import (
+            Client,
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptStatus,
+        )
+
+        tail = str(suffix).zfill(8)
+        client = Client.objects.create(
+            full_name=name,
+            phone_number=f"07{tail}",
+            phone_normalized=f"2547{tail}",
+            created_by=self.it,
+        )
+        receipt = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number=f"CR-{suffix}",
+            kind=ShopReceiptKind.CREDIT,
+            total=Decimal(str(total)),
+            amount_paid=Decimal(str(paid)),
+            created_by=self.it,
+            client=client,
+            client_name=client.full_name,
+            client_phone=client.phone_number,
+            status=ShopReceiptStatus.ACTIVE,
+        )
+        if days_ago is not None:
+            ShopReceipt.objects.filter(pk=receipt.pk).update(
+                created_at=timezone.now() - timedelta(days=days_ago)
+            )
+        return client, receipt
+
+    def _post_group_send(self, **overrides):
+        payload = {
+            "action": "send_group",
+            "audience_type": "credit",
+            "payment_status": "",
+            "date_from": "",
+            "date_to": "",
+            "channel": "sms",
+            "send_status": "send",
+            "body": "Hi {first_name}, you owe {balance}.",
+        }
+        payload.update(overrides)
+        return self.client.post(
+            "/it-support/settings/message-drafts/", payload
+        )
+
+    def test_send_group_partial_vs_unpaid(self):
+        from django.test import override_settings
+
+        from communications.constants import CAMPAIGN_QUEUED
+        from communications.models import BroadcastCampaign
+
+        self.client.force_login(self.user)
+        partial_client, _ = self._credit_client("001", "PART PAID", 1000, 400)
+        unpaid_client, _ = self._credit_client("002", "NOT PAID", 800, 0)
+        self._credit_client("003", "ALL PAID", 500, 500)
+
+        with override_settings(COMMS_SEND_MODE="cron"):
+            response = self._post_group_send(payment_status="partial")
+        self.assertEqual(response.status_code, 302)
+        campaign = BroadcastCampaign.objects.latest("id")
+        self.assertEqual(campaign.status, CAMPAIGN_QUEUED)
+        self.assertEqual(campaign.filters["source"], "message_drafts")
+        self.assertEqual(campaign.recipient_count, 1)
+        message = campaign.messages.get()
+        self.assertEqual(message.client_id, partial_client.pk)
+        self.assertEqual(message.channel, "sms")
+        self.assertIn("600.00", message.body)
+
+        with override_settings(COMMS_SEND_MODE="cron"):
+            self._post_group_send(payment_status="unpaid")
+        campaign = BroadcastCampaign.objects.latest("id")
+        self.assertEqual(
+            [row.client_id for row in campaign.messages.all()],
+            [unpaid_client.pk],
+        )
+
+        # Default payment status = anyone still owing → both, not the settled one.
+        with override_settings(COMMS_SEND_MODE="cron"):
+            self._post_group_send()
+        campaign = BroadcastCampaign.objects.latest("id")
+        self.assertEqual(
+            sorted(row.client_id for row in campaign.messages.all()),
+            sorted([partial_client.pk, unpaid_client.pk]),
+        )
+
+    def test_send_group_date_range(self):
+        from datetime import timedelta
+
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from communications.models import BroadcastCampaign
+
+        self.client.force_login(self.user)
+        self._credit_client("010", "OLD DEBT", 300, 0, days_ago=40)
+        new_client, _ = self._credit_client("011", "NEW DEBT", 250, 0)
+
+        today = timezone.localdate()
+        with override_settings(COMMS_SEND_MODE="cron"):
+            self._post_group_send(
+                payment_status="unpaid",
+                date_from=(today - timedelta(days=7)).isoformat(),
+                date_to=today.isoformat(),
+            )
+        campaign = BroadcastCampaign.objects.latest("id")
+        self.assertEqual(
+            [row.client_id for row in campaign.messages.all()],
+            [new_client.pk],
+        )
+
+    def test_send_group_draft_then_dispatch(self):
+        from django.test import override_settings
+
+        from communications.constants import CAMPAIGN_DRAFT, CAMPAIGN_QUEUED
+        from communications.models import BroadcastCampaign
+
+        self.client.force_login(self.user)
+        client, _ = self._credit_client("020", "DRAFT DEBT", 700, 0)
+
+        # A WhatsApp draft saves fine even without Twilio configured.
+        self._post_group_send(channel="whatsapp", send_status="draft")
+        campaign = BroadcastCampaign.objects.latest("id")
+        self.assertEqual(campaign.status, CAMPAIGN_DRAFT)
+        self.assertEqual(campaign.recipient_count, 1)
+        self.assertEqual(
+            [row.client_id for row in campaign.messages.all()], [client.pk]
+        )
+
+        # Activating still needs Twilio — stays a draft, shows the error.
+        response = self.client.post(
+            "/it-support/settings/message-drafts/",
+            {"action": "dispatch_send", "campaign_id": campaign.pk},
+        )
+        self.assertEqual(response.status_code, 302)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CAMPAIGN_DRAFT)
+
+        update_twilio_settings(
+            account_sid="ACtest",
+            auth_token="secret-token",
+            from_number="+14155552671",
+        )
+        with override_settings(COMMS_SEND_MODE="cron"):
+            self.client.post(
+                "/it-support/settings/message-drafts/",
+                {"action": "dispatch_send", "campaign_id": campaign.pk},
+            )
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, CAMPAIGN_QUEUED)
+
+        # Queued send can be cancelled, then deleted.
+        self.client.post(
+            "/it-support/settings/message-drafts/",
+            {"action": "cancel_send", "campaign_id": campaign.pk},
+        )
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, "cancelled")
+        self.client.post(
+            "/it-support/settings/message-drafts/",
+            {"action": "delete_send", "campaign_id": campaign.pk},
+        )
+        self.assertFalse(
+            BroadcastCampaign.objects.filter(pk=campaign.pk).exists()
+        )
+
+    def test_group_send_actions_ignore_other_campaigns(self):
+        from communications.campaigns import create_campaign
+        from communications.models import BroadcastCampaign
+
+        self.client.force_login(self.user)
+        credit_client, _ = self._credit_client("030", "OTHER SOURCE", 200, 0)
+        other = create_campaign(
+            profile=self.it,
+            body_template="Not from drafts page",
+            filters={
+                "audience_type": "credit",
+                "client_ids": [credit_client.pk],
+            },
+            channels=["sms"],
+            draft=True,
+        )
+        # Untagged campaigns are invisible to the page's send actions.
+        self.client.post(
+            "/it-support/settings/message-drafts/",
+            {"action": "delete_send", "campaign_id": other.pk},
+        )
+        self.assertTrue(BroadcastCampaign.objects.filter(pk=other.pk).exists())
+
 
 class WhatsAppCataloguePageTests(TestCase):
     def setUp(self):

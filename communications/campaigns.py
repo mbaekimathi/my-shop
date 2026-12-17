@@ -17,6 +17,8 @@ from shops.models import Shop, ShopReceipt
 
 from .twilio import bridge_state_as_dict, fetch_bridge_status
 from .constants import (
+    AUDIENCE_CREDIT,
+    AUDIENCE_TYPE_CHOICES,
     BRIDGE_STATUS_CONNECTED,
     CAMPAIGN_CANCELLED,
     CAMPAIGN_DONE,
@@ -69,13 +71,14 @@ def create_campaign(
     filters: dict | None = None,
     image: UploadedFile | None = None,
     channels: list[str] | None = None,
+    draft: bool = False,
 ) -> BroadcastCampaign:
     body = (body_template or "").strip()
     if not body and not image:
         raise ValueError("Message text or an image is required.")
 
     channels = normalize_channels(channels)
-    if CHANNEL_WHATSAPP in channels:
+    if CHANNEL_WHATSAPP in channels and not draft:
         _require_whatsapp_ready()
 
     parsed = constrain_filters_to_profile(filters, profile)
@@ -90,7 +93,7 @@ def create_campaign(
             created_by=profile,
             body_template=body,
             filters=parsed,
-            status=CAMPAIGN_QUEUED,
+            status=CAMPAIGN_DRAFT if draft else CAMPAIGN_QUEUED,
             recipient_count=len(recipients),
         )
         if image:
@@ -123,7 +126,31 @@ def create_campaign(
             ]
         )
 
+    if not draft:
+        enqueue_campaign(campaign.pk)
+    return campaign
+
+
+def dispatch_campaign(campaign_id: int) -> BroadcastCampaign:
+    """Push a saved-draft campaign onto the send queue."""
+    with transaction.atomic():
+        campaign = (
+            BroadcastCampaign.objects.select_for_update()
+            .filter(pk=campaign_id)
+            .first()
+        )
+        if campaign is None:
+            raise ValueError("Send not found.")
+        if campaign.status != CAMPAIGN_DRAFT:
+            raise ValueError("Only a saved draft can be sent this way.")
+        if campaign.messages.filter(
+            channel=CHANNEL_WHATSAPP, status=MSG_PENDING
+        ).exists():
+            _require_whatsapp_ready()
+        campaign.status = CAMPAIGN_QUEUED
+        campaign.save(update_fields=["status"])
     enqueue_campaign(campaign.pk)
+    campaign.refresh_from_db()
     return campaign
 
 
@@ -1065,6 +1092,53 @@ def campaign_as_dict(
         "messages": messages,
         "bridge": bridge_state_as_dict(),
     }
+
+
+def group_send_as_dict(campaign: BroadcastCampaign) -> dict[str, Any]:
+    """Row for the message-drafts "Group sends" list."""
+    data = campaign_as_dict(campaign, include_messages=False)
+    filters = campaign.filters or {}
+    audience = str(filters.get("audience_type") or "")
+    audience_label = dict(AUDIENCE_TYPE_CHOICES).get(
+        audience, audience.title() or "Clients"
+    )
+    bits = [audience_label]
+    payment_status = str(filters.get("payment_status") or "")
+    if payment_status == "partial":
+        bits.append("partially paid")
+    elif payment_status == "unpaid":
+        bits.append("not paid at all")
+    elif audience == AUDIENCE_CREDIT:
+        bits.append("anyone still owing")
+    date_from = str(filters.get("date_from") or "")
+    date_to = str(filters.get("date_to") or "")
+    if date_from or date_to:
+        bits.append(f"{date_from or 'start'} → {date_to or 'today'}")
+    channels = sorted(
+        {
+            str(c)
+            for c in campaign.messages.values_list(
+                "channel", flat=True
+            ).distinct()
+        }
+    )
+    pending_count = int(data.get("pending_count") or 0)
+    data["audience_label"] = audience_label
+    data["filters_label"] = " · ".join(bits)
+    data["channel_label"] = " + ".join(
+        CHANNEL_LABELS.get(c, c.title()) for c in channels
+    )
+    if campaign.status == CAMPAIGN_DRAFT:
+        data["status_label"] = "Draft"
+        data["timing_label"] = "Saved — not sent"
+    data["is_draft"] = campaign.status == CAMPAIGN_DRAFT
+    data["can_dispatch"] = campaign.status == CAMPAIGN_DRAFT
+    data["can_cancel"] = (
+        campaign.status in {CAMPAIGN_QUEUED, CAMPAIGN_SENDING}
+        and pending_count > 0
+    )
+    data["can_delete"] = campaign.status in {CAMPAIGN_DRAFT, CAMPAIGN_CANCELLED}
+    return data
 
 
 def recent_campaigns(limit: int = 10) -> list[dict[str, Any]]:

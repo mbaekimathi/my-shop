@@ -24,6 +24,9 @@ from .constants import (
     AUDIENCE_TYPE_CHOICES,
     AUDIENCE_TYPES,
     AUDIENCE_WHATSAPP,
+    PAYMENT_STATUS_PARTIAL,
+    PAYMENT_STATUS_UNPAID,
+    PAYMENT_STATUS_VALUES,
     SPEND_TIER_BOUNDS,
     SPEND_TIER_CHOICES,
     TRANSACTION_MIN_CHOICES,
@@ -44,6 +47,7 @@ class Recipient:
     group_keys: list[str] = field(default_factory=list)
     chat_id: str = ""
     destination_type: str = "contact"  # contact | group
+    balance: Decimal = Decimal("0")
 
     @property
     def first_name(self) -> str:
@@ -89,6 +93,19 @@ def _parse_item_ids(raw) -> list[int]:
         return [int(raw)]
     except (TypeError, ValueError):
         return []
+
+
+def _parse_filter_date(raw) -> str:
+    """Normalize a ``YYYY-MM-DD`` filter value; '' when not a valid date."""
+    from datetime import date as date_type
+
+    text = str(raw or "").strip()[:10]
+    if not text:
+        return ""
+    try:
+        return date_type.fromisoformat(text).isoformat()
+    except ValueError:
+        return ""
 
 
 def _item_counts_for_audience(
@@ -137,6 +154,9 @@ def _client_ids_for_items(
     shop_id: int | None,
     shop_ids: list[int] | None = None,
     outstanding_only: bool = False,
+    payment_status: str = "",
+    date_from: str = "",
+    date_to: str = "",
 ) -> set[int]:
     if not item_ids:
         return set()
@@ -146,6 +166,9 @@ def _client_ids_for_items(
             shop_id=shop_id,
             shop_ids=shop_ids,
             outstanding_only=outstanding_only,
+            payment_status=payment_status,
+            date_from=date_from,
+            date_to=date_to,
         )
         .filter(lines__item_id__in=item_ids)
         .values_list("client_id", flat=True)
@@ -336,6 +359,10 @@ def parse_filters(raw: dict | None) -> dict[str, Any]:
     if audience_type == AUDIENCE_CREDIT and raw.get("outstanding_only") is None:
         outstanding_only = True
 
+    payment_status = (raw.get("payment_status") or "").strip().lower()
+    if payment_status not in PAYMENT_STATUS_VALUES:
+        payment_status = ""
+
     return {
         "audience_type": audience_type,
         "category": categories[0] if len(categories) == 1 else "",
@@ -351,6 +378,10 @@ def parse_filters(raw: dict | None) -> dict[str, Any]:
         "client_ids": client_ids,
         "destinations": destinations,
         "outstanding_only": outstanding_only,
+        "payment_status": payment_status,
+        "date_from": _parse_filter_date(raw.get("date_from")),
+        "date_to": _parse_filter_date(raw.get("date_to")),
+        "source": str(raw.get("source") or "").strip()[:40],
     }
 
 
@@ -370,6 +401,9 @@ def _base_receipt_qs(
     shop_id: int | None = None,
     shop_ids: list[int] | None = None,
     outstanding_only: bool = False,
+    payment_status: str = "",
+    date_from: str = "",
+    date_to: str = "",
 ):
     qs = (
         ShopReceipt.objects.filter(kind__in=kinds, client_id__isnull=False)
@@ -379,8 +413,27 @@ def _base_receipt_qs(
         qs = qs.filter(shop_id=shop_id)
     elif shop_ids is not None:
         qs = qs.filter(shop_id__in=list(shop_ids))
-    if outstanding_only:
+    # partial / unpaid both imply an open balance, so they stand in for
+    # outstanding_only when set.
+    if payment_status == PAYMENT_STATUS_PARTIAL:
+        qs = qs.filter(amount_paid__gt=0, total__gt=F("amount_paid"))
+    elif payment_status == PAYMENT_STATUS_UNPAID:
+        qs = qs.filter(amount_paid__lte=0, total__gt=0)
+    elif outstanding_only:
         qs = qs.filter(total__gt=F("amount_paid"))
+    if date_from or date_to:
+        from datetime import datetime, time, timedelta
+
+        tz = timezone.get_current_timezone()
+        for raw, bound in ((date_from, "gte"), (date_to, "lt")):
+            try:
+                day = datetime.fromisoformat(str(raw)[:10]).date()
+            except ValueError:
+                continue
+            if bound == "lt":
+                day = day + timedelta(days=1)  # inclusive end of day
+            stamp = timezone.make_aware(datetime.combine(day, time.min), tz)
+            qs = qs.filter(**{f"created_at__{bound}": stamp})
     return qs
 
 
@@ -408,6 +461,9 @@ def _client_ids_for_categories(
     shop_id: int | None,
     shop_ids: list[int] | None = None,
     outstanding_only: bool = False,
+    payment_status: str = "",
+    date_from: str = "",
+    date_to: str = "",
 ) -> set[int]:
     if not categories:
         return set()
@@ -417,6 +473,9 @@ def _client_ids_for_categories(
             shop_id=shop_id,
             shop_ids=shop_ids,
             outstanding_only=outstanding_only,
+            payment_status=payment_status,
+            date_from=date_from,
+            date_to=date_to,
         )
         .filter(lines__item__category__in=categories)
         .values_list("client_id", flat=True)
@@ -587,11 +646,20 @@ def audience_summary(
 def _query_receipt_audience(f: dict[str, Any]) -> list[Recipient]:
     kinds = _receipt_kinds_for_audience(f["audience_type"])
     outstanding = bool(f.get("outstanding_only")) and f["audience_type"] == AUDIENCE_CREDIT
+    # Payment status only makes sense on credit receipts.
+    payment = (
+        (f.get("payment_status") or "")
+        if f["audience_type"] == AUDIENCE_CREDIT
+        else ""
+    )
     receipts = _base_receipt_qs(
         kinds=kinds,
         shop_id=f["shop_id"],
         shop_ids=f.get("shop_ids"),
         outstanding_only=outstanding,
+        payment_status=payment,
+        date_from=f.get("date_from") or "",
+        date_to=f.get("date_to") or "",
     )
 
     if f["categories"]:
@@ -601,6 +669,9 @@ def _query_receipt_audience(f: dict[str, Any]) -> list[Recipient]:
             shop_id=f["shop_id"],
             shop_ids=f.get("shop_ids"),
             outstanding_only=outstanding,
+            payment_status=payment,
+            date_from=f.get("date_from") or "",
+            date_to=f.get("date_to") or "",
         )
         if not client_ids:
             return []
@@ -613,6 +684,9 @@ def _query_receipt_audience(f: dict[str, Any]) -> list[Recipient]:
             shop_id=f["shop_id"],
             shop_ids=f.get("shop_ids"),
             outstanding_only=outstanding,
+            payment_status=payment,
+            date_from=f.get("date_from") or "",
+            date_to=f.get("date_to") or "",
         )
         if not item_client_ids:
             return []
@@ -632,6 +706,9 @@ def _query_receipt_audience(f: dict[str, Any]) -> list[Recipient]:
         .annotate(
             last_purchase_at=Max("created_at"),
             lifetime_spend=Coalesce(Sum("total"), Decimal("0")),
+            outstanding=Coalesce(
+                Sum(F("total") - F("amount_paid")), Decimal("0")
+            ),
             txn_count=Count("id"),
         )
         .order_by("client_id")
@@ -657,6 +734,7 @@ def _query_receipt_audience(f: dict[str, Any]) -> list[Recipient]:
             int(r["client_id"]): {
                 "last_purchase_at": r["last_purchase_at"],
                 "lifetime_spend": Decimal(r["lifetime_spend"] or 0),
+                "balance": Decimal(r["outstanding"] or 0),
             }
             for r in rows
         },
@@ -754,12 +832,16 @@ def _query_leads_audience(f: dict[str, Any]) -> list[Recipient]:
         .annotate(
             last_purchase_at=Max("created_at"),
             lifetime_spend=Coalesce(Sum("total"), Decimal("0")),
+            outstanding=Coalesce(
+                Sum(F("total") - F("amount_paid")), Decimal("0")
+            ),
         )
     )
     row_meta = {
         int(r["client_id"]): {
             "last_purchase_at": r["last_purchase_at"],
             "lifetime_spend": Decimal(r["lifetime_spend"] or 0),
+            "balance": Decimal(r["outstanding"] or 0),
         }
         for r in spend_rows
     }
@@ -845,6 +927,7 @@ def _build_recipients_from_clients(
                 group_keys=cats,
                 chat_id=f"{phone}@c.us",
                 destination_type="contact",
+                balance=Decimal(meta.get("balance") or 0),
             )
         )
     return recipients
@@ -904,6 +987,7 @@ def render_placeholders(template: str, recipient: Recipient) -> str:
         "{last_product}": recipient.last_product or "",
         "{last_purchase_date}": last_date,
         "{lifetime_spend}": spend,
+        "{balance}": f"{recipient.balance:,.2f}",
     }
     for key, value in replacements.items():
         text = text.replace(key, value)

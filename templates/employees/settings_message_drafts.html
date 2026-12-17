@@ -44,6 +44,173 @@
 
   {% include "employees/partials/message_composer.html" %}
 
+  <div class="msg-compose-grid" style="margin-top: var(--space-5);" data-group-compose>
+    <section class="msg-card">
+      <div class="msg-card-head">
+        <h3>Send to a group</h3>
+        <p>
+          A one-off message to a filtered group of clients — e.g. credit
+          clients who have only part-paid or not paid at all.
+        </p>
+      </div>
+      <form class="msg-card-body" method="post" data-group-form>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="send_group">
+
+        <div class="msg-field-grid">
+          <label class="msg-field">
+            <span>Who receives</span>
+            <select name="audience_type" data-group-audience>
+              {% for value, label in group_audience_choices %}
+              <option
+                value="{{ value }}"
+                {% if value == "credit" %}selected{% endif %}
+              >
+                {{ label }}
+              </option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="msg-field" data-group-payment>
+            <span>Payment status</span>
+            <select name="payment_status">
+              {% for value, label in payment_status_choices %}
+              <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="msg-field">
+            <span>Receipts from</span>
+            <input type="date" name="date_from">
+          </label>
+          <label class="msg-field">
+            <span>To</span>
+            <input type="date" name="date_to">
+          </label>
+          <label class="msg-field">
+            <span>Send via</span>
+            <select name="channel">
+              {% for value, label in group_channel_choices %}
+              <option value="{{ value }}">{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="msg-field">
+            <span>Status</span>
+            <select name="send_status">
+              <option value="send">Active — send now</option>
+              <option value="draft">Draft — saved, not sent</option>
+            </select>
+          </label>
+        </div>
+        <p class="msg-hint">
+          Payment status only applies to credit clients. Leave the dates
+          empty to include every matching receipt.
+        </p>
+
+        <label class="msg-field">
+          <span>Message</span>
+          <textarea
+            name="body"
+            rows="6"
+            required
+            data-group-body
+            placeholder="Hi {first_name}, a friendly reminder — you still owe {balance} on your credit account."
+          ></textarea>
+        </label>
+        <div class="msg-chips" role="group" aria-label="Insert a placeholder">
+          <span class="msg-chips-label">Insert:</span>
+          {% for token, label in group_placeholders %}
+          <button type="button" class="msg-chip" data-insert="{{ token }}">
+            {{ label }}
+          </button>
+          {% endfor %}
+        </div>
+
+        <div class="msg-actions">
+          <button type="submit" class="btn btn--primary" data-group-submit>
+            Send message
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <aside class="msg-card msg-preview" data-group-preview>
+      <div class="msg-card-head">
+        <h3>Preview</h3>
+        <p>How it looks to each client.</p>
+      </div>
+      <div class="msg-card-body">
+        <div class="msg-preview-frame">
+          <div class="msg-bubble">
+            <span data-pv-body></span>
+          </div>
+          <p class="msg-preview-meta" data-pv-meta></p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <section class="msg-card" style="margin-top: var(--space-5);">
+    <div class="msg-card-head">
+      <h3>Group sends</h3>
+      <p>One-off sends to filtered client groups. Drafts never send until you activate them.</p>
+    </div>
+    <div class="msg-card-body">
+      {% if group_sends %}
+      <ul class="pos-settings-list msg-saved-list">
+        {% for send in group_sends %}
+        <li class="pos-settings-row">
+          <div class="pos-settings-copy">
+            <strong>{{ send.filters_label }} · {{ send.channel_label }}</strong>
+            <p>{{ send.body_preview }}</p>
+            <p>{{ send.progress_label }} · {{ send.timing_label }}</p>
+          </div>
+          <span class="daraja-status-pill{% if not send.is_draft %} is-ok{% endif %}">
+            {{ send.status_label }}
+          </span>
+          {% if send.can_dispatch %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="dispatch_send">
+            <input type="hidden" name="campaign_id" value="{{ send.id }}">
+            <button type="submit" class="btn btn--ghost">Send now</button>
+          </form>
+          {% endif %}
+          {% if send.can_cancel %}
+          <form
+            method="post"
+            onsubmit="return confirm('Cancel this send?');"
+          >
+            {% csrf_token %}
+            <input type="hidden" name="action" value="cancel_send">
+            <input type="hidden" name="campaign_id" value="{{ send.id }}">
+            <button type="submit" class="btn btn--ghost">Cancel send</button>
+          </form>
+          {% endif %}
+          {% if send.can_delete %}
+          <form
+            method="post"
+            onsubmit="return confirm('Delete this send?');"
+          >
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_send">
+            <input type="hidden" name="campaign_id" value="{{ send.id }}">
+            <button type="submit" class="btn btn--ghost">Delete</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <div class="dashboard-placeholder">
+        <i data-lucide="users" aria-hidden="true"></i>
+        <p>No group sends yet — write one above.</p>
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
   <section class="msg-card" style="margin-top: var(--space-5);">
     <div class="msg-card-head">
       <h3>Saved messages</h3>
@@ -107,5 +274,5 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script src="{% static 'js/message-drafts.js' %}?v=20261125-recipients"></script>
+<script src="{% static 'js/message-drafts.js' %}?v=20261217-group-send"></script>
 {% endblock %}

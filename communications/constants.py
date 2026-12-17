@@ -120,6 +120,7 @@ PLACEHOLDERS = (
     "{last_product}",
     "{last_purchase_date}",
     "{lifetime_spend}",
+    "{balance}",
 )
 
 CATALOGUE_MESSAGE_PLACEHOLDERS = (
@@ -340,3 +341,47 @@ AUDIENCE_TYPE_CHOICES = (
 )
 
 AUDIENCE_TYPES = {value for value, _ in AUDIENCE_TYPE_CHOICES}
+
+# One-off "Send to a group" sends on the message-drafts page.
+# How much of a credit receipt the client has already paid.
+PAYMENT_STATUS_PARTIAL = "partial"
+PAYMENT_STATUS_UNPAID = "unpaid"
+
+PAYMENT_STATUS_CHOICES = (
+    ("", "Anyone still owing"),
+    (PAYMENT_STATUS_PARTIAL, "Partially paid"),
+    (PAYMENT_STATUS_UNPAID, "Not paid at all"),
+)
+
+PAYMENT_STATUS_VALUES = {value for value, _ in PAYMENT_STATUS_CHOICES if value}
+
+# Group pick list for the send-to-a-group composer (subset of the audiences).
+GROUP_AUDIENCE_CHOICES = (
+    (AUDIENCE_CREDIT, "Credit clients"),
+    (AUDIENCE_SALE, "Sales clients"),
+    (AUDIENCE_QUOTATION, "Quotation clients"),
+    (AUDIENCE_LEADS, "All client contacts"),
+)
+
+# Marks campaigns created from the message-drafts group composer.
+GROUP_SEND_SOURCE = "message_drafts"
+
+# Maps the trigger-channel select values onto send channel lists.
+GROUP_CHANNEL_MAP = {
+    TRIGGER_CHANNEL_WHATSAPP: [CHANNEL_WHATSAPP],
+    TRIGGER_CHANNEL_SMS: [CHANNEL_SMS],
+    TRIGGER_CHANNEL_MESSAGE: [CHANNEL_MESSAGE],
+    TRIGGER_CHANNEL_BOTH: [CHANNEL_WHATSAPP, CHANNEL_SMS],
+    TRIGGER_CHANNEL_ALL: [CHANNEL_WHATSAPP, CHANNEL_SMS, CHANNEL_MESSAGE],
+}
+
+# Placeholder chips for the group-send composer (services.render_placeholders).
+GROUP_MESSAGE_PLACEHOLDERS = (
+    ("{first_name}", "First name"),
+    ("{last_name}", "Last name"),
+    ("{full_name}", "Full name"),
+    ("{last_product}", "Last product"),
+    ("{last_purchase_date}", "Last purchase date"),
+    ("{lifetime_spend}", "Lifetime spend"),
+    ("{balance}", "Balance due"),
+)
