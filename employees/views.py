@@ -2754,10 +2754,26 @@ def _message_drafts_settings(request, context):
 
     profile = context["profile"]
     if request.method == "GET":
-        if request.GET.get("group_counts"):
-            return _group_send_counts(request, profile)
-        if request.GET.get("group_pdf"):
-            return _group_send_pdf(request, profile)
+        if request.GET.get("group_counts") or request.GET.get("group_pdf"):
+            try:
+                if request.GET.get("group_counts"):
+                    return _group_send_counts(request, profile)
+                return _group_send_pdf(request, profile)
+            except Exception:
+                import logging
+
+                from django.http import JsonResponse
+
+                logging.getLogger(__name__).exception(
+                    "group-send preview failed"
+                )
+                return JsonResponse(
+                    {
+                        "ok": False,
+                        "error": "Could not build the recipients preview.",
+                    },
+                    status=500,
+                )
     if request.method == "POST":
         action = (request.POST.get("action") or "").strip()
         try:
