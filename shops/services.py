@@ -8314,17 +8314,18 @@ def _session_credit_collections(*, shop_id, start, end):
         ClientCreditAccountEventKind.PAYMENT_CARD: "card",
         ClientCreditAccountEventKind.PAYMENT_TILL: "till",
     }
+    event_qs = ClientCreditAccountEvent.objects.filter(
+        shop_id=shop_id,
+        kind__in=tuple(channel_for),
+    )
+    if start is not None:
+        event_qs = event_qs.filter(occurred_at__gte=start)
+    if end is not None:
+        event_qs = event_qs.filter(occurred_at__lt=end)
     rows = []
-    for event in (
-        ClientCreditAccountEvent.objects.filter(
-            shop_id=shop_id,
-            kind__in=tuple(channel_for),
-            occurred_at__gte=start,
-            occurred_at__lt=end,
-        )
-        .select_related("receipt", "client", "actor__user")
-        .order_by("occurred_at", "pk")
-    ):
+    for event in event_qs.select_related(
+        "receipt", "client", "actor__user"
+    ).order_by("occurred_at", "pk"):
         rows.append(
             {
                 "at": event.occurred_at,
@@ -8334,15 +8335,19 @@ def _session_credit_collections(*, shop_id, start, end):
                 "event": event,
             }
         )
-    for receipt in ShopReceipt.objects.filter(
+    walkin_qs = ShopReceipt.objects.filter(
         Q(kind=ShopReceiptKind.CREDIT)
         | Q(kind=ShopReceiptKind.SALE, settled_from_credit=True),
         shop_id=shop_id,
         client__isnull=True,
         amount_paid__gt=0,
-        confirmed_payment_at__gte=start,
-        confirmed_payment_at__lt=end,
-    ):
+        confirmed_payment_at__isnull=False,
+    )
+    if start is not None:
+        walkin_qs = walkin_qs.filter(confirmed_payment_at__gte=start)
+    if end is not None:
+        walkin_qs = walkin_qs.filter(confirmed_payment_at__lt=end)
+    for receipt in walkin_qs:
         cash, mpesa, card, till = _receipt_original_tender(
             receipt.cash_amount,
             receipt.mpesa_amount,
@@ -8365,6 +8370,139 @@ def _session_credit_collections(*, shop_id, start, end):
         )
     rows.sort(key=lambda row: row["at"])
     return rows
+
+
+def credit_collection_rows(*, shop_id, start, end) -> dict:
+    """Line-level credit collections inside ``[start, end)``.
+
+    Itemises every collection — client-account PAYMENT_* events plus the
+    running paid total on client-less credits — so money that cleared a
+    credit slip can sit beside sales without counting as a sale. Shared by
+    the day session report and the analytics Sales page.
+    """
+    credit_channel_labels = {
+        "cash": "Cash",
+        "mpesa": "M-Pesa",
+        "card": "Card",
+        "till": "M-Pesa Till",
+    }
+    credit_payment_rows = []
+    credit_pay_totals = {
+        "cash": Decimal("0.00"),
+        "mpesa": Decimal("0.00"),
+        "card": Decimal("0.00"),
+        "till": Decimal("0.00"),
+    }
+    converted_receipt_ids = set()
+    for collection in _session_credit_collections(
+        shop_id=shop_id,
+        start=start,
+        end=end,
+    ):
+        receipt = collection["receipt"]
+        converted = bool(
+            receipt is not None and receipt.settled_from_credit
+        )
+        if converted:
+            converted_receipt_ids.add(receipt.pk)
+        event = collection["event"]
+        if event is not None:
+            channel = collection["channel"]
+            amount = collection["amount"]
+            credit_pay_totals[channel] += amount
+            meta = event.meta or {}
+            due_after = None
+            raw_due = meta.get("due_after")
+            if raw_due not in (None, ""):
+                try:
+                    due_after = Decimal(str(raw_due)).quantize(Decimal("0.01"))
+                except (InvalidOperation, TypeError, ValueError):
+                    due_after = None
+            collected_by = ""
+            if event.actor_id and event.actor.user_id:
+                actor_user = event.actor.user
+                collected_by = (
+                    f"{actor_user.first_name or ''} "
+                    f"{actor_user.last_name or ''}".strip()
+                    or actor_user.username
+                )
+            client_label = (
+                (event.client.full_name or "").strip()
+                if event.client_id
+                else ""
+            )
+            if not client_label and receipt is not None:
+                client_label = (receipt.client_name or "").strip()
+            credit_payment_rows.append(
+                {
+                    "at": collection["at"],
+                    "number": (
+                        receipt_tally_code(receipt)
+                        if receipt is not None
+                        else "—"
+                    ),
+                    "printed_at": (
+                        receipt.created_at if receipt is not None else None
+                    ),
+                    "client": client_label or "—",
+                    "channel": channel,
+                    "channel_label": credit_channel_labels[channel],
+                    "ref": (meta.get("mpesa_receipt_number") or "").strip(),
+                    "by": collected_by or "—",
+                    "converted": converted,
+                    "cleared": bool(meta.get("cleared")),
+                    "due_after": due_after,
+                    "amount": amount,
+                }
+            )
+            continue
+        # Client-less credit — no account events; the row is the receipt's
+        # running paid total attributed to its latest payment.
+        cash = collection["cash"]
+        mpesa = collection["mpesa"]
+        card = collection["card"]
+        till = collection.get("till", Decimal("0.00"))
+        credit_pay_totals["cash"] += cash
+        credit_pay_totals["mpesa"] += mpesa
+        credit_pay_totals["card"] += card
+        credit_pay_totals["till"] += till
+        used_channels = [
+            credit_channel_labels[key]
+            for key, value in (
+                ("cash", cash),
+                ("mpesa", mpesa),
+                ("card", card),
+                ("till", till),
+            )
+            if value > 0
+        ]
+        paid_total, due_total = _credit_paid_and_due(receipt)
+        credit_payment_rows.append(
+            {
+                "at": collection["at"],
+                "number": receipt_tally_code(receipt),
+                "printed_at": receipt.created_at,
+                "client": (receipt.client_name or "").strip() or "—",
+                "channel": "",
+                "channel_label": " + ".join(used_channels) or "—",
+                "ref": (receipt.mpesa_receipt_number or "").strip(),
+                "by": "—",
+                "converted": converted,
+                "cleared": due_total <= 0,
+                "due_after": due_total if due_total > 0 else None,
+                "amount": paid_total,
+            }
+        )
+    return {
+        "rows": credit_payment_rows,
+        "count": len(credit_payment_rows),
+        "receipts_converted": len(converted_receipt_ids),
+        "cash": credit_pay_totals["cash"],
+        "mpesa": credit_pay_totals["mpesa"],
+        "card": credit_pay_totals["card"],
+        "till": credit_pay_totals["till"],
+        "total": sum(credit_pay_totals.values(), Decimal("0.00")),
+    }
 
 
 def _session_trade_payments(*, shop_id, start, end):
@@ -9636,128 +9774,11 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
     # that settled (or part-paid) credit notes, plus collections on credits
     # with no client account. The money lands in this session's till (see the
     # money-flow row); fully paid credits converted to sales.
-    credit_channel_labels = {
-        "cash": "Cash",
-        "mpesa": "M-Pesa",
-        "card": "Card",
-        "till": "M-Pesa Till",
-    }
-    credit_payment_rows = []
-    credit_pay_totals = {
-        "cash": Decimal("0.00"),
-        "mpesa": Decimal("0.00"),
-        "card": Decimal("0.00"),
-        "till": Decimal("0.00"),
-    }
-    converted_receipt_ids = set()
-    for collection in _session_credit_collections(
+    credit_payments = credit_collection_rows(
         shop_id=session.shop_id,
         start=window["created_at__gte"],
         end=window["created_at__lt"],
-    ):
-        receipt = collection["receipt"]
-        converted = bool(
-            receipt is not None and receipt.settled_from_credit
-        )
-        if converted:
-            converted_receipt_ids.add(receipt.pk)
-        event = collection["event"]
-        if event is not None:
-            channel = collection["channel"]
-            amount = collection["amount"]
-            credit_pay_totals[channel] += amount
-            meta = event.meta or {}
-            due_after = None
-            raw_due = meta.get("due_after")
-            if raw_due not in (None, ""):
-                try:
-                    due_after = Decimal(str(raw_due)).quantize(Decimal("0.01"))
-                except (InvalidOperation, TypeError, ValueError):
-                    due_after = None
-            collected_by = ""
-            if event.actor_id and event.actor.user_id:
-                actor_user = event.actor.user
-                collected_by = (
-                    f"{actor_user.first_name or ''} "
-                    f"{actor_user.last_name or ''}".strip()
-                    or actor_user.username
-                )
-            client_label = (
-                (event.client.full_name or "").strip()
-                if event.client_id
-                else ""
-            )
-            if not client_label and receipt is not None:
-                client_label = (receipt.client_name or "").strip()
-            credit_payment_rows.append(
-                {
-                    "at": collection["at"],
-                    "number": (
-                        receipt_tally_code(receipt)
-                        if receipt is not None
-                        else "—"
-                    ),
-                    "printed_at": (
-                        receipt.created_at if receipt is not None else None
-                    ),
-                    "client": client_label or "—",
-                    "channel": channel,
-                    "channel_label": credit_channel_labels[channel],
-                    "ref": (meta.get("mpesa_receipt_number") or "").strip(),
-                    "by": collected_by or "—",
-                    "converted": converted,
-                    "cleared": bool(meta.get("cleared")),
-                    "due_after": due_after,
-                    "amount": amount,
-                }
-            )
-            continue
-        # Client-less credit — no account events; the row is the receipt's
-        # running paid total attributed to its latest payment.
-        cash = collection["cash"]
-        mpesa = collection["mpesa"]
-        card = collection["card"]
-        till = collection.get("till", Decimal("0.00"))
-        credit_pay_totals["cash"] += cash
-        credit_pay_totals["mpesa"] += mpesa
-        credit_pay_totals["card"] += card
-        credit_pay_totals["till"] += till
-        used_channels = [
-            credit_channel_labels[key]
-            for key, value in (
-                ("cash", cash),
-                ("mpesa", mpesa),
-                ("card", card),
-                ("till", till),
-            )
-            if value > 0
-        ]
-        paid_total, due_total = _credit_paid_and_due(receipt)
-        credit_payment_rows.append(
-            {
-                "at": collection["at"],
-                "number": receipt_tally_code(receipt),
-                "printed_at": receipt.created_at,
-                "client": (receipt.client_name or "").strip() or "—",
-                "channel": "",
-                "channel_label": " + ".join(used_channels) or "—",
-                "ref": (receipt.mpesa_receipt_number or "").strip(),
-                "by": "—",
-                "converted": converted,
-                "cleared": due_total <= 0,
-                "due_after": due_total if due_total > 0 else None,
-                "amount": paid_total,
-            }
-        )
-    credit_payments = {
-        "rows": credit_payment_rows,
-        "count": len(credit_payment_rows),
-        "receipts_converted": len(converted_receipt_ids),
-        "cash": credit_pay_totals["cash"],
-        "mpesa": credit_pay_totals["mpesa"],
-        "card": credit_pay_totals["card"],
-        "total": sum(credit_pay_totals.values(), Decimal("0.00")),
-    }
+    )
 
     # Pending sales printed before this session and confirmed inside it —
     # their money lands in this till, listed with the day they were printed.
@@ -10085,7 +10106,7 @@ def day_session_report_details(session, counted_statuses=None) -> dict:
     credit_collected_old = sum(
         (
             row["amount"]
-            for row in credit_payment_rows
+            for row in credit_payments["rows"]
             if row["printed_at"] is None or row["printed_at"] < win_start
         ),
         Decimal("0.00"),

@@ -15062,6 +15062,44 @@ def _credit_payment_totals_by_shop(
             paid_till_by_shop[shop_id] = entry
         else:
             paid_cash_by_shop[shop_id] = entry
+    # Client-less (walk-in) credits log no account events — their running
+    # paid total lands on confirmed_payment_at, same attribution rule as
+    # _session_credit_collections.
+    from shops.services import _receipt_original_tender
+
+    walkins = _within_created_range(
+        ShopReceipt.objects.filter(
+            Q(kind=ShopReceiptKind.CREDIT)
+            | Q(kind=ShopReceiptKind.SALE, settled_from_credit=True),
+            shop_id__in=shop_ids,
+            client__isnull=True,
+            amount_paid__gt=0,
+            confirmed_payment_at__isnull=False,
+        ),
+        start,
+        end,
+        lookup="confirmed_payment_at",
+    )
+    targets = (
+        (0, paid_cash_by_shop),
+        (1, paid_mpesa_by_shop),
+        (2, paid_card_by_shop),
+        (3, paid_till_by_shop),
+    )
+    for receipt in walkins:
+        tenders = _receipt_original_tender(
+            receipt.cash_amount,
+            receipt.mpesa_amount,
+            receipt.return_payment_events,
+            card_amount=receipt.card_amount,
+            till_amount=receipt.till_amount,
+        )
+        for idx, target in targets:
+            amount = Decimal(tenders[idx] or 0)
+            if amount <= 0:
+                continue
+            docs, running = target.get(receipt.shop_id, (0, _zero()))
+            target[receipt.shop_id] = (docs + 1, running + amount)
     return (
         paid_cash_by_shop,
         paid_mpesa_by_shop,
@@ -15114,6 +15152,48 @@ def _credit_payment_totals_by_bucket(
             paid_till_by_bucket[label] = entry
         else:
             paid_cash_by_bucket[label] = entry
+    # Client-less (walk-in) credits log no account events — their running
+    # paid total lands on confirmed_payment_at, same attribution rule as
+    # _session_credit_collections.
+    from shops.services import _receipt_original_tender
+
+    for receipt in _within_created_range(
+        ShopReceipt.objects.filter(
+            Q(kind=ShopReceiptKind.CREDIT)
+            | Q(kind=ShopReceiptKind.SALE, settled_from_credit=True),
+            shop_id__in=shop_ids,
+            client__isnull=True,
+            amount_paid__gt=0,
+            confirmed_payment_at__isnull=False,
+        ),
+        start,
+        end,
+        lookup="confirmed_payment_at",
+    ).annotate(bucket=_created_at_trunc("confirmed_payment_at", bucket_kind)).values(
+        "bucket", "cash_amount", "mpesa_amount", "card_amount", "till_amount",
+        "return_payment_events",
+    ):
+        label = _bucket_label(receipt["bucket"], bucket_kind)
+        if not label:
+            continue
+        tenders = _receipt_original_tender(
+            receipt["cash_amount"],
+            receipt["mpesa_amount"],
+            receipt["return_payment_events"],
+            card_amount=receipt["card_amount"],
+            till_amount=receipt["till_amount"],
+        )
+        for idx, target in (
+            (0, paid_cash_by_bucket),
+            (1, paid_mpesa_by_bucket),
+            (2, paid_card_by_bucket),
+            (3, paid_till_by_bucket),
+        ):
+            amount = Decimal(tenders[idx] or 0)
+            if amount <= 0:
+                continue
+            docs, running = target.get(label, (0, _zero()))
+            target[label] = (docs + 1, running + amount)
     return (
         paid_cash_by_bucket,
         paid_mpesa_by_bucket,
@@ -15868,6 +15948,128 @@ def _build_sales(filters):
             )
         ],
     }
+    if flags["credit_collections"]:
+        from shops.services import credit_collection_rows
+
+        payment_rows = []
+        pay_total = _zero()
+        pay_count = 0
+        converted_count = 0
+        for shop in shops_sorted:
+            collected = credit_collection_rows(
+                shop_id=shop.pk, start=start, end=end
+            )
+            pay_count += collected["count"]
+            pay_total += Decimal(collected["total"] or 0)
+            converted_count += collected["receipts_converted"]
+            for pay in collected["rows"]:
+                if pay["converted"]:
+                    outcome = {
+                        "kind": "status",
+                        "label": "Converted to sale",
+                        "tone": "good",
+                    }
+                elif pay["cleared"]:
+                    outcome = {
+                        "kind": "status",
+                        "label": "Paid in full",
+                        "tone": "good",
+                    }
+                else:
+                    outcome = {
+                        "kind": "status",
+                        "label": (
+                            f"Part payment — {_money_ksh(pay['due_after'])} due"
+                            if pay["due_after"] is not None
+                            else "Part payment"
+                        ),
+                        "tone": "warn",
+                    }
+                receipt_sub = pay["client"]
+                if pay["ref"]:
+                    receipt_sub += f" · Ref {pay['ref']}"
+                payment_rows.append(
+                    (
+                        pay["at"],
+                        [
+                            timezone.localtime(pay["at"]).strftime(
+                                "%d %b %Y · %H:%M"
+                            ),
+                            {"label": pay["number"], "sub": receipt_sub},
+                            shop.name,
+                            (
+                                timezone.localtime(pay["printed_at"]).strftime(
+                                    "%d %b %Y"
+                                )
+                                if pay.get("printed_at")
+                                else "—"
+                            ),
+                            pay["channel_label"],
+                            outcome,
+                            pay["by"],
+                            _money_cell(
+                                pay["amount"],
+                                title=_money_ksh(pay["amount"]),
+                            ),
+                        ],
+                    )
+                )
+        payment_rows.sort(key=lambda entry: entry[0])
+        credit_pay_table_rows = [cells for _at, cells in payment_rows]
+        if credit_pay_table_rows:
+            credit_pay_table_rows.append(
+                {
+                    "cells": [
+                        "Total",
+                        {"kind": "empty"},
+                        {"kind": "empty"},
+                        {"kind": "empty"},
+                        {"kind": "empty"},
+                        {"kind": "empty"},
+                        {"kind": "empty"},
+                        _money_cell(
+                            pay_total,
+                            tone="good",
+                            title=f"{pay_count} payments",
+                        ),
+                    ],
+                    "total_row": True,
+                }
+            )
+        footnote = (
+            f"{pay_count} payment{'s' if pay_count != 1 else ''}"
+            f" · {_money_ksh(pay_total)} received"
+        )
+        if converted_count:
+            footnote += (
+                f" · {converted_count} credit"
+                f"{'s' if converted_count != 1 else ''} converted to sales"
+            )
+        footnote += (
+            ". Money collected on credit slips — counted in the Paid"
+            " columns, not as new sales."
+        )
+        page["tables"].insert(
+            1,
+            _table(
+                "Credit payments received",
+                [
+                    "When",
+                    "Receipt",
+                    "Shop",
+                    "Printed",
+                    "Channel",
+                    "Outcome",
+                    "Collected by",
+                    {"label": "Amount", "money": True},
+                ],
+                credit_pay_table_rows,
+                empty="No credit payments received this period.",
+                footnote=footnote,
+                shop_grid=False,
+                wide=True,
+            ),
+        )
     breakdown = _sales_breakdown_table(
         filters=filters,
         shop_ids=shop_ids,

@@ -538,15 +538,17 @@ class SalesAnalyticsPaidCreditsTests(TestCase):
             for col in page["tables"][0]["columns"]
         ]
         self.assertEqual(
-            columns[:9],
+            columns[:11],
             [
                 "Shop",
                 "Cash",
                 "M-Pesa",
                 "Card",
+                "M-Pesa Till",
                 "Paid cash",
                 "Paid M-Pesa",
                 "Paid card",
+                "Paid M-Pesa Till",
                 "Paid total",
                 "Unpaid",
             ],
@@ -561,16 +563,104 @@ class SalesAnalyticsPaidCreditsTests(TestCase):
         self.assertEqual(shop_row[3]["kind"], "money")
         self.assertEqual(shop_row[3]["label"], "0")
         self.assertEqual(shop_row[4]["kind"], "money")
-        self.assertEqual(shop_row[4]["label"], "30")
+        self.assertEqual(shop_row[4]["label"], "0")
         self.assertEqual(shop_row[5]["kind"], "money")
-        self.assertEqual(shop_row[5]["label"], "50")
+        self.assertEqual(shop_row[5]["label"], "30")
         self.assertEqual(shop_row[6]["kind"], "money")
-        self.assertEqual(shop_row[6]["label"], "0")
-        self.assertEqual(shop_row[7]["amount"], "80")
-        self.assertEqual(shop_row[7]["qty"], "2")
-        self.assertEqual(shop_row[8]["amount"], "100")
-        self.assertEqual(shop_row[8]["qty"], "1")
-        self.assertEqual(shop_row[9]["amount"], "330")
+        self.assertEqual(shop_row[6]["label"], "50")
+        self.assertEqual(shop_row[7]["kind"], "money")
+        self.assertEqual(shop_row[7]["label"], "0")
+        self.assertEqual(shop_row[8]["kind"], "money")
+        self.assertEqual(shop_row[8]["label"], "0")
+        self.assertEqual(shop_row[9]["amount"], "80")
+        self.assertEqual(shop_row[9]["qty"], "2")
+        self.assertEqual(shop_row[10]["amount"], "100")
+        self.assertEqual(shop_row[10]["qty"], "1")
+        self.assertEqual(shop_row[11]["amount"], "330")
+
+    def test_credit_payments_section_lists_collections(self):
+        from django.utils import timezone
+        from employees.analytics_services import _build_sales
+        from shops.models import (
+            ClientCreditAccountEvent,
+            ClientCreditAccountEventKind,
+        )
+        from shops.services import receipt_tally_code
+
+        now = timezone.now()
+        settled = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="SALE-CREDIT-9",
+            kind=ShopReceiptKind.SALE,
+            total=Decimal("80.00"),
+            amount_paid=Decimal("80.00"),
+            cash_amount=Decimal("80.00"),
+            mpesa_amount=Decimal("0.00"),
+            payment_method=ShopPaymentMethod.CASH,
+            created_by=self.cashier,
+            client=self.client,
+            client_name=self.client.full_name,
+            settled_from_credit=True,
+            confirmed_payment_at=now,
+        )
+        ClientCreditAccountEvent.objects.create(
+            client=self.client,
+            shop=self.shop,
+            receipt=settled,
+            kind=ClientCreditAccountEventKind.PAYMENT_CASH,
+            amount=Decimal("80.00"),
+            actor=self.cashier,
+            occurred_at=now,
+            meta={"cleared": True},
+        )
+        walkin = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="CREDIT-WALKIN-9",
+            kind=ShopReceiptKind.CREDIT,
+            total=Decimal("40.00"),
+            amount_paid=Decimal("40.00"),
+            cash_amount=Decimal("40.00"),
+            mpesa_amount=Decimal("0.00"),
+            payment_method=ShopPaymentMethod.NONE,
+            created_by=self.cashier,
+            confirmed_payment_at=now,
+        )
+
+        page = _build_sales(
+            {
+                "active_shop_ids": [self.shop.pk],
+                "filter_shops": [self.shop],
+                "start": None,
+                "end": None,
+                "prev_start": None,
+                "prev_end": None,
+                "role": self.cashier.role,
+                "query": "",
+            }
+        )
+        titles = [table["title"] for table in page["tables"]]
+        self.assertEqual(titles[0], "Sales by shop")
+        self.assertEqual(titles[1], "Credit payments received")
+
+        pay_table = page["tables"][1]
+        rows = pay_table["rows"]
+        # Two collection rows plus a total row.
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(rows[-1].get("total_row"))
+        numbers = {
+            row[1]["label"] if isinstance(row, list) else row["cells"][1]["label"]
+            for row in rows[:2]
+        }
+        self.assertIn(receipt_tally_code(settled), numbers)
+        self.assertIn(receipt_tally_code(walkin), numbers)
+
+        board = {
+            tile["label"]: tile["value"]
+            for tile in page["summary_board"]["tiles"]
+        }
+        # Walk-in collection lands in the paid columns too — 80 event + 40 walk-in.
+        self.assertEqual(board["Paid cash"], "KSh 120.00")
+        self.assertEqual(board["Paid total"], "KSh 120.00")
 
 
 class SettledSaleRevenueDayTests(TestCase):

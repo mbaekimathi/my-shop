@@ -2497,7 +2497,9 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   "… now recorded as a sale" conversion notes in pay responses.
 - The session day report shows the collections as till money:
   `day_session_report_details` returns `credit_payments` (rows + per-channel
-  totals + `receipts_converted`) from the window's PAYMENT_* events,
+  totals + `receipts_converted`) from the window's PAYMENT_* events — the
+  row building lives in `credit_collection_rows` (`shops/services.py`), a
+  shared helper also used by the analytics Sales page —
   `cleared_pending` (printed + cleared timestamps per receipt) and
   `trade_payments`; `build_day_session_report_page` adds matching
   money-flow rows (Credit payments collected / Excess — cleared pending
@@ -2508,8 +2510,21 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   settlements sit under `day_report_sec_cleared` ("Cleared pending &
   settlements"). `build_shop_day_report_pdf` prints the same rows and
   tables; credit bits stay gated on `pos.enable_credit`.
+- **Analytics → Sales keeps credit money out of sales**: POS tender columns
+  zero out on `settled_from_credit` rows (their `total` still counts as a
+  doc on the paid day); the money shows in the Paid cash/M-Pesa/card/till/
+  total columns from `_credit_payment_totals_by_shop` /
+  `_credit_payment_totals_by_bucket` — both sum PAYMENT_* account events
+  AND client-less (walk-in) credit collections via `confirmed_payment_at` +
+  original tender (walk-ins log no account events; omitting them
+  undercounted Paid vs the session reports). A **"Credit payments
+  received"** table sits beside "Sales by shop" (`_build_sales`, gated on
+  the `credit_collections` flag): one row per collection from
+  `credit_collection_rows` — When / Receipt / Shop / Printed / Channel /
+  Outcome (Converted to sale · Paid in full · Part payment — X due) /
+  Collected by / Amount, sorted by payment time with a Total row.
 - Tests: `shops/tests/test_credit_settlement.py`
-  (`SettledSaleRevenueDayTests`),
+  (`SettledSaleRevenueDayTests`, `SalesAnalyticsPaidCreditsTests`),
   `shops/tests/test_day_sales_summary.py::ClearedPendingCollectionTests`.
 
 ## Receipt tally codes (dual kind codes on conversion)
