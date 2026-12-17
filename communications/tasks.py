@@ -199,6 +199,19 @@ def _send_sms_grouped(messages, *, is_cancelled) -> int:
             paced = True
             phones = [(_normalize_phone(m.phone), m) for m in chunk]
             sendable = [phone for phone, _ in phones if phone]
+            for phone, message in phones:
+                if phone:
+                    continue
+                _apply_sms_send_result(
+                    message,
+                    {
+                        "ok": False,
+                        "error": "Invalid phone number.",
+                        "retryable": False,
+                    },
+                    fallback_error="Invalid phone number.",
+                )
+                attempted += 1
             if not sendable:
                 continue
             result = send_sms(phone=",".join(dict.fromkeys(sendable)), message=body)
@@ -263,8 +276,15 @@ def _apply_sms_send_result(message, row, *, fallback_error: str) -> None:
             return
         if row is None:
             # Provider returned nothing for this recipient — keep it pending so
-            # the next queue pass (or a solo retry) can settle it.
-            locked.save(update_fields=["attempt_count", "updated_at"])
+            # the next queue pass (or a solo retry) can settle it, but cap the
+            # silent retries so an unacknowledged recipient fails eventually
+            # instead of pinning its campaign open forever.
+            if locked.attempt_count >= MAX_SEND_ATTEMPTS:
+                locked.status = MSG_FAILED
+                locked.error = "SMS provider did not acknowledge this recipient."
+            locked.save(
+                update_fields=["attempt_count", "status", "error", "updated_at"]
+            )
             return
         error = _db_safe_error(
             friendly_send_error(str(row.get("error") or fallback_error or "Send failed"))
@@ -289,10 +309,13 @@ def process_pending_queue(*, limit: int | None = None) -> dict[str, int | str]:
     budget = max(1, int(budget))
     promote_due_campaigns()
 
+    # Scan well past the per-campaign attempt budget: campaigns whose pending
+    # rows can't resolve (bad numbers, provider silence) must not starve the
+    # newer campaigns behind them — an empty/stuck campaign costs one count.
     campaigns = list(
         BroadcastCampaign.objects.filter(
             status__in=[CAMPAIGN_QUEUED, CAMPAIGN_SENDING]
-        ).order_by("id")[:20]
+        ).order_by("id")[:200]
     )
     attempted = 0
     finished = 0

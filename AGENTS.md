@@ -2885,7 +2885,8 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   Download PDF link + Share button (`data-share-wa` +
   `requisition-share.js`, loaded on this page) keep pointing at the current
   filter set — `message-drafts.js` rewrites their href / data-pdf-url /
-  wa.me text on every filter change. Both reuse `_group_send_recipients`
+  wa.me text on every filter change, and appends `client_ids=` when the
+  user ticks a subset. Both reuse `_group_send_recipients`
   (`constrain_filters_to_profile` + `query_recipients`), so counts/PDF match
   exactly what a send would target.
   The recipients PDF also shows per-branch debt: `branch_balances_for_clients`
@@ -2893,3 +2894,29 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   by client+shop (`shop__name`) summing `total − amount_paid` (positive owed
   only), and `_group_send_pdf` renders one `Owed at <shop>` column per branch
   that has owed, each with its own Total row figure.
+  The match list under the count is selectable: every row is a checked
+  `client_ids` checkbox (`data-group-list` inside the form so checked ids
+  POST natively) with a "Select all" bar (`data-group-selectbar`) — the send
+  intersects `filters.client_ids` (`_group_send_filters` reads the posted
+  getlist; `query_recipients` already intersects). An unticked subset also
+  rewrites the count line ("N selected of M · KSh X due"), the preview meta,
+  and the PDF/share `client_ids=` param; all-checked posts no narrowing, so
+  the send follows the live filters.
+
+## Comms send queue (process_comms_queue)
+- `COMMS_SEND_MODE=cron` in `.env` means `create_campaign`/`dispatch_campaign`
+  NEVER send inline — campaigns sit `queued` until a worker drains them. On
+  this machine the worker is the **"MY-SHOP Comms Queue"** Task Scheduler task
+  (every minute → `run_comms_queue.bat` → `python manage.py process_comms_queue`,
+  output appended to `logs/comms-queue.log`). If SMS/WhatsApp "aren't sending",
+  check that task first (`schtasks /query /tn "MY-SHOP Comms Queue"`) — a dead
+  worker leaves every send at `pending`/`queued` with `attempts=0`, which is
+  what a cancelled-while-queued blast looks like too.
+- Same-body SMS legs are sent in batched provider calls
+  (`_send_sms_grouped`, `SMS_BATCH_LIMIT`=50 numbers per BlessedTexts/
+  Africa's Talking request): un-normalizable numbers fail immediately
+  ("Invalid phone number"), recipients missing from the provider response
+  stay pending until `MAX_SEND_ATTEMPTS` (8) then fail, and auth/permanent
+  errors fail fast. `process_pending_queue` scans up to 200
+  queued/sending campaigns per pass so stuck campaigns can't starve newer
+  ones; per-pass send budget is `COMMS_CRON_BATCH_SIZE` (15).
