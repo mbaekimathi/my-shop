@@ -1261,6 +1261,8 @@ class WhatsAppAutomationsPageTests(TestCase):
             client_phone=client.phone_number,
             status=ShopReceiptStatus.ACTIVE,
         )
+        # Owes at one branch only — the PDF Total row must not KeyError.
+        self._credit_client("061", "ONE BRANCH", 700, 200)
 
         parsed = parse_filters(
             {

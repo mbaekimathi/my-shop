@@ -2612,7 +2612,7 @@ def _group_send_pdf(request, profile):
     )
     branch_totals = {
         name: sum(
-            (per_client[name] for per_client in branch_map.values()),
+            (per_client.get(name, Decimal("0")) for per_client in branch_map.values()),
             Decimal("0"),
         )
         for name in branches
