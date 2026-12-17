@@ -2594,10 +2594,29 @@ def _group_send_pdf(request, profile):
         GROUP_AUDIENCE_CHOICES,
         PAYMENT_STATUS_CHOICES,
     )
+    from communications.services import (
+        branch_balances_for_clients,
+        constrain_filters_to_profile,
+        query_recipients,
+    )
     from items.services import build_stock_report_pdf
 
-    recipients = _group_send_recipients(request, profile)
     filters = _group_send_filters(request)
+    parsed = constrain_filters_to_profile(filters, profile)
+    recipients = query_recipients(parsed)
+    branch_map = branch_balances_for_clients(
+        parsed, [r.client_id for r in recipients if r.client_id]
+    )
+    branches = sorted(
+        {name for per_client in branch_map.values() for name in per_client}
+    )
+    branch_totals = {
+        name: sum(
+            (per_client[name] for per_client in branch_map.values()),
+            Decimal("0"),
+        )
+        for name in branches
+    }
     audience = (filters["audience_type"] or "").strip().lower()
     audience_label = dict(GROUP_AUDIENCE_CHOICES).get(audience, "Clients")
     bits = [audience_label]
@@ -2628,24 +2647,40 @@ def _group_send_pdf(request, profile):
     total_balance = sum((r.balance for r in recipients), Decimal("0"))
     total_spend = sum((r.lifetime_spend for r in recipients), Decimal("0"))
 
-    headers = ["Client", "Phone", "Last purchase", "Balance due", "Lifetime spend"]
+    headers = (
+        ["Client", "Phone", "Last purchase"]
+        + [f"Owed at {name}" for name in branches]
+        + ["Balance due", "Lifetime spend"]
+    )
     rows = []
     for r in recipients:
         last = ""
         if r.last_purchase_at:
             last = timezone.localtime(r.last_purchase_at).strftime("%d %b %Y")
+        owed = branch_map.get(r.client_id) or {}
         rows.append(
             [
                 r.full_name or "—",
                 r.phone or "—",
                 last or "—",
+                *[
+                    f"{owed[name]:,.2f}" if owed.get(name) else ""
+                    for name in branches
+                ],
                 f"{r.balance:,.2f}",
                 f"{r.lifetime_spend:,.2f}",
             ]
         )
     if rows:
         rows.append(
-            ["Total", "", "", f"{total_balance:,.2f}", f"{total_spend:,.2f}"]
+            [
+                "Total",
+                "",
+                "",
+                *[f"{branch_totals[name]:,.2f}" for name in branches],
+                f"{total_balance:,.2f}",
+                f"{total_spend:,.2f}",
+            ]
         )
 
     company = get_company_profile()
@@ -2670,6 +2705,9 @@ def _group_send_pdf(request, profile):
         report_headers=headers,
         report_rows=rows,
         report_numeric_from=3,
+        report_col_weights=(
+            [2.2, 1.5, 1.3] + [1.3] * len(branches) + [1.4, 1.5]
+        ),
         report_table_title="Recipients",
         report_table_subtitle=f"{count} client(s) · {filters_label}",
         title_override=f"{audience_label} — client list",

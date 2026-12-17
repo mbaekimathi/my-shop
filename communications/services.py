@@ -748,6 +748,47 @@ def _query_receipt_audience(f: dict[str, Any]) -> list[Recipient]:
     )
 
 
+def branch_balances_for_clients(
+    f: dict[str, Any], client_ids: list[int]
+) -> dict[int, dict[str, Decimal]]:
+    """Per-shop outstanding (total − amount_paid) over the filtered receipts."""
+    if not client_ids:
+        return {}
+    kinds = _receipt_kinds_for_audience(f["audience_type"])
+    outstanding = (
+        bool(f.get("outstanding_only")) and f["audience_type"] == AUDIENCE_CREDIT
+    )
+    payment = (
+        (f.get("payment_status") or "")
+        if f["audience_type"] == AUDIENCE_CREDIT
+        else ""
+    )
+    rows = (
+        _base_receipt_qs(
+            kinds=kinds,
+            shop_id=f["shop_id"],
+            shop_ids=f.get("shop_ids"),
+            outstanding_only=outstanding,
+            payment_status=payment,
+            date_from=f.get("date_from") or "",
+            date_to=f.get("date_to") or "",
+        )
+        .filter(client_id__in=client_ids)
+        .values("client_id", "shop_id", "shop__name")
+        .annotate(
+            owed=Coalesce(Sum(F("total") - F("amount_paid")), Decimal("0"))
+        )
+    )
+    out: dict[int, dict[str, Decimal]] = {}
+    for row in rows:
+        owed = Decimal(row["owed"] or 0)
+        if owed <= 0:
+            continue
+        name = (row["shop__name"] or "Branch").strip() or "Branch"
+        out.setdefault(int(row["client_id"]), {})[name] = owed
+    return out
+
+
 def _query_leads_audience(f: dict[str, Any]) -> list[Recipient]:
     """All client contacts; optional product-category groups narrow the list."""
     kinds = [ShopReceiptKind.SALE, ShopReceiptKind.CREDIT, ShopReceiptKind.QUOTATION]

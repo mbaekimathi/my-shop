@@ -2873,3 +2873,8 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   wa.me text on every filter change. Both reuse `_group_send_recipients`
   (`constrain_filters_to_profile` + `query_recipients`), so counts/PDF match
   exactly what a send would target.
+  The recipients PDF also shows per-branch debt: `branch_balances_for_clients`
+  (`communications/services.py`) regroups the same filtered receipt queryset
+  by client+shop (`shop__name`) summing `total − amount_paid` (positive owed
+  only), and `_group_send_pdf` renders one `Owed at <shop>` column per branch
+  that has owed, each with its own Total row figure.

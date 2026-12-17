@@ -1225,6 +1225,65 @@ class WhatsAppAutomationsPageTests(TestCase):
         self.assertIn("client-list-credit", response["Content-Disposition"])
         self.assertTrue(response.content.startswith(b"%PDF"))
 
+    def test_branch_balances_split_owed_per_shop(self):
+        from decimal import Decimal
+
+        from communications.services import (
+            branch_balances_for_clients,
+            parse_filters,
+        )
+        from shops.models import (
+            Shop,
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptStatus,
+        )
+
+        client, _ = self._credit_client("060", "TWO BRANCH", 1000, 400)
+        other_shop = Shop.objects.create(
+            name="SECOND SHOP",
+            location="MOMBASA",
+            email="second-shop@test.local",
+            phone_number="0700000962",
+            login_code="860222",
+            password_hash="x",
+            created_by=self.it,
+        )
+        ShopReceipt.objects.create(
+            shop=other_shop,
+            receipt_number="CR-060-B",
+            kind=ShopReceiptKind.CREDIT,
+            total=Decimal("500"),
+            amount_paid=Decimal("100"),
+            created_by=self.it,
+            client=client,
+            client_name=client.full_name,
+            client_phone=client.phone_number,
+            status=ShopReceiptStatus.ACTIVE,
+        )
+
+        parsed = parse_filters(
+            {
+                "audience_type": "credit",
+                "payment_status": "",
+                "date_from": "",
+                "date_to": "",
+            }
+        )
+        balances = branch_balances_for_clients(parsed, [client.pk])
+        self.assertEqual(
+            balances[client.pk],
+            {"WA AUTO SHOP": Decimal("600"), "SECOND SHOP": Decimal("400")},
+        )
+
+        self.client.force_login(self.user)
+        response = self.client.get(
+            "/it-support/settings/message-drafts/",
+            {"group_pdf": "1", "audience_type": "credit"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
     def test_message_drafts_page_shows_group_composer(self):
         self.client.force_login(self.user)
         response = self.client.get("/it-support/settings/message-drafts/")
