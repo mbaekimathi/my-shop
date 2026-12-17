@@ -2543,6 +2543,146 @@ def _group_send_campaign(request):
     return campaign
 
 
+def _group_send_filters(request, params=None):
+    from communications.constants import GROUP_SEND_SOURCE
+
+    params = params if params is not None else request.GET
+    return {
+        "audience_type": params.get("audience_type") or "",
+        "payment_status": params.get("payment_status") or "",
+        "date_from": params.get("date_from") or "",
+        "date_to": params.get("date_to") or "",
+        "source": GROUP_SEND_SOURCE,
+    }
+
+
+def _group_send_recipients(request, profile):
+    from communications.services import (
+        constrain_filters_to_profile,
+        query_recipients,
+    )
+
+    parsed = constrain_filters_to_profile(
+        _group_send_filters(request), profile
+    )
+    return query_recipients(parsed)
+
+
+def _group_send_counts(request, profile):
+    from decimal import Decimal
+
+    recipients = _group_send_recipients(request, profile)
+    total_balance = sum((r.balance for r in recipients), Decimal("0"))
+    total_spend = sum((r.lifetime_spend for r in recipients), Decimal("0"))
+    return JsonResponse(
+        {
+            "ok": True,
+            "count": len(recipients),
+            "total_balance": f"{total_balance:,.2f}",
+            "total_spend": f"{total_spend:,.2f}",
+        }
+    )
+
+
+def _group_send_pdf(request, profile):
+    from datetime import date as date_type
+    from decimal import Decimal
+
+    from django.http import HttpResponse
+
+    from communications.constants import (
+        GROUP_AUDIENCE_CHOICES,
+        PAYMENT_STATUS_CHOICES,
+    )
+    from items.services import build_stock_report_pdf
+
+    recipients = _group_send_recipients(request, profile)
+    filters = _group_send_filters(request)
+    audience = (filters["audience_type"] or "").strip().lower()
+    audience_label = dict(GROUP_AUDIENCE_CHOICES).get(audience, "Clients")
+    bits = [audience_label]
+    payment_label = dict(PAYMENT_STATUS_CHOICES).get(
+        (filters["payment_status"] or "").strip().lower(), ""
+    )
+    if audience == "credit" and payment_label:
+        bits.append(payment_label.lower())
+    date_from = filters["date_from"]
+    date_to = filters["date_to"]
+
+    def _day_label(raw):
+        try:
+            return date_type.fromisoformat(str(raw)[:10]).strftime("%d %b %Y")
+        except ValueError:
+            return ""
+
+    from_label = _day_label(date_from)
+    to_label = _day_label(date_to)
+    if from_label or to_label:
+        period_label = f"{from_label or 'Start'} – {to_label or 'Today'}"
+        bits.append(period_label)
+    else:
+        period_label = "All dates"
+    filters_label = " · ".join(bits)
+
+    count = len(recipients)
+    total_balance = sum((r.balance for r in recipients), Decimal("0"))
+    total_spend = sum((r.lifetime_spend for r in recipients), Decimal("0"))
+
+    headers = ["Client", "Phone", "Last purchase", "Balance due", "Lifetime spend"]
+    rows = []
+    for r in recipients:
+        last = ""
+        if r.last_purchase_at:
+            last = timezone.localtime(r.last_purchase_at).strftime("%d %b %Y")
+        rows.append(
+            [
+                r.full_name or "—",
+                r.phone or "—",
+                last or "—",
+                f"{r.balance:,.2f}",
+                f"{r.lifetime_spend:,.2f}",
+            ]
+        )
+    if rows:
+        rows.append(
+            ["Total", "", "", f"{total_balance:,.2f}", f"{total_spend:,.2f}"]
+        )
+
+    company = get_company_profile()
+    company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
+    logo_path = ""
+    if getattr(company, "logo", None):
+        try:
+            logo_path = company.logo.path
+        except Exception:
+            logo_path = ""
+    pdf_bytes = build_stock_report_pdf(
+        company_name=company_name,
+        page_mode="report",
+        period_label=period_label,
+        event_filter_label=audience_label,
+        view_label="By client",
+        shop_label="All shops",
+        logo_path=logo_path,
+        company_phone=(getattr(company, "phone_number", None) or "").strip(),
+        company_email=(getattr(company, "email", None) or "").strip(),
+        company_location=(getattr(company, "location", None) or "").strip(),
+        report_headers=headers,
+        report_rows=rows,
+        report_numeric_from=3,
+        report_table_title="Recipients",
+        report_table_subtitle=f"{count} client(s) · {filters_label}",
+        title_override=f"{audience_label} — client list",
+    )
+    stamp = timezone.localtime(timezone.now()).strftime("%Y-%m-%d-%H%M")
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = (
+        f'attachment; filename="client-list-{audience or "clients"}-{stamp}.pdf"'
+    )
+    response["Content-Length"] = str(len(pdf_bytes))
+    return response
+
+
 def _message_drafts_settings(request, context):
     from communications.automations import (
         ensure_company_credit_drafts,
@@ -2575,6 +2715,11 @@ def _message_drafts_settings(request, context):
     from communications.models import BroadcastCampaign, TriggeredMessage
 
     profile = context["profile"]
+    if request.method == "GET":
+        if request.GET.get("group_counts"):
+            return _group_send_counts(request, profile)
+        if request.GET.get("group_pdf"):
+            return _group_send_pdf(request, profile)
     if request.method == "POST":
         action = (request.POST.get("action") or "").strip()
         try:
@@ -2596,15 +2741,7 @@ def _message_drafts_settings(request, context):
                 campaign = create_campaign(
                     profile=profile,
                     body_template=request.POST.get("body") or "",
-                    filters={
-                        "audience_type": request.POST.get("audience_type")
-                        or "",
-                        "payment_status": request.POST.get("payment_status")
-                        or "",
-                        "date_from": request.POST.get("date_from") or "",
-                        "date_to": request.POST.get("date_to") or "",
-                        "source": GROUP_SEND_SOURCE,
-                    },
+                    filters=_group_send_filters(request, request.POST),
                     channels=channels,
                     draft=save_draft,
                 )

@@ -2862,3 +2862,14 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `services.parse_filters` (`payment_status`, `date_from`, `date_to`,
   `source` pass-through) → `_base_receipt_qs`, threaded through
   `_query_receipt_audience` and its category/item sub-queries.
+  The same view answers two GETs for the composer: `?group_counts=1` returns
+  `{ok, count, total_balance, total_spend}` JSON (`_group_send_counts`) so
+  `message-drafts.js` can show "N clients · KSh X due" live, and
+  `?group_pdf=1` streams a branded recipients PDF (`_group_send_pdf` →
+  `build_stock_report_pdf` page_mode=report, Total row appended). The
+  Download PDF link + Share button (`data-share-wa` +
+  `requisition-share.js`, loaded on this page) keep pointing at the current
+  filter set — `message-drafts.js` rewrites their href / data-pdf-url /
+  wa.me text on every filter change. Both reuse `_group_send_recipients`
+  (`constrain_filters_to_profile` + `query_recipients`), so counts/PDF match
+  exactly what a send would target.

@@ -169,6 +169,14 @@
   const pvBody = preview?.querySelector("[data-pv-body]");
   const pvMeta = preview?.querySelector("[data-pv-meta]");
   const submitBtn = form.querySelector("[data-group-submit]");
+  const paymentSel = paymentField?.querySelector(
+    'select[name="payment_status"]'
+  );
+  const dateFrom = form.querySelector('input[name="date_from"]');
+  const dateTo = form.querySelector('input[name="date_to"]');
+  const countEl = root.querySelector("[data-group-count]");
+  const downloadLink = root.querySelector("[data-group-download]");
+  const shareLink = root.querySelector("[data-share-wa]");
 
   const sample = {
     first_name: "Kim",
@@ -188,6 +196,79 @@
         el.disabled = !credit;
       });
     }
+  }
+
+  function filterParams() {
+    const params = new URLSearchParams();
+    params.set("audience_type", audienceSel?.value || "");
+    if (paymentSel && !paymentSel.disabled && paymentSel.value) {
+      params.set("payment_status", paymentSel.value);
+    }
+    if (dateFrom?.value) params.set("date_from", dateFrom.value);
+    if (dateTo?.value) params.set("date_to", dateTo.value);
+    return params.toString();
+  }
+
+  function groupLabel() {
+    return (
+      audienceSel?.selectedOptions[0]?.textContent?.trim() || "Clients"
+    );
+  }
+
+  let lastCountText = "";
+
+  function syncShareLinks() {
+    const query = filterParams();
+    const pdfUrl = `${window.location.pathname}?group_pdf=1&${query}`;
+    if (downloadLink) downloadLink.href = pdfUrl;
+    if (shareLink) {
+      shareLink.setAttribute("data-pdf-url", pdfUrl);
+      shareLink.setAttribute(
+        "data-file-name",
+        `client-list-${audienceSel?.value || "clients"}.pdf`
+      );
+      const text = lastCountText
+        ? `${groupLabel()} — ${lastCountText}`
+        : `${groupLabel()} client list`;
+      shareLink.setAttribute("data-share-text", text);
+      shareLink.setAttribute("data-share-title", `${groupLabel()} list`);
+      shareLink.setAttribute(
+        "href",
+        `https://wa.me/?text=${encodeURIComponent(text)}`
+      );
+    }
+  }
+
+  let countTimer = null;
+  function refreshCounts() {
+    if (!countEl) {
+      syncShareLinks();
+      return;
+    }
+    window.clearTimeout(countTimer);
+    countTimer = window.setTimeout(async () => {
+      try {
+        const resp = await fetch(
+          `${window.location.pathname}?group_counts=1&${filterParams()}`,
+          { credentials: "same-origin" }
+        );
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) throw new Error("count failed");
+        const n = Number(data.count || 0);
+        const credit = (audienceSel?.value || "") === "credit";
+        const amount = credit
+          ? `KSh ${data.total_balance} due`
+          : `KSh ${data.total_spend} total spend`;
+        lastCountText = `${n} client${n === 1 ? "" : "s"} · ${amount}`;
+        countEl.textContent = n
+          ? `${lastCountText} match these filters.`
+          : "No clients match these filters.";
+      } catch (_err) {
+        lastCountText = "";
+        countEl.textContent = "Couldn't count matching clients.";
+      }
+      syncShareLinks();
+    }, 300);
   }
 
   function renderPreview() {
@@ -226,11 +307,16 @@
     });
   });
 
-  form.addEventListener("input", renderPreview);
+  form.addEventListener("input", () => {
+    renderPreview();
+    refreshCounts();
+  });
   form.addEventListener("change", () => {
     syncAudience();
     renderPreview();
+    refreshCounts();
   });
   syncAudience();
   renderPreview();
+  refreshCounts();
 })();

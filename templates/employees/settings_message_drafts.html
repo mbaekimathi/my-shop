@@ -107,6 +107,9 @@
           Payment status only applies to credit clients. Leave the dates
           empty to include every matching receipt.
         </p>
+        <p class="msg-hint" data-group-count aria-live="polite">
+          Counting matching clients…
+        </p>
 
         <label class="msg-field">
           <span>Message</span>
@@ -131,6 +134,22 @@
           <button type="submit" class="btn btn--primary" data-group-submit>
             Send message
           </button>
+          <a
+            class="btn btn--ghost"
+            data-group-download
+            href="#"
+            target="_blank"
+            rel="noopener"
+          >Download PDF</a>
+          <a
+            class="btn btn--ghost"
+            data-share-wa
+            data-pdf-url=""
+            data-file-name="client-list.pdf"
+            data-share-text=""
+            data-share-title="Client list"
+            href="#"
+          >Share</a>
         </div>
       </form>
     </section>
@@ -274,5 +293,6 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script src="{% static 'js/message-drafts.js' %}?v=20261217-group-send"></script>
+<script src="{% static 'js/requisition-share.js' %}?v=20261217-share"></script>
+<script src="{% static 'js/message-drafts.js' %}?v=20261217-group-share"></script>
 {% endblock %}

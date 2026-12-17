@@ -1185,6 +1185,58 @@ class WhatsAppAutomationsPageTests(TestCase):
         )
         self.assertTrue(BroadcastCampaign.objects.filter(pk=other.pk).exists())
 
+    def test_group_counts_endpoint(self):
+        self.client.force_login(self.user)
+        self._credit_client("040", "PARTIAL ONE", 1000, 250)
+        self._credit_client("041", "UNPAID ONE", 500, 0)
+
+        response = self.client.get(
+            "/it-support/settings/message-drafts/",
+            {
+                "group_counts": "1",
+                "audience_type": "credit",
+                "payment_status": "partial",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["total_balance"], "750.00")
+
+        response = self.client.get(
+            "/it-support/settings/message-drafts/",
+            {"group_counts": "1", "audience_type": "credit"},
+        )
+        data = response.json()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual(data["total_balance"], "1,250.00")
+
+    def test_group_pdf_download(self):
+        self.client.force_login(self.user)
+        self._credit_client("050", "PDF DEBTOR", 900, 100)
+
+        response = self.client.get(
+            "/it-support/settings/message-drafts/",
+            {"group_pdf": "1", "audience_type": "credit"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn("client-list-credit", response["Content-Disposition"])
+        self.assertTrue(response.content.startswith(b"%PDF"))
+
+    def test_message_drafts_page_shows_group_composer(self):
+        self.client.force_login(self.user)
+        response = self.client.get("/it-support/settings/message-drafts/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Send to a group")
+        self.assertContains(response, "Group sends")
+        self.assertContains(response, 'name="payment_status"')
+        self.assertContains(response, 'name="date_from"')
+        self.assertContains(response, 'name="date_to"')
+        self.assertContains(response, "Download PDF")
+        self.assertContains(response, "data-share-wa")
+
 
 class WhatsAppCataloguePageTests(TestCase):
     def setUp(self):
