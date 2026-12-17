@@ -40,6 +40,20 @@
   </div>
 </section>
 
+{% if queue_health.stalled %}
+<p class="daraja-form-message is-error" role="alert">
+  <strong>Send queue is not draining.</strong>
+  {% if queue_health.last_pass %}
+    The queue worker last ran {{ queue_health.last_pass|timesince }} ago
+  {% else %}
+    The queue worker has never run on this install
+  {% endif %}
+  — {{ queue_health.pending }} message(s) will stay Waiting until it runs again
+  (<code>python manage.py process_comms_queue</code>, every minute via
+  Task Scheduler / cron).
+</p>
+{% endif %}
+
 <section class="wa-activities" data-animate="rise" data-delay="1" data-wa-activities
   data-feed-empty="Nothing on this channel yet. Queued and sent messages will show up here."
 >

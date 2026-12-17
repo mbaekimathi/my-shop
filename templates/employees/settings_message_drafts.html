@@ -185,6 +185,19 @@
       <p>One-off sends to filtered client groups. Drafts never send until you activate them.</p>
     </div>
     <div class="msg-card-body">
+      {% if queue_health.stalled %}
+      <p class="daraja-form-message is-error" role="alert">
+        <strong>Send queue is not draining.</strong>
+        {% if queue_health.last_pass %}
+          The queue worker last ran {{ queue_health.last_pass|timesince }} ago
+        {% else %}
+          The queue worker has never run on this install
+        {% endif %}
+        — sent messages will stay Waiting until it runs again
+        (<code>python manage.py process_comms_queue</code>, every minute via
+        Task Scheduler / cron).
+      </p>
+      {% endif %}
       {% if group_sends %}
       <ul class="pos-settings-list msg-saved-list">
         {% for send in group_sends %}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 from django.conf import settings
@@ -493,6 +494,62 @@ def promote_due_campaigns() -> int:
         enqueue_campaign(campaign.pk)
         promoted += 1
     return promoted
+
+
+QUEUE_HEARTBEAT_NAME = "comms-queue.heartbeat"
+QUEUE_STALE_AFTER_SECONDS = 300
+
+
+def queue_heartbeat_path() -> Path:
+    return Path(settings.BASE_DIR) / "logs" / QUEUE_HEARTBEAT_NAME
+
+
+def queue_health() -> dict[str, Any]:
+    """
+    Liveness of the send-queue worker. 'stalled' means queued work exists but
+    no `process_comms_queue` pass has written a heartbeat recently — the UI
+    warns so campaigns don't sit 'Waiting' forever on a dead cron.
+    """
+    from datetime import datetime
+
+    mode = (getattr(settings, "COMMS_SEND_MODE", "auto") or "auto").strip().lower()
+    worker_expected = mode == "cron" or (
+        mode == "auto"
+        and not getattr(settings, "REDIS_ENABLED", False)
+        and not (
+            getattr(settings, "DEBUG", False)
+            or getattr(settings, "COMMS_INLINE_SEND", False)
+        )
+    )
+    pending = OutboundMessage.objects.filter(
+        status=MSG_PENDING,
+        campaign__status__in=[CAMPAIGN_QUEUED, CAMPAIGN_SENDING],
+    ).count()
+    last_pass = None
+    try:
+        heartbeat = queue_heartbeat_path()
+        if heartbeat.exists():
+            parsed = datetime.fromisoformat(
+                heartbeat.read_text(encoding="utf-8").strip()
+            )
+            last_pass = (
+                timezone.make_aware(parsed) if timezone.is_naive(parsed) else parsed
+            )
+    except Exception:
+        last_pass = None
+    age = (timezone.now() - last_pass).total_seconds() if last_pass else None
+    return {
+        "worker_expected": worker_expected,
+        "pending": pending,
+        "last_pass": last_pass,
+        "heartbeat_age_seconds": age,
+        "stale_after": QUEUE_STALE_AFTER_SECONDS,
+        "stalled": bool(
+            worker_expected
+            and pending
+            and (last_pass is None or age > QUEUE_STALE_AFTER_SECONDS)
+        ),
+    }
 
 
 def enqueue_campaign(campaign_id: int) -> None:

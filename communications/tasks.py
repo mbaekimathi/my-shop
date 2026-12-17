@@ -6,6 +6,7 @@ import logging
 import random
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 from celery import shared_task
 from django.conf import settings
@@ -298,11 +299,22 @@ def _apply_sms_send_result(message, row, *, fallback_error: str) -> None:
         locked.save(update_fields=["attempt_count", "status", "error", "updated_at"])
 
 
+def _touch_queue_heartbeat() -> None:
+    """Stamp the worker liveness file queue_health() reads. Never breaks a pass."""
+    try:
+        heartbeat = Path(settings.BASE_DIR) / "logs" / "comms-queue.heartbeat"
+        heartbeat.parent.mkdir(parents=True, exist_ok=True)
+        heartbeat.write_text(timezone.now().isoformat(), encoding="utf-8")
+    except Exception:
+        logger.debug("Comms queue heartbeat write failed", exc_info=True)
+
+
 def process_pending_queue(*, limit: int | None = None) -> dict[str, int | str]:
     """
     Drain queued/sending campaigns in small batches.
     Safe for cPanel cron (short PHP/Python time limits).
     """
+    _touch_queue_heartbeat()
     budget = limit
     if budget is None:
         budget = int(getattr(settings, "COMMS_CRON_BATCH_SIZE", 15) or 15)

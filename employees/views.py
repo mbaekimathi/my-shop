@@ -2757,6 +2757,7 @@ def _message_drafts_settings(request, context):
         dispatch_campaign,
         ensure_company_group_send_draft,
         group_send_as_dict,
+        queue_health,
     )
     from communications.constants import (
         CAMPAIGN_CANCELLED,
@@ -2933,6 +2934,7 @@ def _message_drafts_settings(request, context):
             "group_channel_choices": TRIGGER_CHANNEL_CHOICES,
             "group_placeholders": GROUP_MESSAGE_PLACEHOLDERS,
             "group_default_bodies": GROUP_DEFAULT_BODIES,
+            "queue_health": queue_health(),
         }
     )
     return render(request, "employees/settings_message_drafts.html", context)

@@ -50,6 +50,7 @@ from .campaigns import (
     create_catalogue_campaign,
     create_catalogue_campaign_series,
     normalize_channels,
+    queue_health,
     recent_campaigns,
     retry_failed_campaign,
 )
@@ -599,6 +600,7 @@ def marketing_activities(request, role_segment):
         ),
         "activity_filters": activity_filters,
         "activity_shops": actionable_shops_for_profile(profile),
+        "queue_health": queue_health(),
         "settings_url": settings_url,
         "module_permissions": module_capabilities(profile, "whatsapp"),
     }
