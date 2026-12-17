@@ -2547,11 +2547,16 @@ def _group_send_filters(request, params=None):
     from communications.constants import GROUP_SEND_SOURCE
 
     params = params if params is not None else request.GET
+    if hasattr(params, "getlist"):
+        client_ids = params.getlist("client_ids")
+    else:
+        client_ids = params.get("client_ids") or ""
     return {
         "audience_type": params.get("audience_type") or "",
         "payment_status": params.get("payment_status") or "",
         "date_from": params.get("date_from") or "",
         "date_to": params.get("date_to") or "",
+        "client_ids": client_ids,
         "source": GROUP_SEND_SOURCE,
     }
 
@@ -2580,6 +2585,23 @@ def _group_send_counts(request, profile):
             "count": len(recipients),
             "total_balance": f"{total_balance:,.2f}",
             "total_spend": f"{total_spend:,.2f}",
+            "recipients": [
+                {
+                    "id": r.client_id,
+                    "name": r.full_name or "—",
+                    "phone": r.phone or "",
+                    "balance": f"{r.balance:,.2f}",
+                    "spend": f"{r.lifetime_spend:,.2f}",
+                    "last_purchase": (
+                        timezone.localtime(r.last_purchase_at).strftime(
+                            "%d %b %Y"
+                        )
+                        if r.last_purchase_at
+                        else ""
+                    ),
+                }
+                for r in recipients
+            ],
         }
     )
 
@@ -2733,6 +2755,7 @@ def _message_drafts_settings(request, context):
         cancel_campaign,
         create_campaign,
         dispatch_campaign,
+        ensure_company_group_send_draft,
         group_send_as_dict,
     )
     from communications.constants import (
@@ -2740,6 +2763,7 @@ def _message_drafts_settings(request, context):
         CAMPAIGN_DRAFT,
         GROUP_AUDIENCE_CHOICES,
         GROUP_CHANNEL_MAP,
+        GROUP_DEFAULT_BODIES,
         GROUP_MESSAGE_PLACEHOLDERS,
         GROUP_SEND_SOURCE,
         MESSAGE_STATUS_CHOICES,
@@ -2860,6 +2884,7 @@ def _message_drafts_settings(request, context):
     # Keep Credit sale / follow-up and Delivery drafts in Saved messages.
     ensure_company_credit_drafts(active=True)
     ensure_company_delivery_drafts(active=True)
+    ensure_company_group_send_draft(profile)
 
     edit_id = (request.GET.get("edit") or "").strip()
     editing = (
@@ -2907,6 +2932,7 @@ def _message_drafts_settings(request, context):
             "payment_status_choices": PAYMENT_STATUS_CHOICES,
             "group_channel_choices": TRIGGER_CHANNEL_CHOICES,
             "group_placeholders": GROUP_MESSAGE_PLACEHOLDERS,
+            "group_default_bodies": GROUP_DEFAULT_BODIES,
         }
     )
     return render(request, "employees/settings_message_drafts.html", context)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -31,6 +32,8 @@ from .constants import (
     SPEND_TIER_CHOICES,
     TRANSACTION_MIN_CHOICES,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -1029,7 +1032,19 @@ def render_placeholders(template: str, recipient: Recipient) -> str:
         "{last_purchase_date}": last_date,
         "{lifetime_spend}": spend,
         "{balance}": f"{recipient.balance:,.2f}",
+        "{account_link}": "",
     }
+    if "{account_link}" in text and recipient.client_id:
+        try:
+            from shops.credit_note import client_credit_note_url
+
+            replacements["{account_link}"] = (
+                client_credit_note_url(int(recipient.client_id)) or ""
+            )
+        except Exception:
+            logger.exception(
+                "Credit account link failed for client %s", recipient.client_id
+            )
     for key, value in replacements.items():
         text = text.replace(key, value)
     return text

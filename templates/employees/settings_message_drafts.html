@@ -5,7 +5,7 @@
 
 {% block extra_css %}
 {{ block.super }}
-<link rel="stylesheet" href="{% static 'css/app/messages.css' %}?v=20261125-recipients">
+<link rel="stylesheet" href="{% static 'css/app/messages.css' %}?v=20261217-group-list">
 {% endblock %}
 
 {% block workspace_content %}
@@ -45,6 +45,7 @@
   {% include "employees/partials/message_composer.html" %}
 
   <div class="msg-compose-grid" style="margin-top: var(--space-5);" data-group-compose>
+    {{ group_default_bodies|json_script:"group-default-bodies" }}
     <section class="msg-card">
       <div class="msg-card-head">
         <h3>Send to a group</h3>
@@ -110,6 +111,14 @@
         <p class="msg-hint" data-group-count aria-live="polite">
           Counting matching clients…
         </p>
+        <div class="msg-recipient-bar" data-group-selectbar hidden>
+          <label class="msg-recipient-all">
+            <input type="checkbox" data-group-selectall checked>
+            Select all
+          </label>
+          <span class="msg-recipient-selcount" data-group-selcount></span>
+        </div>
+        <ul class="msg-recipient-list" data-group-list hidden></ul>
 
         <label class="msg-field">
           <span>Message</span>
@@ -294,5 +303,5 @@
 {% block extra_js %}
 {{ block.super }}
 <script src="{% static 'js/requisition-share.js' %}?v=20261217-share"></script>
-<script src="{% static 'js/message-drafts.js' %}?v=20261217-group-share"></script>
+<script src="{% static 'js/message-drafts.js' %}?v=20261217-group-select"></script>
 {% endblock %}

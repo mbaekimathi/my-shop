@@ -287,6 +287,97 @@
   color: var(--text-muted);
 }
 
+.msg-recipient-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  background: var(--surface-2);
+}
+
+.msg-recipient-bar .msg-recipient-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.msg-recipient-bar input,
+.msg-recipient-list .msg-recipient-check {
+  accent-color: var(--brand);
+}
+
+.msg-recipient-bar[hidden] {
+  display: none;
+}
+
+.msg-recipient-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 280px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--text-xs);
+}
+
+.msg-recipient-bar + .msg-recipient-list {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.msg-recipient-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.msg-recipient-list li:hover {
+  background: rgba(var(--teal-rgb), 0.07);
+}
+
+.msg-recipient-list li:has(input:not(:checked)) {
+  opacity: 0.55;
+}
+
+.msg-recipient-list .msg-recipient-check {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.msg-recipient-list li:last-child {
+  border-bottom: 0;
+}
+
+.msg-recipient-list .msg-recipient-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.msg-recipient-list .msg-recipient-name small {
+  color: var(--text-muted);
+}
+
+.msg-recipient-list .msg-recipient-amount {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .msg-actions {
   display: flex;
   flex-wrap: wrap;

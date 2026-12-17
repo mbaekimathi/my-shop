@@ -186,15 +186,34 @@
     last_purchase_date: "12 Dec 2026",
     lifetime_spend: "4,200.00",
     balance: "1,350.00",
+    account_link: "https://myshop.example/credit-note/AbCdEf9",
   };
 
+  const defaultsEl = document.getElementById("group-default-bodies");
+  let defaultBodies = {};
+  try {
+    defaultBodies = JSON.parse(defaultsEl?.textContent || "{}") || {};
+  } catch (_err) {
+    defaultBodies = {};
+  }
+  let lastAudience = null;
+
   function syncAudience() {
-    const credit = (audienceSel?.value || "") === "credit";
+    const aud = audienceSel?.value || "";
+    const credit = aud === "credit";
     if (paymentField) {
       paymentField.style.display = credit ? "" : "none";
       paymentField.querySelectorAll("select").forEach((el) => {
         el.disabled = !credit;
       });
+    }
+    if (body && aud !== lastAudience) {
+      const current = (body.value || "").trim();
+      const previous = (defaultBodies[lastAudience] || "").trim();
+      if (!current || current === previous) {
+        body.value = defaultBodies[aud] || "";
+      }
+      lastAudience = aud;
     }
   }
 
@@ -218,7 +237,10 @@
   let lastCountText = "";
 
   function syncShareLinks() {
-    const query = filterParams();
+    const params = new URLSearchParams(filterParams());
+    const ids = selectedIds();
+    if (ids.length) params.set("client_ids", ids.join(","));
+    const query = params.toString();
     const pdfUrl = `${window.location.pathname}?group_pdf=1&${query}`;
     if (downloadLink) downloadLink.href = pdfUrl;
     if (shareLink) {
@@ -237,6 +259,124 @@
         `https://wa.me/?text=${encodeURIComponent(text)}`
       );
     }
+  }
+
+  const listEl = root.querySelector("[data-group-list]");
+  const selectBar = root.querySelector("[data-group-selectbar]");
+  const selectAllBox = root.querySelector("[data-group-selectall]");
+  const selCountEl = root.querySelector("[data-group-selcount]");
+  let lastRecipients = [];
+  let baseCountText = "";
+
+  function money(value) {
+    return Number(value || 0).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  function checkedBoxes() {
+    return Array.from(
+      listEl?.querySelectorAll('input[name="client_ids"]:checked') || []
+    );
+  }
+
+  function selectedIds() {
+    const all = listEl?.querySelectorAll('input[name="client_ids"]') || [];
+    const checked = checkedBoxes();
+    // Treat "everything ticked" as no explicit selection so the send follows
+    // the live filters rather than a frozen id list.
+    return all.length && checked.length < all.length
+      ? checked.map((el) => el.value)
+      : [];
+  }
+
+  function syncSelection() {
+    const all =
+      listEl?.querySelectorAll('input[name="client_ids"]') || [];
+    const checked = checkedBoxes();
+    const total = all.length;
+    if (selectAllBox) {
+      selectAllBox.checked = total > 0 && checked.length === total;
+      selectAllBox.indeterminate =
+        checked.length > 0 && checked.length < total;
+    }
+    if (selCountEl) {
+      selCountEl.textContent = total
+        ? `${checked.length} of ${total} selected`
+        : "";
+    }
+    if (countEl && baseCountText) {
+      if (total && checked.length < total) {
+        const credit = (audienceSel?.value || "") === "credit";
+        const picked = new Set(checked.map((el) => el.value));
+        const sum = lastRecipients
+          .filter((r) => picked.has(String(r.id)))
+          .reduce(
+            (acc, r) =>
+              acc +
+              Number(
+                String(credit ? r.balance : r.spend).replace(/,/g, "")
+              ),
+            0
+          );
+        countEl.textContent = `${checked.length} selected of ${total} · KSh ${money(sum)}${credit ? " due" : " spend"}.`;
+      } else {
+        countEl.textContent = baseCountText;
+      }
+    }
+    if (pvMeta) {
+      const group =
+        audienceSel?.selectedOptions[0]?.textContent?.trim().toLowerCase() ||
+        "clients";
+      const via =
+        channelSel?.selectedOptions[0]?.textContent?.trim() || "WhatsApp";
+      const isDraft = statusSel?.value === "draft";
+      const when = isDraft ? "Draft — won’t send" : "Sends now";
+      const target =
+        total && checked.length < total
+          ? `${checked.length} selected`
+          : group;
+      pvMeta.textContent = `${when} · ${via} · to ${target}`;
+    }
+  }
+
+  function renderRecipientList(recipients) {
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    const credit = (audienceSel?.value || "") === "credit";
+    (recipients || []).forEach((r) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "msg-recipient-name";
+      name.textContent = r.name || "—";
+      if (r.phone) {
+        const phone = document.createElement("small");
+        phone.textContent = ` · ${r.phone}`;
+        name.appendChild(phone);
+      }
+      const amount = document.createElement("span");
+      amount.className = "msg-recipient-amount";
+      amount.textContent = credit
+        ? `KSh ${r.balance} due`
+        : `KSh ${r.spend}`;
+      if (r.id) {
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.className = "msg-recipient-check";
+        check.name = "client_ids";
+        check.value = r.id;
+        check.checked = true;
+        li.appendChild(check);
+      }
+      li.appendChild(name);
+      li.appendChild(amount);
+      listEl.appendChild(li);
+    });
+    const show = !!(recipients && recipients.length);
+    listEl.hidden = !show;
+    if (selectBar) selectBar.hidden = !show;
+    syncSelection();
   }
 
   let countTimer = null;
@@ -260,12 +400,18 @@
           ? `KSh ${data.total_balance} due`
           : `KSh ${data.total_spend} total spend`;
         lastCountText = `${n} client${n === 1 ? "" : "s"} · ${amount}`;
-        countEl.textContent = n
+        baseCountText = n
           ? `${lastCountText} match these filters.`
           : "No clients match these filters.";
+        lastRecipients = data.recipients || [];
+        countEl.textContent = baseCountText;
+        renderRecipientList(data.recipients);
       } catch (_err) {
         lastCountText = "";
-        countEl.textContent = "Couldn't count matching clients.";
+        baseCountText = "Couldn't count matching clients.";
+        lastRecipients = [];
+        countEl.textContent = baseCountText;
+        renderRecipientList([]);
       }
       syncShareLinks();
     }, 300);
@@ -283,16 +429,7 @@
       text = text.split(`{${key}}`).join(value);
     });
     pvBody.textContent = text;
-
-    if (pvMeta) {
-      const group =
-        audienceSel?.selectedOptions[0]?.textContent?.trim().toLowerCase() ||
-        "clients";
-      const via =
-        channelSel?.selectedOptions[0]?.textContent?.trim() || "WhatsApp";
-      const when = isDraft ? "Draft — won’t send" : "Sends now";
-      pvMeta.textContent = `${when} · ${via} · to ${group}`;
-    }
+    syncSelection();
   }
 
   root.querySelectorAll("[data-insert]").forEach((chip) => {
@@ -307,11 +444,32 @@
     });
   });
 
-  form.addEventListener("input", () => {
+  selectAllBox?.addEventListener("change", () => {
+    listEl
+      ?.querySelectorAll('input[name="client_ids"]')
+      .forEach((el) => {
+        el.checked = selectAllBox.checked;
+      });
+    selectAllBox.indeterminate = false;
+    syncSelection();
+    syncShareLinks();
+  });
+
+  form.addEventListener("input", (e) => {
+    if (e.target?.name === "client_ids") {
+      syncSelection();
+      syncShareLinks();
+      return;
+    }
     renderPreview();
     refreshCounts();
   });
-  form.addEventListener("change", () => {
+  form.addEventListener("change", (e) => {
+    if (e.target?.name === "client_ids") {
+      syncSelection();
+      syncShareLinks();
+      return;
+    }
     syncAudience();
     renderPreview();
     refreshCounts();

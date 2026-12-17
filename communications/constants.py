@@ -384,4 +384,21 @@ GROUP_MESSAGE_PLACEHOLDERS = (
     ("{last_purchase_date}", "Last purchase date"),
     ("{lifetime_spend}", "Lifetime spend"),
     ("{balance}", "Balance due"),
+    ("{account_link}", "Credit account link"),
 )
+
+# Prefill text for the group-send composer, keyed by audience_type. Only used
+# while the message box is untouched — any edit by the user is kept.
+GROUP_DEFAULT_BODIES = {
+    AUDIENCE_CREDIT: (
+        "Dear {first_name}, this is a friendly reminder from "
+        "*RICHCOM TECHNOLOGIES* to kindly clear your outstanding credit "
+        "balance of {balance}. Please click the link below to view your "
+        "credit details and pending payments.\n"
+        "\n"
+        "{account_link}\n"
+        "\n"
+        "Thank you for choosing Richcom Technologies. We appreciate your "
+        "continued support."
+    ),
+}

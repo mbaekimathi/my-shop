@@ -30,6 +30,8 @@ from .constants import (
     CHANNEL_SMS,
     CHANNEL_VALUES,
     CHANNEL_WHATSAPP,
+    GROUP_DEFAULT_BODIES,
+    GROUP_SEND_SOURCE,
     MSG_CANCELLED,
     MSG_FAILED,
     MSG_MANUAL_REVIEW,
@@ -129,6 +131,34 @@ def create_campaign(
     if not draft:
         enqueue_campaign(campaign.pk)
     return campaign
+
+
+def ensure_company_group_send_draft(profile) -> None:
+    """Seed the saved credit-reminder draft shown under "Group sends"."""
+    if profile is None:
+        return
+    body = (GROUP_DEFAULT_BODIES.get(AUDIENCE_CREDIT) or "").strip()
+    if not body:
+        return
+    exists = BroadcastCampaign.objects.filter(
+        filters__source=GROUP_SEND_SOURCE, body_template=body
+    ).exists()
+    if exists:
+        return
+    try:
+        create_campaign(
+            profile=profile,
+            body_template=body,
+            filters={
+                "audience_type": AUDIENCE_CREDIT,
+                "source": GROUP_SEND_SOURCE,
+            },
+            channels=[CHANNEL_WHATSAPP],
+            draft=True,
+        )
+    except ValueError:
+        # No matching clients yet — the draft seeds on a later page load.
+        pass
 
 
 def dispatch_campaign(campaign_id: int) -> BroadcastCampaign:
