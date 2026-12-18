@@ -35,7 +35,14 @@ USER_AGENT = (
 
 
 def _skipped() -> dict[str, Any]:
-    return {"ok": True, "skipped": True, "auth_failed": False, "error": "", "detail": ""}
+    return {
+        "ok": True,
+        "skipped": True,
+        "auth_failed": False,
+        "error": "",
+        "detail": "",
+        "balance": "",
+    }
 
 
 def _fail(error: str, *, auth_failed: bool = False) -> dict[str, Any]:
@@ -45,6 +52,7 @@ def _fail(error: str, *, auth_failed: bool = False) -> dict[str, Any]:
         "auth_failed": auth_failed,
         "error": (error or "")[:300],
         "detail": "",
+        "balance": "",
     }
 
 
@@ -142,6 +150,7 @@ def _verify_africas_talking(
         "auth_failed": False,
         "error": "",
         "detail": f"Account balance: {balance}" if balance else "",
+        "balance": balance,
     }
 
 
@@ -165,6 +174,7 @@ def _verify_twilio(api_key: str, api_secret: str, row=None) -> dict[str, Any]:
             "auth_failed": False,
             "error": "",
             "detail": "",
+            "balance": "",
         }
     return _fail(
         check.get("error") or "Twilio rejected these credentials.",
@@ -193,7 +203,8 @@ def _verify_blessed_texts(api_key: str, api_base_url: str = "") -> dict[str, Any
             "skipped": False,
             "auth_failed": False,
             "error": "",
-            "detail": f"SMS balance: {balance}" if balance else "",
+            "detail": f"{balance} SMS left" if balance else "",
+            "balance": balance,
         }
     return _fail(
         str(payload.get("status_desc") or f"BlessedTexts status {code}"),

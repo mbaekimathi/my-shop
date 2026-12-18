@@ -673,6 +673,47 @@ class SmsSettingsPageTests(TestCase):
         self.assertTrue(data["connected"])
         self.assertIn("350", data["message"])
 
+    def test_sms_balance_action_returns_credits(self):
+        from unittest.mock import patch
+
+        from shops.services import update_sms_settings
+
+        update_sms_settings(
+            provider="blessed_texts", api_key="bt-key", sender_id="23107"
+        )
+        self.client.force_login(self.user)
+        with patch(
+            "communications.sms.urlopen",
+            lambda request, timeout=30: FakeJsonResponse(
+                b'{"status_code":"1000","balance":"425"}'
+            ),
+        ):
+            response = self.client.post(
+                "/it-support/settings/sms/",
+                {"action": "sms_balance"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["connected"])
+        self.assertEqual(data["balance"], "425")
+        self.assertIn("425 SMS left", data["detail"])
+        self.assertEqual(data["sms_provider_label"], "BlessedTexts")
+        self.assertEqual(data["sms_sender_id"], "23107")
+
+    def test_sms_settings_page_has_balance_slot_when_connected(self):
+        from shops.services import update_sms_settings
+
+        update_sms_settings(
+            provider="blessed_texts", api_key="bt-key", sender_id="23107"
+        )
+        self.client.force_login(self.user)
+        response = self.client.get("/it-support/settings/sms/")
+        self.assertContains(response, "data-comms-sms-autocheck")
+        self.assertContains(response, "data-comms-sms-balance")
+
     def test_send_sms_blessed_texts(self):
         import json
         from unittest.mock import patch

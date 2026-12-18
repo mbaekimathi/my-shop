@@ -34,6 +34,32 @@
     }
   }
 
+  function fillSmsBalance(detail) {
+    root.querySelectorAll("[data-comms-sms-balance]").forEach((el) => {
+      el.textContent = detail ? ` — ${detail}` : "";
+    });
+  }
+
+  function renderSmsStatus(providerLabel, senderId, detail) {
+    const el = root.querySelector("[data-comms-sms-status]");
+    if (!el) return;
+    el.textContent = "";
+    const pill = document.createElement("span");
+    pill.className = "daraja-status-pill is-ok";
+    pill.textContent = "Connected";
+    el.appendChild(pill);
+    const em = document.createElement("em");
+    const parts = [];
+    if (providerLabel) parts.push(providerLabel);
+    if (senderId) parts.push(`sender ID ${senderId}`);
+    em.textContent = parts.length ? `${parts.join(" — ")}.` : "";
+    const balance = document.createElement("span");
+    balance.setAttribute("data-comms-sms-balance", "");
+    em.appendChild(balance);
+    el.appendChild(em);
+    fillSmsBalance(detail);
+  }
+
   async function postSettings(body) {
     const response = await fetch(window.location.pathname, {
       method: "POST",
@@ -84,13 +110,17 @@
             "Enter a sender name, then save."
           );
         } else if (kind === "sms") {
-          setStatus(
-            "[data-comms-sms-status]",
-            Boolean(data.has_sms_credentials),
-            "Enter API key and sender ID, then save.",
-            "Connected",
-            "Not connected"
-          );
+          if (data.has_sms_credentials) {
+            renderSmsStatus(data.sms_provider_label, data.sms_sender_id, data.detail);
+          } else {
+            setStatus(
+              "[data-comms-sms-status]",
+              false,
+              "Enter API key and sender ID, then save.",
+              "Connected",
+              "Not connected"
+            );
+          }
         }
         showFormMessage(form, data.message || "API settings saved.");
       } catch (error) {
@@ -140,7 +170,7 @@
         body.set("action", "test_sms_connection");
         const data = await postSettings(body);
         if (data.connected) {
-          setStatus("[data-comms-sms-status]", true, "", "Connected");
+          renderSmsStatus(data.sms_provider_label, data.sms_sender_id, data.detail);
         } else if (!data.skipped) {
           setStatus(
             "[data-comms-sms-status]",
@@ -158,4 +188,22 @@
       }
     });
   });
+
+  async function refreshSmsBalance() {
+    if (
+      !root.hasAttribute("data-comms-sms-autocheck") ||
+      !root.querySelector("[data-comms-sms-balance]")
+    ) {
+      return;
+    }
+    try {
+      const data = await postSettings(
+        new URLSearchParams({ action: "sms_balance" })
+      );
+      fillSmsBalance(data.detail || "");
+    } catch (error) {
+      fillSmsBalance("");
+    }
+  }
+  refreshSmsBalance();
 })();

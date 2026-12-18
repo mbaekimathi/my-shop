@@ -1619,6 +1619,7 @@ def communications_settings_as_dict(
         "has_twilio_credentials": row.has_twilio_credentials(),
         "has_whatsapp_credentials": row.has_twilio_credentials(),
         "sms_provider": row.sms_provider or SmsProvider.AFRICAS_TALKING,
+        "sms_provider_label": dict(SmsProvider.choices).get(row.sms_provider, ""),
         "sms_sender_id": row.sms_sender_id or "",
         "sms_api_base_url": row.sms_api_base_url or "",
         "sms_api_key_set": bool((row.sms_api_key or "").strip()),

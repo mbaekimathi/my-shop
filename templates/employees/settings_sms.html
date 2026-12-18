@@ -9,6 +9,7 @@
   class="item-panel item-panel--dense"
   data-animate="rise"
   data-comms-settings
+  {% if comms.has_sms_credentials %}data-comms-sms-autocheck{% endif %}
 >
   <header class="item-panel-head">
     <div class="item-panel-head-top">
@@ -66,7 +67,7 @@
         <div class="daraja-status" data-comms-sms-status>
           {% if comms.has_sms_credentials %}
           <span class="daraja-status-pill is-ok">Connected</span>
-          <em>{{ sms_provider_label }} — sender ID {{ comms.sms_sender_id }}.</em>
+          <em>{{ sms_provider_label }} — sender ID {{ comms.sms_sender_id }}.<span data-comms-sms-balance></span></em>
           {% else %}
           <span class="daraja-status-pill">Not connected</span>
           <em>Enter your provider credentials, then save or test the connection.</em>
@@ -157,6 +158,15 @@
         </div>
       </form>
       {% if comms.sms_credentials_from_env %}
+      <div class="daraja-status">
+        {% if comms.has_sms_credentials %}
+        <span class="daraja-status-pill is-ok">Connected</span>
+        <em>{{ sms_provider_label }} — sender ID {{ comms.sms_sender_id }}.<span data-comms-sms-balance></span></em>
+        {% else %}
+        <span class="daraja-status-pill">Not connected</span>
+        <em>Set SMS_* credentials in server .env.</em>
+        {% endif %}
+      </div>
       <p class="daraja-help">
         SMS uses <code>SMS_PROVIDER</code>, <code>SMS_API_KEY</code>, <code>SMS_SENDER_ID</code>, and optional
         <code>SMS_API_SECRET</code> / <code>SMS_API_BASE_URL</code> in server <code>.env</code>.
@@ -169,5 +179,5 @@
 
 {% block extra_js %}
 {{ block.super }}
-<script src="{% static 'js/communications-settings.js' %}?v=5"></script>
+<script src="{% static 'js/communications-settings.js' %}?v=20261218-sms-balance"></script>
 {% endblock %}

@@ -3146,10 +3146,31 @@ def _company_sms_settings(request, context):
                         "connected": connected,
                         "skipped": bool(check.get("skipped")),
                         "message": message,
+                        "detail": check.get("detail") or "",
+                        "sms_provider_label": dict(SmsProvider.choices).get(
+                            _posted("sms_provider", row.sms_provider), ""
+                        ),
+                        "sms_sender_id": _posted("sms_sender_id", row.sms_sender_id),
                     }
                 )
             (messages.success if connected else messages.error)(request, message)
             return redirect(request.path)
+
+        if action == "sms_balance":
+            check = _check_credentials()
+            return JsonResponse(
+                {
+                    "ok": True,
+                    "connected": bool(check.get("ok")) and not check.get("skipped"),
+                    "skipped": bool(check.get("skipped")),
+                    "detail": check.get("detail") or "",
+                    "balance": check.get("balance") or "",
+                    "sms_provider_label": dict(SmsProvider.choices).get(
+                        row.sms_provider, ""
+                    ),
+                    "sms_sender_id": row.sms_sender_id or "",
+                }
+            )
 
         if action == "save_sms_settings":
             try:
@@ -3185,6 +3206,7 @@ def _company_sms_settings(request, context):
                         "ok": True,
                         "message": message,
                         "connected": bool(check.get("ok")) and not check.get("skipped"),
+                        "detail": check.get("detail") or "",
                         **communications_settings_as_dict(row),
                     }
                 )

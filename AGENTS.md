@@ -2903,6 +2903,18 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   and the PDF/share `client_ids=` param; all-checked posts no narrowing, so
   the send follows the live filters.
 
+## SMS settings page — live balance
+- `/<role>/settings/sms/` shows the provider credit balance on the "Connected"
+  line: `verify_sms_credentials` (`communications/sms.py`) returns `detail` +
+  raw `balance` ("N SMS left" for BlessedTexts via
+  `/api/sms/v1/credit-balance`; "Account balance: KES …" for Africa's Talking;
+  blank for Twilio/Custom). Page GET never pings the provider — when
+  `comms.has_sms_credentials` the template renders `data-comms-sms-autocheck`
+  + a `data-comms-sms-balance` span, and `communications-settings.js`
+  auto-POSTs `action=sms_balance` (probe of the *stored*/env creds only) and
+  fills " — N SMS left". Save/test-connection responses carry the same
+  `detail` so `renderSmsStatus` rewrites the status line live.
+
 ## Comms send queue (process_comms_queue)
 - `COMMS_SEND_MODE=cron` in `.env` means `create_campaign`/`dispatch_campaign`
   NEVER send inline — campaigns sit `queued` until a worker drains them. On
