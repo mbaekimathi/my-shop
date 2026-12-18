@@ -2912,6 +2912,13 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   check that task first (`schtasks /query /tn "MY-SHOP Comms Queue"`) — a dead
   worker leaves every send at `pending`/`queued` with `attempts=0`, which is
   what a cancelled-while-queued blast looks like too.
+- On the **hosted (cPanel) install** the worker is a per-minute cron running
+  `run_comms_queue.sh` (auto-detects the `~/virtualenv/...` Python the same way
+  `deploy.sh` does): `* * * * * bash /home/<user>/<app>/run_comms_queue.sh`.
+  `queue_health()` calls the queue `stalled` when pending rows exist but no
+  `logs/comms-queue.heartbeat` was written within `QUEUE_STALE_AFTER_SECONDS`
+  (300s) — "never run on this install" means the cron was never set up there;
+  a `*/5`-minimum host cron can flap the warning at the 300s boundary.
 - Same-body SMS legs are sent in batched provider calls
   (`_send_sms_grouped`, `SMS_BATCH_LIMIT`=50 numbers per BlessedTexts/
   Africa's Talking request): un-normalizable numbers fail immediately
