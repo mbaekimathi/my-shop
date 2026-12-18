@@ -3195,6 +3195,7 @@ def _table(
     shop_grid=None,
     *,
     searchable=False,
+    server_search=False,
     table_class="",
     card_class="",
     section="",
@@ -3218,6 +3219,7 @@ def _table(
         "hint_tone": hint_tone,
         "shop_grid": bool(shop_grid),
         "searchable": bool(searchable),
+        "server_search": bool(server_search),
         "table_class": (table_class or "").strip(),
         "card_class": (card_class or "").strip(),
         "section": section,
@@ -3910,6 +3912,7 @@ def build_analytics_page(*, profile, request, section_slug: str = "overview") ->
     page = _apply_pos_visibility(builders[section["slug"]](filters), filters["pos_flags"])
     if section["slug"] in ANALYTICS_LIST_TABLE_SECTIONS:
         page["list_table_layout"] = True
+    page.setdefault("search_query", filters["search_query"])
     return {
         **filters,
         "section": section,
@@ -17036,6 +17039,7 @@ def _build_stock(filters):
                 ),
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--stock",
                 pager=stock_pager,
             )
@@ -20344,6 +20348,7 @@ def _build_clients(filters):
                 footnote=footnote,
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 pager=client_pager,
             )
         ],
@@ -21571,6 +21576,7 @@ def _build_suppliers(filters):
                 footnote=spec["footnote"],
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--suppliers",
                 pager=supplied_pager,
             )
@@ -21630,6 +21636,7 @@ def _build_suppliers(filters):
                 footnote=spec["footnote"],
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--suppliers",
                 pager=shelf_supplied_pager,
             )
@@ -21716,6 +21723,7 @@ def _build_suppliers(filters):
                 footnote=spec["footnote"],
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--suppliers",
                 pager=supplied_pager,
             )
@@ -21746,6 +21754,7 @@ def _build_suppliers(filters):
                 footnote=spec["footnote"],
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--suppliers",
                 pager=view_pager,
             )
@@ -21780,6 +21789,7 @@ def _build_suppliers(filters):
                 footnote=spec["footnote"],
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--suppliers",
                 pager=view_pager,
             )
@@ -21815,6 +21825,7 @@ def _build_suppliers(filters):
                 footnote=spec["footnote"],
                 shop_grid=True,
                 searchable=True,
+                server_search=True,
                 table_class="ax-table--suppliers",
                 pager=merged_pager,
             )

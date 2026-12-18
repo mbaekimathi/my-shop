@@ -15,7 +15,7 @@
             placeholder="{% firstof table.search_placeholder page.search_placeholder 'Search…' %}"
             aria-label="{% firstof table.search_placeholder page.search_placeholder 'Search' %}"
             data-ax-table-search
-            {% if table.pager %}data-ax-server-search title="Enter searches all {{ table.pager.total }} rows"{% endif %}
+            {% if table.server_search %}data-ax-server-search title="Type to search every row across all pages"{% endif %}
             autocomplete="off"
           >
         </label>

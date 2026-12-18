@@ -730,6 +730,16 @@
     });
 
     const searches = [...root.querySelectorAll("[data-ax-table-search]")];
+    // After a live server search reload, put the caret back in the box
+    // the user was typing in (tracked by its index on the page).
+    const SEARCH_FOCUS_KEY = "axSearchFocus";
+    let wantsSearchFocus = "";
+    try {
+      wantsSearchFocus = sessionStorage.getItem(SEARCH_FOCUS_KEY) || "";
+      sessionStorage.removeItem(SEARCH_FOCUS_KEY);
+    } catch (err) {
+      /* sessionStorage unavailable */
+    }
     searches.forEach((search, index) => {
       const scope = search.closest(".ax-card") || root;
       const rows = [...scope.querySelectorAll(".ax-table tbody tr")];
@@ -773,8 +783,9 @@
         if (pendingGroup) pendingGroup.hidden = true;
         if (emptyNote) emptyNote.hidden = visible > 0 || !q;
       };
+      const serverSearch = search.hasAttribute("data-ax-server-search");
       const submitServerSearch = () => {
-        if (!search.hasAttribute("data-ax-server-search")) return false;
+        if (!serverSearch) return false;
         try {
           const url = new URL(window.location.href);
           const q = (search.value || "").trim();
@@ -782,6 +793,9 @@
           else url.searchParams.delete("q");
           url.searchParams.delete("page");
           if (url.toString() !== window.location.href) {
+            try {
+              sessionStorage.setItem(SEARCH_FOCUS_KEY, String(index));
+            } catch (err) {}
             window.location.href = url.toString();
           }
         } catch (err) {
@@ -789,10 +803,29 @@
         }
         return true;
       };
+      const serverQuery = () => {
+        try {
+          return (
+            new URL(window.location.href).searchParams.get("q") || ""
+          ).trim();
+        } catch (err) {
+          return "";
+        }
+      };
       let timer = 0;
+      let serverTimer = 0;
       search.addEventListener("input", () => {
         window.clearTimeout(timer);
         timer = window.setTimeout(filterRows, 80);
+        if (!serverSearch) return;
+        window.clearTimeout(serverTimer);
+        serverTimer = window.setTimeout(() => {
+          // Matches on other pages aren't in the DOM — once typing
+          // pauses, let the server filter the full table.
+          if ((search.value || "").trim() !== serverQuery()) {
+            submitServerSearch();
+          }
+        }, 550);
       });
       search.addEventListener("search", () => {
         // Cleared via the × affordance — drop the server filter too.
@@ -806,6 +839,13 @@
         }
       });
       filterRows();
+      if (serverSearch && wantsSearchFocus === String(index)) {
+        search.focus();
+        try {
+          const end = search.value.length;
+          search.setSelectionRange(end, end);
+        } catch (err) {}
+      }
 
       // Keep PDF print/download links in sync with the first on-page search filter.
       if (index > 0) return;
