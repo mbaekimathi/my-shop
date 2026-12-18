@@ -5858,8 +5858,10 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
     balance = _zero()
     open_count = 0
     total_paid = _zero()
+    grand_total = _zero()
     shop_ids_seen: set[int] = set()
     rows = []
+    item_rows = []
     for row in receipts:
         cashier = ""
         if row.created_by and row.created_by.user:
@@ -5889,11 +5891,37 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
         due = _due_amount(total, paid)
         balance += due
         total_paid += paid
+        grand_total += total
         if row.shop_id:
             shop_ids_seen.add(row.shop_id)
         if due > 0:
             open_count += 1
         status = _payment_status_for_due(due, paid)
+        when_label = ""
+        date_label = ""
+        if row.created_at:
+            local_when = timezone.localtime(row.created_at)
+            when_label = local_when.strftime("%d %b %Y · %H:%M")
+            date_label = local_when.strftime("%d %b %Y")
+        shop_name = row.shop.name if row.shop else "—"
+        for line in lines:
+            item_rows.append(
+                {
+                    "date": date_label or "—",
+                    "when_label": when_label or "—",
+                    "receipt": row.receipt_number,
+                    "shop": shop_name,
+                    "item": line["name"],
+                    "qty": line["qty"],
+                    "unit": line["unit"],
+                    "total": line["total"],
+                    "status": status,
+                    "search_text": (
+                        f"{date_label} {when_label} {row.receipt_number} "
+                        f"{shop_name} {line['name']} {status}"
+                    ).strip(),
+                }
+            )
         pay_by = ""
         pay_by_raw = ""
         pay_by_overdue = False
@@ -5907,7 +5935,7 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
                 "pay_kind": "credit",
                 "pay_id": row.pk,
                 "number": row.receipt_number,
-                "shop": row.shop.name if row.shop else "—",
+                "shop": shop_name,
                 "status": status,
                 "status_tone": _status_tone(status),
                 "total": _money_ksh(total),
@@ -5917,6 +5945,8 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
                 "can_pay": due > 0,
                 "can_manage": True,
                 "when": row.created_at,
+                "when_label": when_label,
+                "date_label": date_label,
                 "pay_by": pay_by,
                 "pay_by_raw": pay_by_raw,
                 "pay_by_overdue": pay_by_overdue,
@@ -5973,12 +6003,20 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
         follow_up = client.credit_follow_up_date.strftime("%d %b %Y")
         follow_up_raw = client.credit_follow_up_date.isoformat()
         follow_up_overdue = balance > 0 and client.credit_follow_up_date < today
+    raw_query = ""
+    if request is not None:
+        getter = getattr(request, "GET", None)
+        raw_query = getter.urlencode() if getter is not None else ""
+    download_href = _pdf_download_href(raw_query)
     return {
         "client": client,
         "balance": _money_ksh(balance),
         "balance_raw": str(balance),
+        "credit_total": _money_ksh(grand_total),
+        "paid_total": _money_ksh(total_paid),
         "credit_count": open_count,
         "receipt_count": len(rows),
+        "item_count": len(item_rows),
         "follow_up": follow_up,
         "follow_up_raw": follow_up_raw,
         "follow_up_overdue": follow_up_overdue,
@@ -5991,10 +6029,17 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
             period_label=period_label,
         ),
         "rows": rows,
+        "item_rows": item_rows,
         "ledger_title": "Credit receipts",
+        "items_title": "Items bought",
         "empty_message": (
             f"No credit receipts for this client {empty_scope} ({period_label})."
         ),
+        "items_empty_message": (
+            f"No items on credit receipts for this client {empty_scope} "
+            f"({period_label})."
+        ),
+        "download_href": download_href,
         "account_kind": "credit",
         "account_id": client.pk,
         "can_pay": balance > 0,
@@ -6943,6 +6988,197 @@ def client_transactions_pdf_response(*, account: dict):
     name = slugify(client.full_name or "client") or "client"
     kind = account.get("receipt_kind") or "all"
     filename = f"client-{name}-transactions-{kind}-{stamp}.pdf"
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    response["Content-Length"] = str(len(pdf_bytes))
+    return response
+
+
+def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = "") -> bytes:
+    """Landscape A4 PDF of one client's credit account."""
+    client = account["client"]
+    brand = (company_name or "MY-SHOP").strip() or "MY-SHOP"
+    period_label = account.get("report_period_label") or "All time"
+    shop_label = (
+        account.get("shop_filter_label")
+        or account.get("scope_hint")
+        or "All shops"
+    )
+    phone = (client.phone_number or "").strip()
+    client_label = client.full_name + (f" · {phone}" if phone else "")
+    audit = audit or {}
+    receipt_count = int(account.get("receipt_count") or 0)
+
+    receipt_rows = [
+        [
+            row.get("number") or "—",
+            row.get("shop") or "—",
+            str(row.get("item_count") or 0),
+            row.get("status") or "—",
+            row.get("total") or "—",
+            row.get("paid") or "—",
+            row.get("due") or "—",
+            row.get("pay_by") or "—",
+            row.get("when_label") or "—",
+            row.get("cashier") or "—",
+        ]
+        for row in account.get("rows") or []
+    ]
+    receipt_rows.append(
+        {
+            "kind": "total",
+            "cells": [
+                f"Total · {receipt_count} "
+                f"receipt{'' if receipt_count == 1 else 's'}",
+                "",
+                "",
+                "",
+                account.get("credit_total") or "—",
+                account.get("paid_total") or "—",
+                account.get("balance") or "—",
+                "",
+                "",
+                "",
+            ],
+        }
+    )
+
+    activity_rows = [
+        [
+            row.get("when_label") or "—",
+            row.get("kind_label") or "—",
+            row.get("receipt_number") or "—",
+            row.get("shop") or "—",
+            row.get("amount") or "—",
+            row.get("actor") or "—",
+        ]
+        for row in audit.get("rows") or []
+    ]
+
+    item_rows = [
+        [
+            row.get("date") or "—",
+            row.get("receipt") or "—",
+            row.get("item") or "—",
+            row.get("shop") or "—",
+            str(row.get("qty") or 0),
+            row.get("unit") or "—",
+            row.get("total") or "—",
+        ]
+        for row in account.get("item_rows") or []
+    ]
+
+    return _analytics_report_pdf(
+        title=f"Credit account · {client.full_name}",
+        subtitle=(
+            f"{client_label} — credit receipts, account activity, "
+            "and items bought."
+        ),
+        brand=brand,
+        meta_lines=[shop_label, period_label],
+        kpi_cards=_summary_board_kpi_cards(account.get("summary_board") or {}),
+        sections=[
+            {
+                "kicker": "CREDIT ACCOUNT",
+                "title": account.get("ledger_title") or "Credit receipts",
+                "headers": [
+                    "Receipt",
+                    "Shop",
+                    "Items",
+                    "Status",
+                    "Total",
+                    "Paid",
+                    "Due",
+                    "Pay by",
+                    "When",
+                    "Cashier",
+                ],
+                "aligns": [
+                    "left",
+                    "left",
+                    "right",
+                    "left",
+                    "right",
+                    "right",
+                    "right",
+                    "left",
+                    "left",
+                    "left",
+                ],
+                "widths": [0.10, 0.12, 0.05, 0.07, 0.10, 0.10, 0.10, 0.09, 0.13, 0.14],
+                "rows": receipt_rows,
+                "empty": (
+                    account.get("empty_message") or "No credit receipts found."
+                ),
+            },
+            {
+                "kicker": "TRANSACTIONS",
+                "title": "Payments & account changes",
+                "headers": [
+                    "When",
+                    "Transaction",
+                    "Receipt",
+                    "Shop",
+                    "Amount",
+                    "By",
+                ],
+                "aligns": ["left", "left", "left", "left", "right", "left"],
+                "widths": [0.17, 0.22, 0.13, 0.15, 0.12, 0.21],
+                "rows": activity_rows,
+                "empty": (
+                    audit.get("empty_message")
+                    or "No credit payments or account changes recorded yet."
+                ),
+            },
+            {
+                "kicker": "ITEMS BOUGHT",
+                "title": account.get("items_title") or "Items bought",
+                "headers": [
+                    "Date",
+                    "Receipt",
+                    "Item",
+                    "Shop",
+                    "Qty",
+                    "Unit",
+                    "Total",
+                ],
+                "aligns": [
+                    "left",
+                    "left",
+                    "left",
+                    "left",
+                    "right",
+                    "right",
+                    "right",
+                ],
+                "widths": [0.14, 0.13, 0.28, 0.15, 0.07, 0.11, 0.12],
+                "rows": item_rows,
+                "empty": account.get("items_empty_message") or "No items found.",
+            },
+        ],
+        footer_note=(
+            f"{brand} · Client credit account · {client_label} · "
+            f"{shop_label} · {period_label}"
+        ),
+    )
+
+
+def client_credit_pdf_response(*, account: dict, audit=None):
+    """PDF download for one client's credit account."""
+    from django.http import HttpResponse
+    from django.utils.text import slugify
+
+    from shops.services import get_company_profile
+
+    company = get_company_profile()
+    company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
+    pdf_bytes = build_client_credit_pdf(
+        account=account, audit=audit, company_name=company_name
+    )
+    client = account["client"]
+    stamp = timezone.localtime().strftime("%Y%m%d-%H%M")
+    name = slugify(client.full_name or "client") or "client"
+    filename = f"client-{name}-credit-account-{stamp}.pdf"
     response = HttpResponse(pdf_bytes, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Content-Length"] = str(len(pdf_bytes))

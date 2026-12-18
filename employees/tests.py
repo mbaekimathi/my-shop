@@ -3943,6 +3943,58 @@ class ClientCreditAccountTableTests(TestCase):
         self.assertTrue(pdf_response.content.startswith(b"%PDF"))
         self.assertGreater(len(pdf_response.content), 500)
 
+    def test_client_credit_account_items_and_pdf_download(self):
+        from django.test import RequestFactory
+
+        from employees.analytics_services import (
+            build_client_credit_account,
+            client_credit_pdf_response,
+        )
+        from shops.credit_audit import build_client_credit_audit_trail
+        from shops.models import ShopReceiptLine
+
+        receipt = self._make_receipt(self.client, total=50, amount_paid=20)
+        ShopReceiptLine.objects.create(
+            receipt=receipt,
+            item_name="USB CABLE",
+            quantity=2,
+            unit_price=25,
+            line_total=50,
+        )
+        empty_receipt = self._make_receipt(self.client, total=30, amount_paid=0)
+        ShopReceiptLine.objects.create(
+            receipt=empty_receipt,
+            item_name="RETURNED ITEM",
+            quantity=1,
+            returned_quantity=1,
+            unit_price=30,
+            line_total=30,
+        )
+
+        request = RequestFactory().get(
+            f"/shop-cashier/analytics/credits/clients/{self.client.pk}/",
+            {"shop_id": str(self.shop.pk), "range": "all"},
+        )
+        account = build_client_credit_account(
+            profile=self.cashier, client_id=self.client.pk, request=request
+        )
+        self.assertIn("download=pdf", account["download_href"])
+        self.assertEqual(account["receipt_count"], 2)
+        self.assertEqual(account["item_count"], 1)
+        self.assertEqual(account["item_rows"][0]["item"], "USB CABLE")
+        self.assertEqual(account["item_rows"][0]["receipt"], receipt.receipt_number)
+        self.assertTrue(account["item_rows"][0]["date"])
+
+        audit = build_client_credit_audit_trail(
+            profile=self.cashier, client_id=self.client.pk, request=request
+        )
+        pdf_response = client_credit_pdf_response(account=account, audit=audit)
+        self.assertEqual(pdf_response["Content-Type"], "application/pdf")
+        self.assertIn("attachment;", pdf_response["Content-Disposition"])
+        self.assertTrue(pdf_response["Content-Disposition"].endswith('.pdf"'))
+        self.assertTrue(pdf_response.content.startswith(b"%PDF"))
+        self.assertGreater(len(pdf_response.content), 500)
+
 
 class CreditsShopScopeTests(TestCase):
     def setUp(self):

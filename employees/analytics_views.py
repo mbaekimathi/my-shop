@@ -45,6 +45,7 @@ from .analytics_services import (
     build_supplier_account,
     build_trade_out_detail,
     client_credit_account_url,
+    client_credit_pdf_response,
     client_transactions_pdf_response,
     get_analytics_receipt_kind,
     get_analytics_section,
@@ -1868,6 +1869,13 @@ def analytics_client_credit(request, role_segment, client_id):
     audit_trail = build_client_credit_audit_trail(
         profile=profile, client_id=client_id, request=request
     )
+    if (request.GET.get("download") or "").strip().lower() in (
+        "1",
+        "pdf",
+        "csv",
+        "download",
+    ):
+        return client_credit_pdf_response(account=account, audit=audit_trail)
     query = request.GET.urlencode()
     back_label = "Back to credits"
     if (request.GET.get("from") or "").strip().lower() == "credit-clients":
