@@ -145,6 +145,7 @@ TRIGGER_SALE = "sale"
 TRIGGER_CREDIT = "credit"
 TRIGGER_CREDIT_FOLLOW_UP = "credit_follow_up"
 TRIGGER_CREDIT_FOLLOW_UP_TODAY = "credit_follow_up_today"
+TRIGGER_CREDIT_PAID = "credit_paid"
 TRIGGER_QUOTATION = "quotation"
 TRIGGER_TRADE_OUT = "trade_out"
 TRIGGER_TRADE_IN = "trade_in"
@@ -158,6 +159,7 @@ TRIGGER_MESSAGE_CHOICES = (
     (TRIGGER_CREDIT, "Credit sale"),
     (TRIGGER_CREDIT_FOLLOW_UP, "Credit follow-up"),
     (TRIGGER_CREDIT_FOLLOW_UP_TODAY, "Credit follow-up today"),
+    (TRIGGER_CREDIT_PAID, "Credit paid"),
     (TRIGGER_QUOTATION, "Quotation"),
     (TRIGGER_TRADE_OUT, "Trade out"),
     (TRIGGER_TRADE_IN, "Trade in"),
@@ -176,6 +178,7 @@ TRIGGER_MESSAGE_GROUPS = (
             (TRIGGER_CREDIT, "Credit sale"),
             (TRIGGER_CREDIT_FOLLOW_UP, "Credit follow-up"),
             (TRIGGER_CREDIT_FOLLOW_UP_TODAY, "Credit follow-up today"),
+            (TRIGGER_CREDIT_PAID, "Credit paid"),
             (TRIGGER_QUOTATION, "Quotation"),
             (TRIGGER_TRADE_OUT, "Trade out"),
             (TRIGGER_TRADE_IN, "Trade in"),
@@ -264,6 +267,20 @@ DEFAULT_CREDIT_DRAFTS = (
         ),
         "{account_link}",
     ),
+    (
+        TRIGGER_CREDIT_PAID,
+        (
+            "Hi {first_name},\n"
+            "\n"
+            "We've received your credit payment of {amount_paid} at "
+            "{shop_name} — thank you!\n"
+            "\n"
+            "Balance remaining: {balance}\n"
+            "\n"
+            "You can view your credit account and pay with M-Pesa using this link:"
+        ),
+        "{account_link}",
+    ),
 )
 
 TRIGGER_MESSAGE_PLACEHOLDERS = (
@@ -271,6 +288,7 @@ TRIGGER_MESSAGE_PLACEHOLDERS = (
     ("{full_name}", "Customer full name"),
     ("{shop_name}", "Shop name"),
     ("{total}", "Receipt total"),
+    ("{amount_paid}", "Amount paid (this payment)"),
     ("{balance}", "Balance due"),
     ("{receipt_number}", "Receipt number"),
     ("{due_date}", "Credit due date"),

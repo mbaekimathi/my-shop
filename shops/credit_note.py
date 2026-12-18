@@ -344,6 +344,7 @@ def apply_client_credit_note_payment(
                 f"Amount exceeds balance due ({_money_ksh(balance_before)})."
             )
         converted = 0
+        paid_shop = None
         from shops.credit_settlement import record_credit_collection
 
         for receipt in receipts:
@@ -360,6 +361,7 @@ def apply_client_credit_note_payment(
                 mpesa_receipt_number=mpesa_receipt_number,
             ):
                 converted += 1
+            paid_shop = receipt.shop
             remaining = (remaining - apply).quantize(Decimal("0.01"))
             cleared += 1
             from shops.credit_audit import log_credit_payment
@@ -380,6 +382,13 @@ def apply_client_credit_note_payment(
         balance_after = sum(
             (_due_amount(row.total, row.amount_paid) for row in receipts),
             _zero(),
+        )
+        from communications.automations import maybe_send_credit_paid
+
+        transaction.on_commit(
+            lambda: maybe_send_credit_paid(
+                client, amount=pay_amount, shop=paid_shop
+            )
         )
         ref_bit = f" · Ref {mpesa_receipt_number}" if mpesa_receipt_number else ""
         converted_note = ""

@@ -852,6 +852,7 @@ class WhatsAppAutomationsPageTests(TestCase):
             TRIGGER_CREDIT,
             TRIGGER_CREDIT_FOLLOW_UP,
             TRIGGER_CREDIT_FOLLOW_UP_TODAY,
+            TRIGGER_CREDIT_PAID,
         )
         from communications.models import TriggeredMessage
 
@@ -885,6 +886,12 @@ class WhatsAppAutomationsPageTests(TestCase):
         )
         self.assertEqual(follow_today.link, "{account_link}")
         self.assertIn("following up", follow_today.body.lower())
+        paid = TriggeredMessage.objects.get(
+            shop__isnull=True, trigger=TRIGGER_CREDIT_PAID
+        )
+        self.assertEqual(paid.link, "{account_link}")
+        self.assertIn("{amount_paid}", paid.body)
+        self.assertIn("{balance}", paid.body)
         # Idempotent — reload does not create a second credit draft.
         self.client.get("/it-support/settings/message-drafts/")
         self.assertEqual(
@@ -902,6 +909,12 @@ class WhatsAppAutomationsPageTests(TestCase):
         self.assertEqual(
             TriggeredMessage.objects.filter(
                 shop__isnull=True, trigger=TRIGGER_CREDIT_FOLLOW_UP_TODAY
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            TriggeredMessage.objects.filter(
+                shop__isnull=True, trigger=TRIGGER_CREDIT_PAID
             ).count(),
             1,
         )
@@ -2986,6 +2999,167 @@ class CreditDueDateReminderTests(TestCase):
         send.assert_not_called()
         self.customer.refresh_from_db()
         self.assertIsNone(self.customer.credit_follow_up_reminder_sent_on)
+
+
+@override_settings(DARAJA_CALLBACK_BASE_URL="https://pay.myshop.test")
+class CreditPaidNoticeTests(TestCase):
+    def setUp(self):
+        from decimal import Decimal
+
+        from django.contrib.auth.models import User
+
+        from employees.models import EmployeeProfile, EmployeeRole, EmployeeStatus
+        from shops.models import (
+            Client,
+            Shop,
+            ShopReceipt,
+            ShopReceiptKind,
+            ShopReceiptStatus,
+        )
+        from shops.services import set_communications_setting, update_twilio_settings
+
+        self.user = User.objects.create_user(
+            username="860045",
+            password="wa-paid",
+            email="wa-paid@test.local",
+            is_active=True,
+        )
+        self.it = EmployeeProfile.objects.create(
+            user=self.user,
+            employee_id="860045",
+            phone_country_code="+254",
+            phone_number="700000982",
+            status=EmployeeStatus.ACTIVE,
+            role=EmployeeRole.IT_SUPPORT,
+        )
+        self.shop = Shop.objects.create(
+            name="PAID SHOP",
+            location="NAIROBI",
+            email="paid@test.local",
+            phone_number="0700000982",
+            login_code="860145",
+            password_hash="x",
+            created_by=self.it,
+        )
+        self.customer = Client.objects.create(
+            full_name="ANN WAMBUI",
+            phone_number="+254711223344",
+            phone_normalized="254711223344",
+            created_by=self.it,
+        )
+        self.receipt = ShopReceipt.objects.create(
+            shop=self.shop,
+            receipt_number="CR-PAID-1",
+            kind=ShopReceiptKind.CREDIT,
+            total=Decimal("500.00"),
+            amount_paid=Decimal("300.00"),
+            created_by=self.it,
+            client=self.customer,
+            client_name="ANN WAMBUI",
+            client_phone="+254711223344",
+            status=ShopReceiptStatus.ACTIVE,
+        )
+        update_twilio_settings(
+            account_sid="ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            auth_token="secret-token",
+            from_number="+14155552671",
+            whatsapp_from="whatsapp:+14155238886",
+        )
+        set_communications_setting(field="enable_whatsapp", enabled=True)
+        set_communications_setting(field="enable_automations", enabled=True)
+
+    def tearDown(self):
+        from shops.services import _invalidate_communications_settings_cache
+
+        _invalidate_communications_settings_cache()
+        super().tearDown()
+
+    def test_credit_paid_render_uses_amount_paid_and_balance(self):
+        from decimal import Decimal
+
+        from communications.automations import (
+            render_credit_account_trigger_message,
+        )
+
+        body = render_credit_account_trigger_message(
+            "Got {amount_paid} ({total}); balance {balance}.",
+            self.customer,
+            balance=Decimal("200"),
+            paid=Decimal("300"),
+            shop=self.shop,
+        )
+        self.assertIn("KSh 300", body)
+        self.assertIn("KSh 200", body)
+        self.assertNotIn("{amount_paid}", body)
+
+    def test_credit_paid_uses_saved_draft(self):
+        from decimal import Decimal
+        from unittest.mock import patch
+
+        from communications.automations import maybe_send_credit_paid
+        from communications.constants import (
+            MESSAGE_STATUS_ACTIVE,
+            TRIGGER_CHANNEL_WHATSAPP,
+            TRIGGER_CREDIT_PAID,
+        )
+        from communications.models import OutboundMessage, TriggeredMessage
+
+        TriggeredMessage.objects.create(
+            shop=None,
+            trigger=TRIGGER_CREDIT_PAID,
+            delay_minutes=0,
+            body="Thanks {first_name} — got {amount_paid}. Balance: {balance}.",
+            link="",
+            channel=TRIGGER_CHANNEL_WHATSAPP,
+            status=MESSAGE_STATUS_ACTIVE,
+        )
+        with (
+            patch("communications.automations.threading.Thread", ImmediateThread),
+            patch("communications.automations._dispatch_triggered_send") as dispatch,
+        ):
+            result = maybe_send_credit_paid(
+                self.customer, amount=Decimal("300"), shop=self.shop
+            )
+        self.assertTrue(result["sent"])
+        dispatch.assert_called_once()
+        outbound = OutboundMessage.objects.latest("id")
+        self.assertIn("Thanks Ann", outbound.body)
+        self.assertIn("KSh 300", outbound.body)
+        self.assertIn("KSh 200", outbound.body)
+
+    def test_credit_paid_skipped_without_active_draft(self):
+        from decimal import Decimal
+
+        from communications.automations import maybe_send_credit_paid
+
+        result = maybe_send_credit_paid(
+            self.customer, amount=Decimal("300"), shop=self.shop
+        )
+        self.assertFalse(result["sent"])
+        self.assertIn("Credit paid", result["reason"])
+
+    def test_credit_paid_off_when_automations_disabled(self):
+        from decimal import Decimal
+
+        from communications.automations import maybe_send_credit_paid
+        from communications.constants import (
+            MESSAGE_STATUS_ACTIVE,
+            TRIGGER_CREDIT_PAID,
+        )
+        from communications.models import TriggeredMessage
+        from shops.services import set_communications_setting
+
+        TriggeredMessage.objects.create(
+            shop=None,
+            trigger=TRIGGER_CREDIT_PAID,
+            body="Thanks {first_name}.",
+            status=MESSAGE_STATUS_ACTIVE,
+        )
+        set_communications_setting(field="enable_automations", enabled=False)
+        result = maybe_send_credit_paid(
+            self.customer, amount=Decimal("300"), shop=self.shop
+        )
+        self.assertFalse(result["sent"])
 
 
 class TriggeredMessageTests(TestCase):

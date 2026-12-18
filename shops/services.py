@@ -16652,6 +16652,13 @@ def confirm_shop_receipt(
                         "Credit confirm payment audit failed for receipt %s",
                         receipt.pk,
                     )
+                from communications.automations import maybe_send_credit_paid
+
+                transaction.on_commit(
+                    lambda: maybe_send_credit_paid(
+                        receipt.client, amount=apply_amount, shop=shop
+                    )
+                )
         else:
             from shops.credit_settlement import convert_settled_credit_to_sale
 
@@ -17230,6 +17237,15 @@ def change_shop_receipt_kind(
                             "Credit payment audit failed for receipt %s",
                             receipt.pk,
                         )
+                    from communications.automations import (
+                        maybe_send_credit_paid,
+                    )
+
+                    transaction.on_commit(
+                        lambda: maybe_send_credit_paid(
+                            receipt.client, amount=due, shop=shop
+                        )
+                    )
             else:
                 from shops.credit_settlement import (
                     convert_settled_credit_to_sale,

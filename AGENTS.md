@@ -2902,6 +2902,25 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   rewrites the count line ("N selected of M · KSh X due"), the preview meta,
   and the PDF/share `client_ids=` param; all-checked posts no narrowing, so
   the send follows the live filters.
+- **Credit paid** (`TRIGGER_CREDIT_PAID = "credit_paid"`, seeded by
+  `DEFAULT_CREDIT_DRAFTS` like the other credit drafts) acknowledges a
+  credit payment and shows the remaining account balance. Fired once per
+  payment event via `transaction.on_commit` →
+  `maybe_send_credit_paid(client, amount=…, shop=…)` at every collection
+  surface: `apply_account_payment` FIFO, `apply_credit_receipt_payment`,
+  `apply_client_credit_note_payment` (STK self-pay), `confirm_shop_receipt`
+  and `change_shop_receipt_kind` credit→sale (`shops/services.py`), and the
+  chat `_confirm_one_receipt` mirror (`chat/stock.py` — fetches the real
+  `shops.models.Client`/`Shop` since its receipt is an unmanaged mirror).
+  Walk-in (client-less) collections skip it. `on_commit` defers the send
+  past the enclosing atomic block and dedupes multi-receipt sweeps to one
+  message. `{balance}` = open account balance computed post-commit by
+  `_client_credit_balance`; `{amount_paid}`/`{total}` = this payment
+  (`paid=` kwarg on `render_credit_account_trigger_message` /
+  `_queue_client_triggered_messages`; `{amount_paid}` also renders on
+  receipt/supplier templates). No built-in fallback — an Active saved
+  message is the only switch. Tests:
+  `communications/tests.py::CreditPaidNoticeTests`.
 
 ## SMS settings page — live balance
 - `/<role>/settings/sms/` shows the provider credit balance on the "Connected"

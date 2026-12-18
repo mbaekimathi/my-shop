@@ -2776,6 +2776,25 @@ def _confirm_one_receipt(
             receipt = ShopReceipt.objects.select_for_update().get(
                 pk=receipt.pk
             )
+            client_id = getattr(receipt, "client_id", None)
+            if client_id:
+                from shops.models import Client as _RealClient
+                from shops.models import Shop as _RealShop
+
+                _client = _RealClient.objects.filter(pk=client_id).first()
+                if _client is not None:
+                    from communications.automations import (
+                        maybe_send_credit_paid,
+                    )
+
+                    _shop = _RealShop.objects.filter(
+                        pk=receipt.shop_id
+                    ).first()
+                    transaction.on_commit(
+                        lambda: maybe_send_credit_paid(
+                            _client, amount=apply_amount, shop=_shop
+                        )
+                    )
         else:
             cleared_credit = _convert_settled_credit_to_sale(
                 receipt, paid_at=paid_at

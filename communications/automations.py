@@ -24,6 +24,7 @@ from .constants import (
     TRIGGER_CHANNEL_VALUES,
     TRIGGER_CREDIT_FOLLOW_UP,
     TRIGGER_CREDIT_FOLLOW_UP_TODAY,
+    TRIGGER_CREDIT_PAID,
     TRIGGER_DELIVERY_COMPLETE,
     TRIGGER_DELIVERY_ON_WAY,
     TRIGGER_LABEL_PREFIX,
@@ -237,12 +238,13 @@ def render_credit_account_trigger_message(
     client,
     *,
     balance=None,
+    paid=None,
     old_date=None,
     link: str = "",
     request=None,
     shop=None,
 ) -> str:
-    """Expand {placeholders} for account-level credit follow-up drafts."""
+    """Expand {placeholders} for account-level credit drafts."""
     full_name = (getattr(client, "full_name", "") or "").strip()
     first = _client_first_name(client)
     shop_name = (getattr(shop, "name", "") or "").strip() or "our shop"
@@ -253,7 +255,8 @@ def render_credit_account_trigger_message(
         "{first_name}": first,
         "{full_name}": full_name or "Customer",
         "{shop_name}": shop_name,
-        "{total}": _kes(balance),
+        "{total}": _kes(paid) if paid is not None else _kes(balance),
+        "{amount_paid}": _kes(paid),
         "{balance}": _kes(balance),
         "{receipt_number}": "",
         "{due_date}": follow_label,
@@ -289,6 +292,7 @@ def _queue_client_triggered_messages(
     *,
     trigger: str,
     balance=None,
+    paid=None,
     old_date=None,
     request=None,
     shop=None,
@@ -323,6 +327,7 @@ def _queue_client_triggered_messages(
                 draft.body,
                 client,
                 balance=balance,
+                paid=paid,
                 old_date=old_date,
                 link=draft.link,
                 request=request,
@@ -452,6 +457,78 @@ def maybe_send_credit_follow_up_updated(
 
 
 maybe_send_credit_due_date_updated = maybe_send_credit_follow_up_updated
+
+
+def _client_credit_balance(client) -> Decimal:
+    """Open balance across all the client's credit receipts."""
+    from shops.models import ShopReceipt, ShopReceiptKind, ShopReceiptStatus
+
+    balance = Decimal("0")
+    for receipt in ShopReceipt.objects.filter(
+        client_id=getattr(client, "pk", None),
+        kind=ShopReceiptKind.CREDIT,
+    ).exclude(status=ShopReceiptStatus.CANCELLED):
+        balance += _receipt_balance_due(receipt)
+    return balance if balance > 0 else Decimal("0")
+
+
+def maybe_send_credit_paid(
+    client=None,
+    *,
+    amount=None,
+    balance=None,
+    request=None,
+    shop=None,
+) -> dict:
+    """Acknowledge a credit account payment and show the remaining balance.
+
+    Fires only on an Active "Credit paid" saved message — there is no
+    built-in fallback for this event. ``amount`` is this payment; ``balance``
+    is the client's open account balance (computed post-commit when omitted).
+    """
+    try:
+        row = get_communications_settings()
+        if not row.enable_automations:
+            return {"sent": False, "reason": "Automations are off."}
+        shop_obj = shop if shop is not None else (
+            _client_open_credit_shop(client) if client is not None else None
+        )
+        if not _deliverable_triggered_draft_exists_for_trigger(
+            TRIGGER_CREDIT_PAID, shop_obj, row
+        ):
+            return {
+                "sent": False,
+                "reason": "Activate Credit paid under Saved messages.",
+            }
+        if balance is None:
+            balance = _client_credit_balance(client)
+        campaign_ids = _queue_client_triggered_messages(
+            client,
+            trigger=TRIGGER_CREDIT_PAID,
+            balance=balance,
+            paid=amount,
+            request=request,
+            shop=shop_obj,
+        )
+        if campaign_ids:
+            thread = threading.Thread(
+                target=_dispatch_queued_triggered,
+                args=(campaign_ids,),
+                daemon=True,
+                name=f"comms-credit-paid-{getattr(client, 'pk', 'x')}",
+            )
+            thread.start()
+            return {"sent": True, "reason": ""}
+        return {
+            "sent": False,
+            "reason": "Credit paid draft could not be queued.",
+        }
+    except Exception:
+        logger.exception(
+            "Credit paid notice failed for client %s",
+            getattr(client, "pk", "?"),
+        )
+        return {"sent": False, "reason": "Credit paid notice failed."}
 
 
 def send_credit_due_today_reminders(*, today=None) -> dict:
@@ -1615,6 +1692,7 @@ def render_trigger_message(
         "{full_name}": client_name or "Customer",
         "{shop_name}": shop_name,
         "{total}": _kes(getattr(receipt, "total", None)),
+        "{amount_paid}": _kes(getattr(receipt, "amount_paid", None)),
         "{balance}": _kes(due),
         "{receipt_number}": (getattr(receipt, "receipt_number", "") or "").strip(),
         "{due_date}": due_date.strftime("%d %b %Y") if due_date else "",
@@ -1674,6 +1752,7 @@ def render_supplier_trigger_message(
         "{full_name}": name or "there",
         "{shop_name}": (shop_name or "").strip() or "our shop",
         "{total}": _kes(total),
+        "{amount_paid}": _kes(total),
         "{balance}": _kes(balance),
         "{receipt_number}": (receipt_ref or "").strip(),
         "{due_date}": "",

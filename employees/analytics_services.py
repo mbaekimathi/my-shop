@@ -1037,6 +1037,7 @@ def apply_account_payment(
                     f"Amount exceeds balance due ({_money_ksh(balance_before)})."
                 )
             converted = 0
+            paid_shop = None
             from shops.credit_settlement import record_credit_collection
 
             for receipt in receipts:
@@ -1053,6 +1054,7 @@ def apply_account_payment(
                     mpesa_receipt_number=mpesa_receipt_number,
                 ):
                     converted += 1
+                paid_shop = receipt.shop
                 remaining = (remaining - apply).quantize(Decimal("0.01"))
                 cleared += 1
                 if receipt.client_id:
@@ -1092,6 +1094,14 @@ def apply_account_payment(
                 (_due_amount(row.total, row.amount_paid) for row in all_open),
                 _zero(),
             )
+            if client is not None:
+                from communications.automations import maybe_send_credit_paid
+
+                transaction.on_commit(
+                    lambda: maybe_send_credit_paid(
+                        client, amount=pay_amount, shop=paid_shop
+                    )
+                )
             pay_label = {"mpesa": "M-Pesa", "card": "Card", "till": "M-Pesa Till"}.get(method, "Cash")
             ref_bit = (
                 f" · Ref {mpesa_receipt_number}" if mpesa_receipt_number else ""
@@ -1634,6 +1644,13 @@ def apply_credit_receipt_payment(
                 actor=profile,
                 stk_payment=stk_payment if method == "mpesa" else None,
                 mpesa_receipt_number=mpesa_receipt_number,
+            )
+            from communications.automations import maybe_send_credit_paid
+
+            transaction.on_commit(
+                lambda: maybe_send_credit_paid(
+                    receipt.client, amount=pay_amount, shop=receipt.shop
+                )
             )
 
         due_after = _due_amount(receipt.total, receipt.amount_paid)
