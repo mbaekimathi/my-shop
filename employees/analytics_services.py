@@ -1554,6 +1554,66 @@ def update_client_credit_follow_up_date(
     }
 
 
+def acknowledge_client_credit(*, profile, client_id: int) -> dict:
+    """Send the credit-account acknowledgment message to a client (manual).
+
+    Queues the Active "Credit acknowledgment" saved message with the
+    client's open account balance.
+    """
+    from django.core.exceptions import ValidationError
+
+    shop_ids = {shop.pk for shop in actionable_shops_for_profile(profile)}
+    if not shop_ids:
+        raise ValidationError("No shops available.")
+
+    client = Client.objects.filter(pk=client_id).first()
+    if client is None:
+        raise ValidationError("Client not found.")
+    open_credits = list(
+        ShopReceipt.objects.filter(
+            client_id=client.pk,
+            kind=ShopReceiptKind.CREDIT,
+            shop_id__in=shop_ids,
+        )
+        .exclude(status=ShopReceiptStatus.CANCELLED)
+        .select_related("shop")
+    )
+    balance = _zero()
+    first_shop = None
+    for receipt in open_credits:
+        due = _due_amount(receipt.total, receipt.amount_paid)
+        if due <= 0:
+            continue
+        balance += due
+        if first_shop is None:
+            first_shop = receipt.shop
+    if balance <= 0:
+        raise ValidationError("This client has no open credit to acknowledge.")
+
+    from communications.automations import maybe_send_credit_acknowledgment
+
+    notify = maybe_send_credit_acknowledgment(
+        client,
+        balance=balance,
+        request=None,
+        shop=first_shop,
+    )
+    notified = bool(notify.get("sent"))
+    notify_reason = notify.get("reason") or ""
+    if notified:
+        message = "Acknowledgment message queued for the client."
+    else:
+        message = f"Acknowledgment not sent — {notify_reason}"
+    return {
+        "ok": True,
+        "client_id": client.pk,
+        "balance": _money_ksh(balance),
+        "notified": notified,
+        "notify_reason": notify_reason,
+        "message": message,
+    }
+
+
 def apply_credit_receipt_payment(
     *,
     profile,
@@ -5858,7 +5918,8 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
     balance = _zero()
     open_count = 0
     total_paid = _zero()
-    grand_total = _zero()
+    open_total = _zero()
+    open_paid = _zero()
     shop_ids_seen: set[int] = set()
     rows = []
     item_rows = []
@@ -5891,11 +5952,12 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
         due = _due_amount(total, paid)
         balance += due
         total_paid += paid
-        grand_total += total
         if row.shop_id:
             shop_ids_seen.add(row.shop_id)
         if due > 0:
             open_count += 1
+            open_total += total
+            open_paid += paid
         status = _payment_status_for_due(due, paid)
         when_label = ""
         date_label = ""
@@ -5907,6 +5969,7 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
         for line in lines:
             item_rows.append(
                 {
+                    "pay_id": row.pk,
                     "date": date_label or "—",
                     "when_label": when_label or "—",
                     "receipt": row.receipt_number,
@@ -6012,8 +6075,8 @@ def build_client_credit_account(*, profile, client_id: int, request=None) -> dic
         "client": client,
         "balance": _money_ksh(balance),
         "balance_raw": str(balance),
-        "credit_total": _money_ksh(grand_total),
-        "paid_total": _money_ksh(total_paid),
+        "open_total": _money_ksh(open_total),
+        "open_paid": _money_ksh(open_paid),
         "credit_count": open_count,
         "receipt_count": len(rows),
         "item_count": len(item_rows),
@@ -6994,8 +7057,22 @@ def client_transactions_pdf_response(*, account: dict):
     return response
 
 
-def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = "") -> bytes:
-    """Landscape A4 PDF of one client's credit account."""
+def _open_credit_lines(account: dict) -> tuple[list, list]:
+    """Unpaid credit receipts and their item lines for the credit PDF."""
+    open_rows = [
+        row for row in account.get("rows") or [] if row.get("can_pay")
+    ]
+    open_ids = {row.get("pay_id") for row in open_rows}
+    open_items = [
+        row
+        for row in account.get("item_rows") or []
+        if row.get("pay_id") in open_ids
+    ]
+    return open_rows, open_items
+
+
+def build_client_credit_pdf(*, account: dict, company_name: str = "") -> bytes:
+    """Landscape A4 PDF of one client's unpaid credit receipts and items."""
     client = account["client"]
     brand = (company_name or "MY-SHOP").strip() or "MY-SHOP"
     period_label = account.get("report_period_label") or "All time"
@@ -7006,8 +7083,9 @@ def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = ""
     )
     phone = (client.phone_number or "").strip()
     client_label = client.full_name + (f" · {phone}" if phone else "")
-    audit = audit or {}
-    receipt_count = int(account.get("receipt_count") or 0)
+    open_rows, open_items = _open_credit_lines(account)
+    open_count = len(open_rows)
+    open_shops = {str(row.get("shop") or "") for row in open_rows} - {""}
 
     receipt_rows = [
         [
@@ -7022,19 +7100,19 @@ def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = ""
             row.get("when_label") or "—",
             row.get("cashier") or "—",
         ]
-        for row in account.get("rows") or []
+        for row in open_rows
     ]
     receipt_rows.append(
         {
             "kind": "total",
             "cells": [
-                f"Total · {receipt_count} "
-                f"receipt{'' if receipt_count == 1 else 's'}",
+                f"Total · {open_count} unpaid receipt"
+                f"{'' if open_count == 1 else 's'}",
                 "",
                 "",
                 "",
-                account.get("credit_total") or "—",
-                account.get("paid_total") or "—",
+                account.get("open_total") or "—",
+                account.get("open_paid") or "—",
                 account.get("balance") or "—",
                 "",
                 "",
@@ -7042,18 +7120,6 @@ def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = ""
             ],
         }
     )
-
-    activity_rows = [
-        [
-            row.get("when_label") or "—",
-            row.get("kind_label") or "—",
-            row.get("receipt_number") or "—",
-            row.get("shop") or "—",
-            row.get("amount") or "—",
-            row.get("actor") or "—",
-        ]
-        for row in audit.get("rows") or []
-    ]
 
     item_rows = [
         [
@@ -7065,22 +7131,37 @@ def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = ""
             row.get("unit") or "—",
             row.get("total") or "—",
         ]
-        for row in account.get("item_rows") or []
+        for row in open_items
     ]
 
     return _analytics_report_pdf(
-        title=f"Credit account · {client.full_name}",
+        title=f"Unpaid credit · {client.full_name}",
         subtitle=(
-            f"{client_label} — credit receipts, account activity, "
-            "and items bought."
+            f"{client_label} — outstanding credit receipts and items bought."
         ),
         brand=brand,
         meta_lines=[shop_label, period_label],
-        kpi_cards=_summary_board_kpi_cards(account.get("summary_board") or {}),
+        kpi_cards=[
+            (
+                "Outstanding balance",
+                account.get("balance") or "—",
+                (
+                    f"{open_count} open credit"
+                    f"{'' if open_count == 1 else 's'}"
+                ),
+            ),
+            ("Unpaid receipts", str(open_count), period_label),
+            (
+                "Items on credit",
+                str(len(open_items)),
+                "On unpaid receipts",
+            ),
+            ("Shops", str(len(open_shops)), "With open credit"),
+        ],
         sections=[
             {
-                "kicker": "CREDIT ACCOUNT",
-                "title": account.get("ledger_title") or "Credit receipts",
+                "kicker": "UNPAID CREDITS",
+                "title": "Unpaid credit receipts",
                 "headers": [
                     "Receipt",
                     "Shop",
@@ -7108,26 +7189,8 @@ def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = ""
                 "widths": [0.10, 0.12, 0.05, 0.07, 0.10, 0.10, 0.10, 0.09, 0.13, 0.14],
                 "rows": receipt_rows,
                 "empty": (
-                    account.get("empty_message") or "No credit receipts found."
-                ),
-            },
-            {
-                "kicker": "TRANSACTIONS",
-                "title": "Payments & account changes",
-                "headers": [
-                    "When",
-                    "Transaction",
-                    "Receipt",
-                    "Shop",
-                    "Amount",
-                    "By",
-                ],
-                "aligns": ["left", "left", "left", "left", "right", "left"],
-                "widths": [0.17, 0.22, 0.13, 0.15, 0.12, 0.21],
-                "rows": activity_rows,
-                "empty": (
-                    audit.get("empty_message")
-                    or "No credit payments or account changes recorded yet."
+                    f"No unpaid credit receipts for this client "
+                    f"({period_label})."
                 ),
             },
             {
@@ -7153,18 +7216,21 @@ def build_client_credit_pdf(*, account: dict, audit=None, company_name: str = ""
                 ],
                 "widths": [0.14, 0.13, 0.28, 0.15, 0.07, 0.11, 0.12],
                 "rows": item_rows,
-                "empty": account.get("items_empty_message") or "No items found.",
+                "empty": (
+                    "No items on unpaid credit receipts "
+                    f"({period_label})."
+                ),
             },
         ],
         footer_note=(
-            f"{brand} · Client credit account · {client_label} · "
+            f"{brand} · Unpaid credit · {client_label} · "
             f"{shop_label} · {period_label}"
         ),
     )
 
 
-def client_credit_pdf_response(*, account: dict, audit=None):
-    """PDF download for one client's credit account."""
+def client_credit_pdf_response(*, account: dict):
+    """PDF download for one client's unpaid credit receipts."""
     from django.http import HttpResponse
     from django.utils.text import slugify
 
@@ -7173,12 +7239,12 @@ def client_credit_pdf_response(*, account: dict, audit=None):
     company = get_company_profile()
     company_name = (getattr(company, "name", None) or "").strip() or "MY-SHOP"
     pdf_bytes = build_client_credit_pdf(
-        account=account, audit=audit, company_name=company_name
+        account=account, company_name=company_name
     )
     client = account["client"]
     stamp = timezone.localtime().strftime("%Y%m%d-%H%M")
     name = slugify(client.full_name or "client") or "client"
-    filename = f"client-{name}-credit-account-{stamp}.pdf"
+    filename = f"client-{name}-unpaid-credit-{stamp}.pdf"
     response = HttpResponse(pdf_bytes, content_type="application/pdf")
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
     response["Content-Length"] = str(len(pdf_bytes))

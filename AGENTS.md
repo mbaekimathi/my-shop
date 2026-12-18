@@ -2921,6 +2921,19 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   receipt/supplier templates). No built-in fallback — an Active saved
   message is the only switch. Tests:
   `communications/tests.py::CreditPaidNoticeTests`.
+- **Credit acknowledgment** (`TRIGGER_CREDIT_ACKNOWLEDGMENT =
+  "credit_acknowledgment"`, seeded by `DEFAULT_CREDIT_DRAFTS`) is a
+  manually-fired grateful message — "your credit balance is {balance}, we
+  look forward to working with you". Sent from the **Acknowledge** button
+  on the client credit account page (`analytics_client_credit.html`,
+  `data-ax-ack-modal` + `static/js/analytics-credit-ack.js`) → POST
+  `…/credits/clients/<id>/acknowledge/` →
+  `acknowledge_client_credit` (`employees/analytics_services.py` — requires
+  open credit in the profile's shops, passes `balance` + `first_shop`) →
+  `maybe_send_credit_acknowledgment`. `{balance}` = total open account
+  balance. No built-in fallback — an Active saved message is the only
+  switch. Tests: `CreditPaidNoticeTests` ack cases +
+  `ClientCreditAccountTableTests::test_acknowledge_client_credit_*`.
 
 ## SMS settings page — live balance
 - `/<role>/settings/sms/` shows the provider credit balance on the "Connected"

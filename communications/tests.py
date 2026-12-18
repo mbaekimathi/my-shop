@@ -3161,6 +3161,52 @@ class CreditPaidNoticeTests(TestCase):
         )
         self.assertFalse(result["sent"])
 
+    def test_credit_acknowledgment_uses_saved_draft(self):
+        from unittest.mock import patch
+
+        from communications.automations import maybe_send_credit_acknowledgment
+        from communications.constants import (
+            MESSAGE_STATUS_ACTIVE,
+            TRIGGER_CHANNEL_WHATSAPP,
+            TRIGGER_CREDIT_ACKNOWLEDGMENT,
+        )
+        from communications.models import OutboundMessage, TriggeredMessage
+
+        TriggeredMessage.objects.create(
+            shop=None,
+            trigger=TRIGGER_CREDIT_ACKNOWLEDGMENT,
+            delay_minutes=0,
+            body=(
+                "Thank you {first_name}! Your credit balance is {balance}. "
+                "We look forward to working with you."
+            ),
+            link="",
+            channel=TRIGGER_CHANNEL_WHATSAPP,
+            status=MESSAGE_STATUS_ACTIVE,
+        )
+        with (
+            patch("communications.automations.threading.Thread", ImmediateThread),
+            patch("communications.automations._dispatch_triggered_send") as dispatch,
+        ):
+            result = maybe_send_credit_acknowledgment(
+                self.customer, shop=self.shop
+            )
+        self.assertTrue(result["sent"])
+        dispatch.assert_called_once()
+        outbound = OutboundMessage.objects.latest("id")
+        self.assertIn("Thank you Ann", outbound.body)
+        self.assertIn("KSh 200", outbound.body)
+        self.assertIn("look forward", outbound.body)
+
+    def test_credit_acknowledgment_skipped_without_active_draft(self):
+        from communications.automations import maybe_send_credit_acknowledgment
+
+        result = maybe_send_credit_acknowledgment(
+            self.customer, shop=self.shop
+        )
+        self.assertFalse(result["sent"])
+        self.assertIn("Credit acknowledgment", result["reason"])
+
 
 class TriggeredMessageTests(TestCase):
     def setUp(self):

@@ -149,6 +149,18 @@ def _client_credit_follow_up_url(profile, client_id: int) -> str:
     )
 
 
+def _client_credit_acknowledge_url(profile, client_id: int) -> str:
+    from django.urls import reverse
+
+    return reverse(
+        "employees:analytics_client_credit_acknowledge",
+        kwargs={
+            "role_segment": role_url_segment(profile.role),
+            "client_id": int(client_id),
+        },
+    )
+
+
 def _render_analytics(
     request, profile, *, section_slug="overview", page_override=None, meta_override=None
 ):
@@ -1857,6 +1869,13 @@ def analytics_client_credit(request, role_segment, client_id):
     account = build_client_credit_account(
         profile=profile, client_id=client_id, request=request
     )
+    if (request.GET.get("download") or "").strip().lower() in (
+        "1",
+        "pdf",
+        "csv",
+        "download",
+    ):
+        return client_credit_pdf_response(account=account)
     from shops.credit_note import credit_note_share_context
     from shops.credit_audit import build_client_credit_audit_trail
 
@@ -1869,13 +1888,6 @@ def analytics_client_credit(request, role_segment, client_id):
     audit_trail = build_client_credit_audit_trail(
         profile=profile, client_id=client_id, request=request
     )
-    if (request.GET.get("download") or "").strip().lower() in (
-        "1",
-        "pdf",
-        "csv",
-        "download",
-    ):
-        return client_credit_pdf_response(account=account, audit=audit_trail)
     query = request.GET.urlencode()
     back_label = "Back to credits"
     if (request.GET.get("from") or "").strip().lower() == "credit-clients":
@@ -1930,6 +1942,9 @@ def analytics_client_credit(request, role_segment, client_id):
             **share_context,
             **_stk_urls_for(profile),
             "follow_up_url": _client_credit_follow_up_url(profile, client_id),
+            "acknowledge_url": _client_credit_acknowledge_url(
+                profile, client_id
+            ),
             "client_credit_payments_url": (
                 client_credit_account_url(
                     profile.role,
@@ -3019,6 +3034,45 @@ def analytics_client_credit_follow_up(request, role_segment, client_id):
             profile=profile,
             client_id=client_id,
             credit_follow_up_date=request.POST.get("credit_follow_up_date") or "",
+        )
+    except ValidationError as exc:
+        message = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+        return JsonResponse({"ok": False, "error": message}, status=400)
+
+    return JsonResponse(result)
+
+
+@active_employee_required
+@require_POST
+def analytics_client_credit_acknowledge(request, role_segment, client_id):
+    """Manually send the credit-account acknowledgment message to a client."""
+    from .module_permissions import require_module_permission
+
+    profile = get_profile_for_request(request)
+    if role_from_url_segment(role_segment) is None:
+        from django.http import Http404
+
+        raise Http404("Role portal not found.")
+
+    expected = role_url_segment(profile.role)
+    if role_segment != expected:
+        return JsonResponse({"ok": False, "error": "Wrong portal."}, status=403)
+
+    denied = require_module_permission(
+        request, profile, "analytics", "clients", as_json=True
+    )
+    if denied is not None:
+        from .module_permissions import employee_may
+
+        if not employee_may(profile, "analytics", "credits"):
+            return denied
+
+    from .analytics_services import acknowledge_client_credit
+
+    try:
+        result = acknowledge_client_credit(
+            profile=profile,
+            client_id=client_id,
         )
     except ValidationError as exc:
         message = "; ".join(exc.messages) if hasattr(exc, "messages") else str(exc)

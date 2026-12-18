@@ -33,6 +33,12 @@
           <span>Share link</span>
         </button>
         {% endif %}
+        {% if receipt_count %}
+        <button type="button" class="ax-apply ax-apply--ghost" data-ax-ack-open>
+          <i data-lucide="heart-handshake" aria-hidden="true"></i>
+          <span>Acknowledge</span>
+        </button>
+        {% endif %}
         {% if can_pay or follow_up %}
         <button type="button" class="ax-apply ax-apply--ghost" data-ax-follow-up-open>
           <i data-lucide="calendar-clock" aria-hidden="true"></i>
@@ -265,6 +271,50 @@
 {% endif %}
 {% include "employees/partials/analytics_receipt_manage_modal.html" %}
 {% include "employees/partials/analytics_share_credit_note_modal.html" %}
+{% if receipt_count %}
+<div
+  class="workspace-modal ax-follow-up-modal"
+  data-ax-ack-modal
+  data-ack-url="{{ acknowledge_url }}"
+  hidden
+>
+  <div class="workspace-modal-backdrop" data-ax-ack-close></div>
+  <div
+    class="workspace-modal-dialog ax-pay-modal-dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="ax-ack-title"
+  >
+    <div class="workspace-modal-head">
+      <div>
+        <h2 id="ax-ack-title">Credit acknowledgment</h2>
+        <p class="ax-receipt-modal-meta">
+          Sends the acknowledgment message to {{ client.full_name }}
+          · Balance {{ balance }}
+        </p>
+      </div>
+      <button type="button" class="workspace-icon-btn" data-ax-ack-close aria-label="Close">
+        <i data-lucide="x" aria-hidden="true"></i>
+      </button>
+    </div>
+    <div class="ax-pay-wrap">
+      <form class="ax-pay-form" data-ax-ack-form>
+        {% csrf_token %}
+        <p class="ax-receipt-manage-hint">
+          {{ client.full_name }} receives the active "Credit acknowledgment"
+          saved message with their current credit balance.
+        </p>
+        <div class="ax-receipt-manage-actions">
+          <button type="submit" class="btn btn--primary" data-ax-ack-send>
+            Send acknowledgment
+          </button>
+        </div>
+        <p class="ax-pay-status" data-ax-ack-status hidden></p>
+      </form>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% if can_pay or follow_up %}
 <div
   class="workspace-modal ax-follow-up-modal"
@@ -327,6 +377,7 @@
 {{ block.super }}
 <script src="{% static 'js/analytics-receipt-ledger.js' %}?v=22"></script>
 <script src="{% static 'js/analytics-credit-follow-up.js' %}?v=1"></script>
+<script src="{% static 'js/analytics-credit-ack.js' %}?v=20261218-ack"></script>
 <script>
   (() => {
     const form = document.querySelector("[data-analytics-filters]");

@@ -143,6 +143,7 @@ MESSAGE_STATUS_CHOICES = (
 # are event names, not receipt kinds.
 TRIGGER_SALE = "sale"
 TRIGGER_CREDIT = "credit"
+TRIGGER_CREDIT_ACKNOWLEDGMENT = "credit_acknowledgment"
 TRIGGER_CREDIT_FOLLOW_UP = "credit_follow_up"
 TRIGGER_CREDIT_FOLLOW_UP_TODAY = "credit_follow_up_today"
 TRIGGER_CREDIT_PAID = "credit_paid"
@@ -157,6 +158,7 @@ TRIGGER_DELIVERY_COMPLETE = "delivery_complete"
 TRIGGER_MESSAGE_CHOICES = (
     (TRIGGER_SALE, "Sale"),
     (TRIGGER_CREDIT, "Credit sale"),
+    (TRIGGER_CREDIT_ACKNOWLEDGMENT, "Credit acknowledgment"),
     (TRIGGER_CREDIT_FOLLOW_UP, "Credit follow-up"),
     (TRIGGER_CREDIT_FOLLOW_UP_TODAY, "Credit follow-up today"),
     (TRIGGER_CREDIT_PAID, "Credit paid"),
@@ -176,6 +178,7 @@ TRIGGER_MESSAGE_GROUPS = (
         (
             (TRIGGER_SALE, "Sale"),
             (TRIGGER_CREDIT, "Credit sale"),
+            (TRIGGER_CREDIT_ACKNOWLEDGMENT, "Credit acknowledgment"),
             (TRIGGER_CREDIT_FOLLOW_UP, "Credit follow-up"),
             (TRIGGER_CREDIT_FOLLOW_UP_TODAY, "Credit follow-up today"),
             (TRIGGER_CREDIT_PAID, "Credit paid"),
@@ -234,6 +237,22 @@ DEFAULT_CREDIT_DRAFTS = (
             "Pay by: {due_date}\n"
             "\n"
             "Receipt {receipt_number}.\n"
+            "\n"
+            "You can view your credit account and pay with M-Pesa using this link:"
+        ),
+        "{account_link}",
+    ),
+    (
+        TRIGGER_CREDIT_ACKNOWLEDGMENT,
+        (
+            "Hi {first_name},\n"
+            "\n"
+            "Thank you so much for choosing {shop_name} — we are truly\n"
+            "grateful for your trust and support.\n"
+            "\n"
+            "Your credit balance is {balance}.\n"
+            "\n"
+            "We look forward to working with you.\n"
             "\n"
             "You can view your credit account and pay with M-Pesa using this link:"
         ),

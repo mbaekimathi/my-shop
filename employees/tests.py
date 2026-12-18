@@ -3567,6 +3567,40 @@ class ClientCreditAccountTableTests(TestCase):
             ).exists()
         )
 
+    def test_acknowledge_client_credit_sends_saved_message(self):
+        from decimal import Decimal
+        from unittest.mock import patch
+
+        from employees.analytics_services import acknowledge_client_credit
+
+        self._make_receipt(self.client, total=100, amount_paid=0)
+        with patch(
+            "communications.automations.maybe_send_credit_acknowledgment"
+        ) as notify:
+            notify.return_value = {"sent": True, "reason": ""}
+            result = acknowledge_client_credit(
+                profile=self.cashier,
+                client_id=self.client.pk,
+            )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["notified"])
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.args[0].pk, self.client.pk)
+        self.assertEqual(notify.call_args.kwargs.get("balance"), Decimal("100"))
+        self.assertEqual(notify.call_args.kwargs.get("shop"), self.shop)
+
+    def test_acknowledge_client_credit_rejects_settled_account(self):
+        from django.core.exceptions import ValidationError
+
+        from employees.analytics_services import acknowledge_client_credit
+
+        self._make_receipt(self.client, total=100, amount_paid=100)
+        with self.assertRaises(ValidationError):
+            acknowledge_client_credit(
+                profile=self.cashier,
+                client_id=self.client.pk,
+            )
+
     def test_fully_paid_credit_is_converted_to_sale(self):
         from employees.analytics_services import apply_credit_receipt_payment
 
@@ -3947,10 +3981,10 @@ class ClientCreditAccountTableTests(TestCase):
         from django.test import RequestFactory
 
         from employees.analytics_services import (
+            _open_credit_lines,
             build_client_credit_account,
             client_credit_pdf_response,
         )
-        from shops.credit_audit import build_client_credit_audit_trail
         from shops.models import ShopReceiptLine
 
         receipt = self._make_receipt(self.client, total=50, amount_paid=20)
@@ -3970,6 +4004,14 @@ class ClientCreditAccountTableTests(TestCase):
             unit_price=30,
             line_total=30,
         )
+        settled = self._make_receipt(self.client, total=40, amount_paid=40)
+        ShopReceiptLine.objects.create(
+            receipt=settled,
+            item_name="PAID ITEM",
+            quantity=1,
+            unit_price=40,
+            line_total=40,
+        )
 
         request = RequestFactory().get(
             f"/shop-cashier/analytics/credits/clients/{self.client.pk}/",
@@ -3979,16 +4021,28 @@ class ClientCreditAccountTableTests(TestCase):
             profile=self.cashier, client_id=self.client.pk, request=request
         )
         self.assertIn("download=pdf", account["download_href"])
-        self.assertEqual(account["receipt_count"], 2)
-        self.assertEqual(account["item_count"], 1)
-        self.assertEqual(account["item_rows"][0]["item"], "USB CABLE")
-        self.assertEqual(account["item_rows"][0]["receipt"], receipt.receipt_number)
-        self.assertTrue(account["item_rows"][0]["date"])
-
-        audit = build_client_credit_audit_trail(
-            profile=self.cashier, client_id=self.client.pk, request=request
+        self.assertEqual(account["receipt_count"], 3)
+        self.assertEqual(account["item_count"], 2)
+        self.assertEqual(
+            {row["item"] for row in account["item_rows"]},
+            {"USB CABLE", "PAID ITEM"},
         )
-        pdf_response = client_credit_pdf_response(account=account, audit=audit)
+        usb_row = next(
+            row
+            for row in account["item_rows"]
+            if row["receipt"] == receipt.receipt_number
+        )
+        self.assertEqual(usb_row["item"], "USB CABLE")
+        self.assertTrue(usb_row["date"])
+
+        open_rows, open_items = _open_credit_lines(account)
+        self.assertEqual(
+            {row["pay_id"] for row in open_rows},
+            {receipt.pk, empty_receipt.pk},
+        )
+        self.assertEqual({row["item"] for row in open_items}, {"USB CABLE"})
+
+        pdf_response = client_credit_pdf_response(account=account)
         self.assertEqual(pdf_response["Content-Type"], "application/pdf")
         self.assertIn("attachment;", pdf_response["Content-Disposition"])
         self.assertTrue(pdf_response["Content-Disposition"].endswith('.pdf"'))

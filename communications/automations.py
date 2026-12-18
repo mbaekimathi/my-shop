@@ -22,6 +22,7 @@ from .constants import (
     TRIGGER_CHANNEL_ALL,
     TRIGGER_CHANNEL_BOTH,
     TRIGGER_CHANNEL_VALUES,
+    TRIGGER_CREDIT_ACKNOWLEDGMENT,
     TRIGGER_CREDIT_FOLLOW_UP,
     TRIGGER_CREDIT_FOLLOW_UP_TODAY,
     TRIGGER_CREDIT_PAID,
@@ -529,6 +530,63 @@ def maybe_send_credit_paid(
             getattr(client, "pk", "?"),
         )
         return {"sent": False, "reason": "Credit paid notice failed."}
+
+
+def maybe_send_credit_acknowledgment(
+    client=None,
+    *,
+    balance=None,
+    request=None,
+    shop=None,
+) -> dict:
+    """Send the grateful account-acknowledgment message (manual trigger).
+
+    Fires only on an Active "Credit acknowledgment" saved message — there is
+    no built-in fallback for this event. ``balance`` is the client's open
+    account balance (computed when omitted).
+    """
+    try:
+        row = get_communications_settings()
+        if not row.enable_automations:
+            return {"sent": False, "reason": "Automations are off."}
+        shop_obj = shop if shop is not None else (
+            _client_open_credit_shop(client) if client is not None else None
+        )
+        if not _deliverable_triggered_draft_exists_for_trigger(
+            TRIGGER_CREDIT_ACKNOWLEDGMENT, shop_obj, row
+        ):
+            return {
+                "sent": False,
+                "reason": "Activate Credit acknowledgment under Saved messages.",
+            }
+        if balance is None:
+            balance = _client_credit_balance(client)
+        campaign_ids = _queue_client_triggered_messages(
+            client,
+            trigger=TRIGGER_CREDIT_ACKNOWLEDGMENT,
+            balance=balance,
+            request=request,
+            shop=shop_obj,
+        )
+        if campaign_ids:
+            thread = threading.Thread(
+                target=_dispatch_queued_triggered,
+                args=(campaign_ids,),
+                daemon=True,
+                name=f"comms-credit-ack-{getattr(client, 'pk', 'x')}",
+            )
+            thread.start()
+            return {"sent": True, "reason": ""}
+        return {
+            "sent": False,
+            "reason": "Credit acknowledgment draft could not be queued.",
+        }
+    except Exception:
+        logger.exception(
+            "Credit acknowledgment notice failed for client %s",
+            getattr(client, "pk", "?"),
+        )
+        return {"sent": False, "reason": "Credit acknowledgment notice failed."}
 
 
 def send_credit_due_today_reminders(*, today=None) -> dict:

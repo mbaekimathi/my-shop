@@ -565,6 +565,11 @@ urlpatterns = [
         name="analytics_client_credit_follow_up",
     ),
     path(
+        "<role_segment:role_segment>/analytics/credits/clients/<int:client_id>/acknowledge/",
+        analytics_views.analytics_client_credit_acknowledge,
+        name="analytics_client_credit_acknowledge",
+    ),
+    path(
         "<role_segment:role_segment>/analytics/credits/report/",
         analytics_views.analytics_credit_report,
         name="analytics_credit_report",
