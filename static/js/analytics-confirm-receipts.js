@@ -13,6 +13,10 @@
   // each successful change instead of only refreshing the row list, so
   // surrounding figures (day report) stay in sync.
   const reloadOnChange = root.getAttribute("data-reload-on-change") === "1";
+  // Direct confirm (Settings → Receipts → Confirm): clicking a confirmable
+  // row confirms it in place — no review popup, no staff code. Confirms
+  // still run through the same set-status endpoint the bulk actions use.
+  const directConfirm = root.getAttribute("data-ax-direct-confirm") === "1";
 
   const card = root.querySelector("[data-ax-confirm-card]");
   const liveSearch = card?.querySelector("[data-ax-confirm-live-search]");
@@ -889,30 +893,46 @@
       }
     }
     syncConfirmKindFields();
+    syncConfirmCodeField();
     const amountInput = modalBody?.querySelector("[data-confirm-credit-amount]");
     if (amountInput) {
       const due = creditDueValue(receipt);
       amountInput.value = due > 0 ? String(due) : "";
     }
     window.setTimeout(() => {
-      const focusEl =
-        modalBody?.querySelector("[data-confirm-credit-amount]") ||
-        modalBody?.querySelector("[data-confirm-login-code]");
+      const focusEl = [
+        "[data-confirm-credit-amount]",
+        "[data-confirm-payment-method]",
+        "[data-confirm-mpesa-ref]",
+        "[data-confirm-login-code]",
+      ]
+        .map((sel) => modalBody?.querySelector(sel))
+        .find((el) => el && !el.closest("[hidden]"));
       focusEl?.focus?.({ preventScroll: true });
     }, 40);
     const creditNotice = String(receipt.credit_confirm_notice || "").trim();
+    const codeNeeded = confirmCodeRequired();
     setConfirmStatus(
       uncheckMode
         ? "Enter the staff 6-digit ID to remove the check."
         : receipt.check_only
-          ? "Enter the staff 6-digit ID to record the check."
+          ? codeNeeded
+            ? "Enter the staff 6-digit ID to record the check."
+            : "Record this role's check — a designated confirmer still finalises the receipt."
           : creditNotice ||
-              (confirmMethodRequired()
-                ? "Select how the receipt was paid, then enter the staff 6-digit ID to confirm."
-                : receipt.require_mpesa_reference_on_confirm &&
-                    confirmRefApplies()
-                  ? "Payment time defaults to now. Enter the reference number and staff 6-digit ID."
-                  : "Payment time defaults to now. Enter staff 6-digit ID to confirm.")
+              (codeNeeded
+                ? confirmMethodRequired()
+                  ? "Select how the receipt was paid, then enter the staff 6-digit ID to confirm."
+                  : receipt.require_mpesa_reference_on_confirm &&
+                      confirmRefApplies()
+                    ? "Payment time defaults to now. Enter the reference number and staff 6-digit ID."
+                    : "Payment time defaults to now. Enter staff 6-digit ID to confirm."
+                : confirmMethodRequired()
+                  ? "Select how the receipt was paid, then confirm."
+                  : receipt.require_mpesa_reference_on_confirm &&
+                      confirmRefApplies()
+                    ? "Payment time defaults to now. Enter the reference number, then confirm."
+                    : "Payment time defaults to now. Confirm to update this receipt.")
     );
     syncSubmitConfirm();
     refreshIcons();
@@ -1017,6 +1037,39 @@
     ).toLowerCase();
     const target = confirmTargetKind();
     return Boolean(target) && target !== current;
+  };
+  const confirmCodeRequired = () => {
+    // Direct confirm skips the authorising staff ID — the viewing profile's
+    // own confirm-receipts permission carries the confirm (same as a bulk
+    // confirm). A receipt-type change or an uncheck still needs a code.
+    if (!directConfirm) return true;
+    if (uncheckMode) return true;
+    const receipt = currentDetail?.receipt || {};
+    if (receipt.check_only) return false;
+    return confirmKindChanged();
+  };
+  const syncConfirmCodeField = () => {
+    const wrap = modalBody?.querySelector("[data-confirm-code-wrap]");
+    if (!wrap) return;
+    const required = confirmCodeRequired();
+    const wasRequired = !wrap.hidden;
+    wrap.hidden = !required;
+    const code = (
+      wrap.querySelector("[data-confirm-login-code]")?.value || ""
+    ).trim();
+    if (required) {
+      confirmVerified = confirmVerified && code.length === 6;
+      if (!wasRequired) {
+        setConfirmStatus(
+          "Enter an active staff 6-digit ID to authorise confirmation."
+        );
+      }
+    } else {
+      confirmVerified = true;
+      if (wasRequired) {
+        setConfirmStatus("Confirm to update this receipt.");
+      }
+    }
   };
   const confirmClientRules = () => {
     const receipt = currentDetail?.receipt || {};
@@ -1140,6 +1193,7 @@
       syncConfirmPaymentSplit();
     }
     syncConfirmRefField();
+    syncConfirmCodeField();
   };
 
   const autoBalanceSplit = (edited) => {
@@ -1510,7 +1564,7 @@
       </div>
     </div>
   </div>
-  <label class="shop-cart-input shop-receipt-return-code">
+  <label class="shop-cart-input shop-receipt-return-code" data-confirm-code-wrap>
     <span>Staff 6-digit ID</span>
     <input
       type="password"
@@ -1807,8 +1861,19 @@ ${confirmPanelHtml}`;
       }
       // Always open the modal so payment time + reference can be entered
       // (required when compulsory is on; optional when off). Check-only
-      // targets just record a role tick — no details to collect.
+      // targets just record a role tick — no details to collect. Direct
+      // confirm instead runs the shared in-place path, which still defers
+      // to the modal for credits and compulsory-detail receipts.
       if (targets.length === 1 && !checkOnly) {
+        if (directConfirm) {
+          setActionBusy(true);
+          try {
+            await confirmRowInPlace(targets[0]);
+          } finally {
+            setActionBusy(false);
+          }
+          return;
+        }
         openConfirmWithDetails(targets[0]);
         return;
       }
@@ -1983,6 +2048,57 @@ ${confirmPanelHtml}`;
     return true;
   };
 
+  // Confirm a row in place (no modal) when nothing extra is needed —
+  // shared by barcode scans and, in direct-confirm mode, plain row clicks.
+  const confirmRowInPlace = async (row) => {
+    const checkOnly = row.getAttribute("data-check-only") === "1";
+    const credit = (row.getAttribute("data-receipt-kind") || "") === "credit";
+    // Credits and compulsory-detail receipts always need the modal — the
+    // same cases bulk confirm defers to openConfirmWithDetails.
+    if (!checkOnly && (credit || rowRequiresConfirmDetails(row))) {
+      openConfirmWithDetails(row);
+      return;
+    }
+    if (checkOnly) {
+      // Independent mode: confirming only records this role's check — no
+      // payment details to collect, same as the bulk confirm path.
+      await silentConfirmRow(row);
+      return;
+    }
+    const detail = await fetchReceiptDetailPayload(row);
+    const options = confirmMethodOptions(detail?.receipt || {});
+    // Exactly one payment method → confirm in place. More than one → open
+    // the confirm modal so the cashier picks how it was paid — unless
+    // direct confirm is on, which keeps the receipt's recorded method.
+    if (options.length === 1) {
+      await silentConfirmRow(row, { paymentMethod: options[0] });
+      return;
+    }
+    if (directConfirm) {
+      await silentConfirmRow(row);
+      return;
+    }
+    openConfirmWithDetails(row);
+  };
+
+  // Row click/Enter: direct-confirm mode confirms a confirmable receipt in
+  // place instead of opening the review popup.
+  const activateRow = (row) => {
+    if (directConfirm && row.getAttribute("data-can-confirm") === "1") {
+      if (busy || scanBusy) return;
+      void (async () => {
+        setActionBusy(true);
+        try {
+          await confirmRowInPlace(row);
+        } finally {
+          setActionBusy(false);
+        }
+      })();
+      return;
+    }
+    openRowDetail(row);
+  };
+
   const handleScannedCode = async (code) => {
     const number = String(code || "").trim();
     if (!number || scanBusy || busy) return;
@@ -1999,31 +2115,9 @@ ${confirmPanelHtml}`;
       openRowDetail(row);
       return;
     }
-    const checkOnly = row.getAttribute("data-check-only") === "1";
-    const credit = (row.getAttribute("data-receipt-kind") || "") === "credit";
-    // Credits and compulsory-detail receipts always need the modal — the
-    // same cases bulk confirm defers to openConfirmWithDetails.
-    if (!checkOnly && (credit || rowRequiresConfirmDetails(row))) {
-      openConfirmWithDetails(row);
-      return;
-    }
     scanBusy = true;
     try {
-      if (checkOnly) {
-        // Independent mode: confirming only records this role's check — no
-        // payment details to collect, same as the bulk confirm path.
-        await silentConfirmRow(row);
-        return;
-      }
-      const detail = await fetchReceiptDetailPayload(row);
-      const options = confirmMethodOptions(detail?.receipt || {});
-      // Exactly one payment method → confirm in place. More than one → open
-      // the confirm modal so the cashier picks how it was paid.
-      if (options.length === 1) {
-        await silentConfirmRow(row, { paymentMethod: options[0] });
-        return;
-      }
-      openConfirmWithDetails(row);
+      await confirmRowInPlace(row);
     } finally {
       scanBusy = false;
     }
@@ -2033,7 +2127,7 @@ ${confirmPanelHtml}`;
     const row = event.target.closest(".ax-receipt-row[data-receipt-id]");
     if (!row || !card.contains(row)) return;
     if (event.target.closest(".ax-col-select, .ax-select-row, input")) return;
-    openRowDetail(row);
+    activateRow(row);
   });
 
   card?.addEventListener("keydown", (event) => {
@@ -2042,7 +2136,7 @@ ${confirmPanelHtml}`;
     if (!row || !card.contains(row)) return;
     if (event.target.closest("input, label")) return;
     event.preventDefault();
-    openRowDetail(row);
+    activateRow(row);
   });
 
   card?.addEventListener("change", (event) => {
@@ -2279,7 +2373,10 @@ ${confirmPanelHtml}`;
   };
 
   const submitConfirm = async () => {
-    if (!currentDetail?.receipt?.id || !confirmUrlTemplate || !currentShopId) {
+    if (!currentDetail?.receipt?.id || !currentShopId) {
+      return;
+    }
+    if (!directConfirm && !confirmUrlTemplate) {
       return;
     }
     if (uncheckMode) {
@@ -2290,6 +2387,47 @@ ${confirmPanelHtml}`;
       modalBody?.querySelector("[data-confirm-login-code]")?.value || ""
     ).trim();
     if (currentDetail?.receipt?.check_only) {
+      if (directConfirm && setStatusUrlTemplate) {
+        // Direct mode: no staff code — the check lands on the viewing
+        // profile's own role (same as a ticked bulk confirm).
+        setActionBusy(true);
+        try {
+          const res = await fetch(
+            urlFor(
+              setStatusUrlTemplate,
+              currentShopId,
+              currentDetail.receipt.id
+            ),
+            {
+              method: "POST",
+              headers: {
+                Accept: "application/json",
+                "Content-Type":
+                  "application/x-www-form-urlencoded;charset=UTF-8",
+                "X-CSRFToken": getCsrf(),
+              },
+              credentials: "same-origin",
+              body: new URLSearchParams({ status: "confirmed" }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            setConfirmStatus(data.error || "Could not record the check.", {
+              error: true,
+            });
+            setActionBusy(false);
+            syncSubmitConfirm();
+            return;
+          }
+          closeModal();
+          afterMutation();
+        } catch (_err) {
+          setConfirmStatus("Could not record the check.", { error: true });
+          setActionBusy(false);
+          syncSubmitConfirm();
+        }
+        return;
+      }
       // Check-only: the staff code is the whole payload — the server records
       // this role's tick; a finaliser still flips the real status later.
       setActionBusy(true);
@@ -2475,7 +2613,7 @@ ${confirmPanelHtml}`;
         return;
       }
     }
-    if (!confirmVerified || code.length !== 6) {
+    if (confirmCodeRequired() && (!confirmVerified || code.length !== 6)) {
       syncSubmitConfirm();
       return;
     }
@@ -2512,7 +2650,6 @@ ${confirmPanelHtml}`;
     setConfirmStatus("Confirming receipt…");
     try {
       const body = {
-        login_code: code,
         mpesa_receipt_number: refApplies ? ref : "",
         payment_at: paymentAt,
       };
@@ -2542,19 +2679,53 @@ ${confirmPanelHtml}`;
         if (methodChannels.includes("card")) body.card_amount = cardAmount;
         if (methodChannels.includes("till")) body.till_amount = tillAmount;
       }
-      const res = await fetch(
-        urlFor(confirmUrlTemplate, currentShopId, currentDetail.receipt.id),
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json",
-            "X-CSRFToken": getCsrf(),
-          },
-          credentials: "same-origin",
-          body: JSON.stringify(body),
-        }
-      );
+      // Direct mode posts the same fields to the set-status endpoint — no
+      // staff code; the viewing profile authorises the confirm. Kind
+      // changes keep the coded endpoint (a different elevated permission).
+      const directPost =
+        directConfirm && !kindChanged && Boolean(setStatusUrlTemplate);
+      let res;
+      if (directPost) {
+        const params = new URLSearchParams();
+        params.set("status", "confirmed");
+        Object.entries(body).forEach(([key, value]) => {
+          if (value === undefined || value === null || value === "") return;
+          params.set(key, String(value));
+        });
+        res = await fetch(
+          urlFor(
+            setStatusUrlTemplate,
+            currentShopId,
+            currentDetail.receipt.id
+          ),
+          {
+            method: "POST",
+            headers: {
+              Accept: "application/json",
+              "Content-Type":
+                "application/x-www-form-urlencoded;charset=UTF-8",
+              "X-CSRFToken": getCsrf(),
+            },
+            credentials: "same-origin",
+            body: params,
+          }
+        );
+      } else {
+        body.login_code = code;
+        res = await fetch(
+          urlFor(confirmUrlTemplate, currentShopId, currentDetail.receipt.id),
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+              "X-CSRFToken": getCsrf(),
+            },
+            credentials: "same-origin",
+            body: JSON.stringify(body),
+          }
+        );
+      }
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
         setConfirmStatus(data.error || "Confirm failed.", { error: true });

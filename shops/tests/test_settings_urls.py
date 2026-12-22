@@ -111,6 +111,11 @@ class RoleScopedSettingsUrlTests(TestCase):
         self.assertContains(response, 'data-pos-tab-section="content"')
         self.assertContains(response, 'data-pos-tab-section="confirm"')
         self.assertContains(response, 'data-pos-filter')
+        # Confirm tab: the direct-confirm switch lives in its own group.
+        self.assertContains(response, 'id="pos-group-direct-confirmation"')
+        self.assertContains(
+            response, 'data-field="enable_direct_receipt_confirm"'
+        )
         # Channel-linked settings only appear while a print channel is on.
         channels = "enable_print_bluetooth|enable_print_usb|enable_print_wifi"
         self.assertContains(response, f'data-pos-requires="{channels}"')
@@ -118,6 +123,30 @@ class RoleScopedSettingsUrlTests(TestCase):
         self.assertContains(response, 'id="pos-group-copies-preview"')
         self.assertContains(
             response, 'data-pos-requires-all="enable_receipt_payment_methods"'
+        )
+
+    def test_company_receipt_direct_confirm_toggle_posts(self):
+        from shops.services import get_company_pos_settings, set_company_pos_setting
+
+        client = self._login_employee()
+        response = client.post(
+            "/it-support/settings/company-receipt/",
+            {
+                "action": "toggle_pos_setting",
+                "field": "enable_direct_receipt_confirm",
+                "enabled": "1",
+            },
+            HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["enabled"])
+        self.assertTrue(
+            get_company_pos_settings().enable_direct_receipt_confirm
+        )
+        self.addCleanup(
+            set_company_pos_setting,
+            field="enable_direct_receipt_confirm",
+            enabled=False,
         )
 
     def test_wrong_role_segment_redirects_to_session_role(self):

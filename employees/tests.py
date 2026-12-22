@@ -381,6 +381,61 @@ class ConfirmSalesReceiptTests(TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(sale.status, ShopReceiptStatus.CONFIRMED)
 
+    def test_direct_confirm_flag_follows_company_setting(self):
+        from django.test import RequestFactory
+
+        from employees.analytics_services import build_confirm_receipts_page
+        from shops.services import set_company_pos_setting
+
+        request = RequestFactory().get(
+            "/it-support/analytics/confirm-receipts/", {"range": "all"}
+        )
+        request.user = self.user
+        page = build_confirm_receipts_page(profile=self.staff, request=request)
+        self.assertFalse(page["direct_confirm"])
+
+        set_company_pos_setting(
+            field="enable_direct_receipt_confirm", enabled=True
+        )
+        self.addCleanup(
+            set_company_pos_setting,
+            field="enable_direct_receipt_confirm",
+            enabled=False,
+        )
+        page = build_confirm_receipts_page(profile=self.staff, request=request)
+        self.assertTrue(page["direct_confirm"])
+
+    def test_direct_confirm_marks_page_and_rows_confirm_via_set_status(self):
+        from shops.services import set_company_pos_setting, set_confirm_receipt_status
+
+        set_company_pos_setting(
+            field="enable_direct_receipt_confirm", enabled=True
+        )
+        self.addCleanup(
+            set_company_pos_setting,
+            field="enable_direct_receipt_confirm",
+            enabled=False,
+        )
+        # The direct path is the same code-free set-status endpoint the bulk
+        # actions use — confirming posts status=confirmed with actor=profile.
+        sale = self._receipt(kind=ShopReceiptKind.SALE, number="SL-DIRECT")
+        result = set_confirm_receipt_status(
+            shop=self.shop,
+            receipt_id=sale.pk,
+            actor=self.staff,
+            status="confirmed",
+        )
+        sale.refresh_from_db()
+        self.assertTrue(result["ok"])
+        self.assertEqual(sale.status, ShopReceiptStatus.CONFIRMED)
+
+        self.client.login(username="870011", password="confirm-pass")
+        response = self.client.get(
+            "/it-support/analytics/confirm-receipts/", follow=True
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-ax-direct-confirm="1"')
+
     def test_confirm_updates_payment_at_and_exposes_local_default(self):
         from datetime import datetime
         from zoneinfo import ZoneInfo

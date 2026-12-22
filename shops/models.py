@@ -1257,6 +1257,18 @@ class CompanyPosSettings(models.Model):
             "for everyone."
         ),
     )
+    enable_direct_receipt_confirm = models.BooleanField(
+        default=False,
+        help_text=(
+            "When on, clicking a confirmable receipt on confirm-receipts "
+            "confirms it straight away — no review popup and no staff "
+            "6-digit ID (the confirm runs as the viewing profile). "
+            "Receipts that still need details (credits, compulsory "
+            "reference/payment time, a receipt-type change) open the popup "
+            "for those fields only. When off, the review popup opens first "
+            "and a staff ID authorises every confirm."
+        ),
+    )
     show_maintainer_on_receipt = models.BooleanField(
         default=False,
         help_text="When on, receipts print a 'System maintained by' line with the maintainer phone.",

@@ -18,6 +18,7 @@ the report figures stay true. When closed it shows a locked hint card
   data-receipt-set-status-url="{{ till_edit.set_status_url_template }}"
   data-receipt-uncheck-url="{{ till_edit.uncheck_url_template }}"
   data-ax-independent="{% if till_edit.independent_confirm %}1{% else %}0{% endif %}"
+  data-ax-direct-confirm="{% if till_edit.direct_confirm %}1{% else %}0{% endif %}"
   data-verify-login-url="{{ till_edit.verify_login_url }}"
   data-reload-on-change="1"
 >

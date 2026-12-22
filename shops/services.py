@@ -126,6 +126,7 @@ POS_SETTING_FIELDS = {
     "show_return_notice_on_receipt",
     "require_mpesa_reference_on_confirm",
     "enable_independent_receipt_confirmation",
+    "enable_direct_receipt_confirm",
     "show_maintainer_on_receipt",
     "enable_analytics_time_filter",
 }
@@ -16276,6 +16277,12 @@ def independent_receipt_confirmation_enabled(*, pos=None) -> bool:
     """Whether confirm-receipts tracks each role's check separately."""
     row = pos or get_company_pos_settings()
     return bool(getattr(row, "enable_independent_receipt_confirmation", False))
+
+
+def direct_receipt_confirm_enabled(*, pos=None) -> bool:
+    """Whether confirm-receipts skips the review popup and staff code."""
+    row = pos or get_company_pos_settings()
+    return bool(getattr(row, "enable_direct_receipt_confirm", False))
 
 
 def record_receipt_role_confirmation(*, receipt, actor):

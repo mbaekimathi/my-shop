@@ -85,6 +85,7 @@ FIELDS = (
     "enable_receipt_payment_methods",
     "show_client_phone_on_receipt",
     "require_mpesa_reference_on_confirm",
+    "enable_direct_receipt_confirm",
 )
 
 DEFAULTS = {
@@ -129,6 +130,7 @@ DEFAULTS = {
     "enable_receipt_payment_methods": True,
     "show_client_phone_on_receipt": True,
     "require_mpesa_reference_on_confirm": False,
+    "enable_direct_receipt_confirm": False,
 }
 
 

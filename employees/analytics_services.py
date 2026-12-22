@@ -5620,7 +5620,10 @@ def build_confirm_receipts_page(*, profile, request, include_rows: bool = True) 
         },
     )
 
-    from shops.services import independent_receipt_confirmation_enabled
+    from shops.services import (
+        direct_receipt_confirm_enabled,
+        independent_receipt_confirmation_enabled,
+    )
 
     return {
         **context,
@@ -5628,6 +5631,7 @@ def build_confirm_receipts_page(*, profile, request, include_rows: bool = True) 
         "total_count": len(rows),
         "async_rows": not include_rows,
         "independent_confirm": independent_receipt_confirmation_enabled(),
+        "direct_confirm": direct_receipt_confirm_enabled(),
         "page": {
             "headline": "Confirm receipts",
             "lead": (
@@ -13289,6 +13293,7 @@ def _till_edit_context(*, profile, request, session, pos=None) -> dict:
     from employees.access import role_url_segment
     from shops.services import (
         _session_window_end,
+        direct_receipt_confirm_enabled,
         independent_receipt_confirmation_enabled,
         session_activity_start,
     )
@@ -13338,6 +13343,7 @@ def _till_edit_context(*, profile, request, session, pos=None) -> dict:
         kwargs={"role_segment": segment},
     )
     ctx["independent_confirm"] = independent_receipt_confirmation_enabled()
+    ctx["direct_confirm"] = direct_receipt_confirm_enabled()
     ctx["rows"] = _confirm_rows_apply_permissions(
         _confirm_receipts_collect_rows(
             shop_ids={session.shop_id},

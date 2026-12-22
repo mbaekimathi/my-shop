@@ -26,6 +26,11 @@ Django 5 app: `employees` (portal + HR), `shops` (shop floor/POS), `items` (stoc
 ```bash
 python manage.py test shops.tests -v 1
 ```
+- The stock XAMPP MariaDB is **10.4** — it can't run the `RENAME COLUMN`
+  in `items/migrations/0073_combo_component_qty.py`, so the normal test
+  run can't even create the test DB. Until it's upgraded, run tests with
+  the no-migrations helper (builds the test DB straight from the models):
+  `python manage.py test <labels> --settings=myshop._test_settings_nomigrations`
 Session-related suites: `test_single_session`, `test_portal_session_exclusivity`,
 `test_shop_portal_session`, `test_switch_login_tmp`.
 
@@ -2319,6 +2324,37 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   hover title lists the ticked roles (`_checks_cell`).
 - Tests: `employees/tests.py::IndependentReceiptConfirmationTests`,
   `AnalyticsReceiptsBrowseTests` (day table + role-check similarity).
+
+## Direct receipt confirmation (Settings → Receipts → Confirm)
+- `CompanyPosSettings.enable_direct_receipt_confirm` (company-only,
+  "Direct confirmation" group on the company-receipt Confirm tab —
+  outside `SHOP_RECEIPT_FIELD_NAMES` so shops can't override). **Off**
+  (default): clicking a receipt row opens the review popup and a staff
+  6-digit ID authorises the confirm (`analytics_receipt_confirm`).
+  **On**: clicking a confirmable row confirms it in place — no popup, no
+  staff code — via the same code-free `analytics_receipt_set_status`
+  endpoint the bulk actions use (`actor=profile`, so the viewing
+  profile's `analytics/confirm-receipts` permission carries it; under
+  independent confirmation the check lands on the profile's role).
+  Rows that still need input keep the popup: credits (confirm amount)
+  and `require_mpesa_reference_on_confirm` receipts — inside the modal
+  the code field hides and Confirm posts the same payment fields to
+  set-status. A receipt-type change or an uncheck still re-shows and
+  requires the staff code (those endpoints need an authorising
+  employee). Multiple enabled payment methods keep the receipt's
+  recorded method (single-method shops normalise to it).
+- Plumbing: `direct_receipt_confirm_enabled()` in
+  `shops/services.py`; `direct_confirm` on `build_confirm_receipts_page`
+  + the till-edit ctx → `data-ax-direct-confirm` on both
+  `[data-ax-confirm-receipts]` roots; `analytics-confirm-receipts.js`
+  `activateRow`/`confirmRowInPlace` (shared with barcode scans),
+  `confirmCodeRequired`/`syncConfirmCodeField`, and the set-status
+  branch in `submitConfirm`.
+- Tests: `employees/tests.py::ConfirmSalesReceiptTests`
+  (`test_direct_confirm_flag_follows_company_setting`,
+  `test_direct_confirm_marks_page_and_rows_confirm_via_set_status`),
+  `shops/tests/test_settings_urls.py`
+  (`test_company_receipt_direct_confirm_toggle_posts`).
 
 ## Confirm-receipts: change receipt type
 - The page Type filter (`CONFIRM_RECEIPT_KIND_FILTERS`) merges sales +

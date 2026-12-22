@@ -4085,6 +4085,24 @@ RECEIPT_SETTING_GROUPS = (
         ),
     },
     {
+        "title": "Direct confirmation",
+        "summary": (
+            "On: clicking a pending sale on confirm-receipts confirms it "
+            "straight away — no review popup and no staff 6-digit ID. "
+            "Receipts that still need details (credits, compulsory "
+            "reference/payment time, a receipt-type change) open the popup "
+            "for those fields only. Off: the review popup opens first and "
+            "a staff ID authorises every confirm."
+        ),
+        "tab": "confirm",
+        "toggles": (
+            (
+                "enable_direct_receipt_confirm",
+                "Confirm without popup or staff code",
+            ),
+        ),
+    },
+    {
         "title": "Independent confirmation",
         "summary": (
             "On: each role's confirmation is tracked separately on "
