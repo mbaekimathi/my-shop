@@ -521,9 +521,24 @@
     )} · pending first, then cancelled, then confirmed`;
   };
 
+  const rowKey = (row) =>
+    `${row.getAttribute("data-receipt-source") || "pos"}:${
+      row.getAttribute("data-shop-id") || 0
+    }:${row.getAttribute("data-receipt-id") || 0}`;
+
   const renderRows = (rows) => {
     if (!tbody) return;
+    // Rows re-render in place (no page reload), so carry the ticked
+    // checkboxes over to their refreshed rows — matches the "selected stay
+    // where they are" hint.
+    const selectedKeys = new Set(selectedRows().map(rowKey));
     tbody.innerHTML = rows.map(renderRowHtml).join("");
+    if (selectedKeys.size) {
+      allRows().forEach((row) => {
+        const input = rowCheckbox(row);
+        if (input && selectedKeys.has(rowKey(row))) input.checked = true;
+      });
+    }
     const total = rows.length;
     updateFootnote(total);
     if (!total) {
@@ -1930,7 +1945,12 @@ ${confirmPanelHtml}`;
     if (failures.length) {
       window.alert(`${label} finished with errors:\n${failures.join("\n")}`);
     }
-    window.location.reload();
+    // Refresh the rows in place — no hard reload on the confirm-receipts
+    // page. Embedded hosts (data-reload-on-change) still get a full reload
+    // so their surrounding figures stay in sync.
+    setActionBusy(false);
+    clearSelection();
+    afterMutation();
   };
 
   const openRowDetail = (row) => {
@@ -2848,6 +2868,16 @@ ${confirmPanelHtml}`;
     },
     true
   );
+
+  // The row list is a snapshot — receipts confirmed/settled on another tab,
+  // device, or the shop floor leave stale status pills here until the next
+  // local mutation. Re-fetch the rows whenever the tab becomes visible so
+  // the list catches up without a hard refresh.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || busy || scanBusy) return;
+    if (modal && !modal.hidden) return;
+    loadRows();
+  });
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;

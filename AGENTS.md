@@ -2356,6 +2356,17 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   barcode scans and the direct-mode bulk Set confirmed),
   `confirmCodeRequired`/`syncConfirmCodeField`, and the set-status
   branch in `submitConfirm`.
+- The page never needs a hard refresh after a submission: every mutation
+  (modal confirm/Set pending/Set cancelled/Undo check and the icon's bulk
+  actions) refreshes the row list in place via `afterMutation` →
+  `loadRows` — the bulk actions used to `window.location.reload()`.
+  Embedded hosts still get a full reload when the root sets
+  `data-reload-on-change="1"` (day-session till edit — surrounding day
+  figures must resync). `renderRows` carries ticked checkboxes over to
+  the re-rendered rows (`rowKey` = source:shop:id), and a
+  `visibilitychange` listener re-fetches rows when the tab regains
+  focus, so receipts confirmed elsewhere (e.g. confirm-at-checkout on
+  the floor, another user) stop showing a stale status pill.
 - Tests: `employees/tests.py::ConfirmSalesReceiptTests`
   (`test_direct_confirm_flag_follows_company_setting`,
   `test_direct_confirm_marks_page_and_rows_confirm_via_set_status`),
