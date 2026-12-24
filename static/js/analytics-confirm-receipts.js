@@ -13,9 +13,11 @@
   // each successful change instead of only refreshing the row list, so
   // surrounding figures (day report) stay in sync.
   const reloadOnChange = root.getAttribute("data-reload-on-change") === "1";
-  // Direct confirm (Settings → Receipts → Confirm): clicking a confirmable
-  // row confirms it in place — no review popup, no staff code. Confirms
-  // still run through the same set-status endpoint the bulk actions use.
+  // Direct confirm (Settings → Receipts → Confirm): the selected-rows
+  // "Set confirmed" action and barcode scans confirm in place — no staff
+  // code (the viewing profile's permission carries it). Plain row clicks
+  // always open the review popup; confirming takes the row checkbox +
+  // the icon's confirm button, or the modal's own confirm flow.
   const directConfirm = root.getAttribute("data-ax-direct-confirm") === "1";
 
   const card = root.querySelector("[data-ax-confirm-card]");
@@ -2049,7 +2051,8 @@ ${confirmPanelHtml}`;
   };
 
   // Confirm a row in place (no modal) when nothing extra is needed —
-  // shared by barcode scans and, in direct-confirm mode, plain row clicks.
+  // shared by barcode scans and, in direct-confirm mode, the selected-rows
+  // "Set confirmed" action.
   const confirmRowInPlace = async (row) => {
     const checkOnly = row.getAttribute("data-check-only") === "1";
     const credit = (row.getAttribute("data-receipt-kind") || "") === "credit";
@@ -2081,21 +2084,11 @@ ${confirmPanelHtml}`;
     openConfirmWithDetails(row);
   };
 
-  // Row click/Enter: direct-confirm mode confirms a confirmable receipt in
-  // place instead of opening the review popup.
+  // Row click/Enter always opens the review popup — a receipt is only
+  // confirmed by ticking its checkbox and hitting "Set confirmed" on the
+  // selected-rows icon (or via the modal's own confirm flow), never by an
+  // accidental row click.
   const activateRow = (row) => {
-    if (directConfirm && row.getAttribute("data-can-confirm") === "1") {
-      if (busy || scanBusy) return;
-      void (async () => {
-        setActionBusy(true);
-        try {
-          await confirmRowInPlace(row);
-        } finally {
-          setActionBusy(false);
-        }
-      })();
-      return;
-    }
     openRowDetail(row);
   };
 

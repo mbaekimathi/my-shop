@@ -2328,13 +2328,18 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
 ## Direct receipt confirmation (Settings → Receipts → Confirm)
 - `CompanyPosSettings.enable_direct_receipt_confirm` (company-only,
   "Direct confirmation" group on the company-receipt Confirm tab —
-  outside `SHOP_RECEIPT_FIELD_NAMES` so shops can't override). **Off**
-  (default): clicking a receipt row opens the review popup and a staff
-  6-digit ID authorises the confirm (`analytics_receipt_confirm`).
-  **On**: clicking a confirmable row confirms it in place — no popup, no
-  staff code — via the same code-free `analytics_receipt_set_status`
-  endpoint the bulk actions use (`actor=profile`, so the viewing
-  profile's `analytics/confirm-receipts` permission carries it; under
+  outside `SHOP_RECEIPT_FIELD_NAMES` so shops can't override). Clicking a
+  receipt row **always** opens the review popup — a receipt is only
+  confirmed by ticking its row checkbox + the selected-rows icon's
+  "Set confirmed" (or the modal's own confirm flow). **Off**
+  (default): the modal confirm needs a staff 6-digit ID
+  (`analytics_receipt_confirm`), and a single ticked row's "Set
+  confirmed" opens the popup instead of confirming silently.
+  **On**: the icon's "Set confirmed" (and barcode scans) confirms
+  ticked rows in place — no staff code — via the same code-free
+  `analytics_receipt_set_status` endpoint the bulk actions use
+  (`actor=profile`, so the viewing profile's
+  `analytics/confirm-receipts` permission carries it; under
   independent confirmation the check lands on the profile's role).
   Rows that still need input keep the popup: credits (confirm amount)
   and `require_mpesa_reference_on_confirm` receipts — inside the modal
@@ -2347,7 +2352,8 @@ Session-related suites: `test_single_session`, `test_portal_session_exclusivity`
   `shops/services.py`; `direct_confirm` on `build_confirm_receipts_page`
   + the till-edit ctx → `data-ax-direct-confirm` on both
   `[data-ax-confirm-receipts]` roots; `analytics-confirm-receipts.js`
-  `activateRow`/`confirmRowInPlace` (shared with barcode scans),
+  `activateRow` (always opens the popup) /`confirmRowInPlace` (shared by
+  barcode scans and the direct-mode bulk Set confirmed),
   `confirmCodeRequired`/`syncConfirmCodeField`, and the set-status
   branch in `submitConfirm`.
 - Tests: `employees/tests.py::ConfirmSalesReceiptTests`
